@@ -1,0 +1,1804 @@
+/* Lanefront terrain: the neutral ground between the two bases (GEP: map obstacles).
+   Woods and forests, villages, walled fields, hills, mountains, rock outcrops, ponds, lakes and ruins, generated from the
+   match seed and mirror-symmetric (x -> W - x) so neither side is favoured. Since 2026-12-21 (GEP: "each side of the map will
+   have the biome of the player") each half is its own race's land when the races differ: Humanity farmland, Elven forest,
+   Dwarven snowy highlands, Orc badlands, each with its own water, woods and mountains (race lands below). Both armies still
+   cross the whole map, so neither half favours its attacker. Mountains and the deep middle of a lake stop
+   every ground unit (GEP 2026-12-17: a more complex map), so the lane splits into routes round them; a map is only used if
+   every movement type still has a fair way across and no stretch of the lane is squeezed shut (validate).
+   How a unit deals with each obstacle depends on how it moves:
+     foot     soldiers slip through woods and houses, climb field walls, wade ponds and lake shallows; rocks and mountains stop them
+     horse    rides through woods slowly, jumps walls, fords the shallows, goes round houses, rocks and mountains
+     wheeled  keeps to open ground and rubble: goes round woods, houses, walls, rocks, water and mountains
+     tracked  flattens woods, walls and houses it drives into (slowly), goes round rocks, water and mountains
+     walker   strides through woods and houses, wades ponds and even deep lakes, goes round rocks and mountains
+   Paths come from a cost grid (8 px cells): one distance field per movement type and side for marching, A* for chasing
+   a target, both smoothed by string-pulling so units walk straight lines between corners instead of zig-zagging.
+   A signed distance field keeps every unit out of what it cannot enter, sliding along edges instead of bumping.
+   Infantry in woods, houses and ruins take less damage from gunfire and are harder to spot; hills give range.
+   Hills, houses, boulders and deep woods block the line of fire (sightLine; sim.js decides who looks from how high), and the
+   craters that big blasts dig slow down the vehicles that drive through them.
+   Deterministic and DOM-free like sim.js (it runs in Node too). */
+(function lanefrontTerrain(root) {
+'use strict';
+
+const CELL = 8;
+// terrain types (one per cell)
+const OPEN = 0, WOODS = 1, HOUSE = 2, RUIN = 3, ROCK = 4, WATER = 5, WALL = 6, STUMPS = 7, MOUNT = 8, DEEP = 9, FORD = 10, SEA = 11, MUD = 12;
+const TYPES = ['Open ground', 'Woods', 'House', 'Ruins', 'Rocks', 'Pond', 'Field wall', 'Felled woods', 'Mountain', 'Deep water', 'Shallows', 'Sea', 'Dry pond bed'];
+// movement types
+const FOOT = 0, HORSE = 1, WHEEL = 2, TRACK = 3, WALKER = 4, NMOB = 5;
+const MOBS = ['Foot', 'Horse', 'Wheeled', 'Tracked', 'Walker'];
+// speed factor per movement type and terrain type (0: cannot enter)
+// The island map (GEP 2026-12-17, 2v2) adds the shallows round the middle island, which everything on the ground wades across,
+// and the sea, which nothing on the ground crosses (not even the walkers that wade a deep lake). A pond that the battle boils
+// dry (GEP 2026-12-19) leaves a bed of baked mud that everything on the ground crosses.
+//                OPEN WOODS HOUSE RUIN ROCK WATER WALL STUMPS MOUNT DEEP FORD SEA MUD
+const SPEED = [[1, 0.8, 0.6, 0.75, 0, 0.45, 0.7, 0.9, 0, 0, 0.6, 0, 0.85],    // foot
+               [1, 0.65, 0, 0.65, 0, 0.5, 0.8, 0.8, 0, 0, 0.65, 0, 0.8],       // horse
+               [1, 0, 0, 0.55, 0, 0, 0, 0.6, 0, 0, 0.45, 0, 0.6],              // wheeled
+               [1, 0.5, 0.3, 0.8, 0, 0, 0.75, 0.85, 0, 0, 0.55, 0, 0.8],       // tracked (crushing)
+               [1, 0.8, 0.5, 0.9, 0, 0.65, 0.9, 0.95, 0, 0.4, 0.75, 0, 0.9]];  // walker (crushing; the giants wade even a deep lake)
+// Ships (GEP 2026-12-19: sea buildings and naval units) are a sixth movement type, SHIP, kept outside NMOB so the ground's
+// cost grids, march fields and checks never see it: they sail the open sea and the island's shallows, nothing else (deriveSea).
+const SHIP = 5;
+SPEED.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 1, 0]);
+// Submarines are a seventh, SUBM (GEP 2026-12-19: "submarine units (other than swimmers) and torpedoes cannot pass through the
+// shallow waters near the island"): the open sea alone. Swimmers sail as SHIP, through the shallows too.
+const SUBM = 6;
+SPEED.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
+const CRUSHER = [false, false, false, true, true, false, false];
+const CLEAR = [7, 9, 13, 18, 19, 14, 14];        // path clearance: the largest unit of each movement type fits
+const SLOPE_K = [0.8, 0.6, 1.4, 1.0, 0.5, 0, 0]; // how much slopes slow each movement type
+const COVER = [1, 0.75, 0.6, 0.7, 1, 1, 0.8, 0.9, 1, 1, 1, 1, 1]; // share of ranged damage a soldier takes on this ground
+const HIDE = [[1, 0.6, 0.7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 0.7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]]; // spotting range against foot / horse here
+const HILL_H = 18, HIGH_RANGE = 0.12, HIGH_SIGHT = 0.15; // a hilltop adds up to +12% range and +15% sight
+const HOUSE_HP = 7200, TREE_R = 14;
+const CRUSH_T = [0, 0, 0, 3.5, 2]; // seconds a tank / walker needs to bring a house down by driving into it
+// Line of sight, in the map's height units (a hilltop stands 11-18 above the plain). A house stands this high (eaves to ridge,
+// by style), a boulder 0.75 of its radius at its crown, rubble a little; field walls are breast-high, so soldiers fire over
+// them. Below the treetops sight carries WOODS_SEE px through woods: a soldier at the edge of a wood sees out and is seen,
+// one deeper in is hidden, and nobody shoots through a whole wood.
+const HOUSE_TOP = { cottage: 13, farmhouse: 14, barn: 16, townhouse: 20 }, WALL_TOP = { stone: 1.8, hedge: 2.8, fence: 0.6 };
+const RUIN_TOP = 1.2, ROCK_K = 0.75, CANOPY = 15, WOODS_SEE = 30, LOS_STEP = 4;
+// Craters (GEP 2026-12-16: vehicles slow down crossing them): the share of speed lost in a full crater, per movement type.
+// Soldiers and riders pick their way through at their pace; walkers step over most of it.
+const CRATER_SLOW = [0, 0, 0.45, 0.3, 0.12, 0, 0];
+
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash3(a, b, c) { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+// Lockstep-safe math: online games run this on every browser and the results must match bit for bit, so no Math.sin/cos/
+// atan2/hypot (engines round them differently); only + - * /, sqrt, floor and round, which IEEE fixes exactly.
+const PI = 3.141592653589793, TAU = 6.283185307179586, HALF_PI = 1.5707963267948966;
+const hyp = (x, y) => Math.sqrt(x * x + y * y);
+function dsin(x) {
+  x -= TAU * Math.round(x / TAU);
+  if (x > HALF_PI) x = PI - x; else if (x < -HALF_PI) x = -PI - x;
+  const q = x * x; // Taylor series to x^13 (error < 1e-9 on [-pi/2, pi/2])
+  return x * (1 - q / 6 * (1 - q / 20 * (1 - q / 42 * (1 - q / 72 * (1 - q / 110 * (1 - q / 156))))));
+}
+const dcos = x => dsin(x + HALF_PI);
+function datan(z) { // |z| <= 1: two half-angle steps, then the series (error < 1e-13)
+  z = z / (1 + Math.sqrt(1 + z * z)); z = z / (1 + Math.sqrt(1 + z * z));
+  const q = z * z; let p = 1 / 15;
+  for (let n = 13; n >= 1; n -= 2) p = 1 / n - q * p;
+  return 4 * z * p;
+}
+function datan2(y, x) {
+  const ax = Math.abs(x), ay = Math.abs(y); if (ax === 0 && ay === 0) return 0;
+  let a = ax >= ay ? datan(ay / ax) : HALF_PI - datan(ax / ay);
+  if (x < 0) a = PI - a;
+  return y < 0 ? -a : a;
+}
+
+// movement type of a unit definition (walkers by look, so sim.js needs no new flag)
+function mobOf(d) {
+  if (!d || d.fly) return -1;
+  if (d.sea) return d.sub && !d.swim ? SUBM : SHIP; // ships and swimmers; submarines
+  if (d.look === 'sepulchre' || d.look === 'colossus' || d.look === 'choir') return WALKER; // the Choir cannon walks on four legs
+  if (d.look === 'cmdtrack' || d.look === 'mlrs') return TRACK; // the command track and the self-propelled howitzer run on tracks
+  if (d.cls === 'cav') return HORSE;
+  if (d.cls === 'veh') return WHEEL;
+  if (d.cls === 'arm') return TRACK;
+  return FOOT;
+}
+
+// ---------------------------------------------------------------- shapes
+function inRect(r, x, y, pad) { // rotated rectangle {x, y, w, d, rot}
+  const c = dcos(r.rot), s = dsin(r.rot), dx = x - r.x, dy = y - r.y;
+  const lx = dx * c + dy * s, ly = -dx * s + dy * c;
+  return Math.abs(lx) <= r.w / 2 + (pad || 0) && Math.abs(ly) <= r.d / 2 + (pad || 0);
+}
+function segDist(x, y, x0, y0, x1, y1) {
+  const dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy || 1, k = clamp(((x - x0) * dx + (y - y0) * dy) / L, 0, 1);
+  return hyp(x - x0 - dx * k, y - y0 - dy * k);
+}
+// A wobbly ellipse {x, y, rx, ry, rot, n1, n2, a2, n3}: ponds, lakes and the parts of a mountain. Its outline at angle a is
+// k(a) times the ellipse's; a2 (lakes only) bends it into a kidney or a figure of eight. Mirroring the map keeps the shape
+// exact with rot, n1, n2, n3 negated (sin terms of odd order, a cos term of even order).
+const wob = (p, a) => 1 + 0.13 * dsin(3 * a + p.n1) + 0.07 * dsin(5 * a + p.n2) + (p.a2 ? p.a2 * dcos(2 * a + (p.n3 || 0)) : 0);
+function inPond(p, x, y, pad) {
+  const c = dcos(p.rot), s = dsin(p.rot), dx = x - p.x, dy = y - p.y;
+  const lx = (dx * c + dy * s) / (p.rx + (pad || 0)), ly = (-dx * s + dy * c) / (p.ry + (pad || 0));
+  const k = wob(p, datan2(ly, lx));
+  return lx * lx + ly * ly <= k * k;
+}
+function blobQ(p, x, y) { // < 1 inside the outline, 1 on it, growing outward
+  const c = dcos(p.rot), s = dsin(p.rot), dx = x - p.x, dy = y - p.y;
+  const lx = (dx * c + dy * s) / p.rx, ly = (-dx * s + dy * c) / p.ry;
+  return hyp(lx, ly) / wob(p, datan2(ly, lx));
+}
+// Mountains (GEP 2026-12-17): a ridge of a few overlapping wobbly ellipses. Inside the outline (q < 1) nothing on the ground
+// passes; the rock rises in a cliff from MTN_FOOT of its height at the outline to the full height in the middle, and a scree
+// skirt out to q = MTN_SKIRT eases into the plain (walkable, a gentle slope). The view (terrain3d.js) adds crags inside the
+// outline only, so where units walk the two agree.
+const MTN_FOOT = 0.1, MTN_SKIRT = 1.35;
+function mtnQ(m, x, y) {
+  if (x < m.bx0 || x > m.bx1 || y < m.by0 || y > m.by1) return 9;
+  let q = 9;
+  for (const p of m.parts) { const R = p.R; if (Math.abs(x - p.x) > R || Math.abs(y - p.y) > R) continue; const v = blobQ(p, x, y); if (v < q) q = v; }
+  return q;
+}
+// share of the mountain's height at q; walk: what the walkable ground sees (the cliff is cut off at its foot)
+function mtnProf(q, walk) {
+  if (q >= MTN_SKIRT) return 0;
+  if (q >= 1) return MTN_FOOT * bump((q - 1) / (MTN_SKIRT - 1));
+  return walk ? MTN_FOOT : MTN_FOOT + (1 - MTN_FOOT) * Math.sqrt(1 - q * q);
+}
+function mtnBox(m) { // bounds (outline wobble up to 1.4x, then the skirt), for quick rejects
+  m.bx0 = m.by0 = Infinity; m.bx1 = m.by1 = -Infinity;
+  for (const p of m.parts) {
+    p.R = Math.max(p.rx, p.ry) * (1.21 + (p.a2 || 0)) * MTN_SKIRT + 2;
+    m.bx0 = Math.min(m.bx0, p.x - p.R); m.bx1 = Math.max(m.bx1, p.x + p.R); m.by0 = Math.min(m.by0, p.y - p.R); m.by1 = Math.max(m.by1, p.y + p.R);
+  }
+}
+function inBlob(b, x, y, pad) { for (const c of b) if (hyp(x - c.x, y - c.y) <= c.r + (pad || 0)) return true; return false; }
+// smooth bump: 1 at the centre, 0 from r outward (cosine profile, no crease at the rim)
+const bump = t => t >= 1 ? 0 : 0.5 + 0.5 * dcos(PI * t);
+const sstep = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+// ---------------------------------------------------------------- the island map (GEP 2026-12-17: 2v2)
+// The sea runs across the middle of the map, between each side's two bases; in the middle a ring of shallows (the ford) round an
+// island is the one way across it for everything on the ground. Every shape here is symmetric under both mirrors of the map
+// (x -> W - x: blue and red; y -> H - y: the top and bottom bases), so no base is favoured.
+// sea: { y, cx, hw0, hw1, d0, d1, a1, f1, p1, a2, f2, p2, ford, isle }: the channel is hw0 either side of the middle row near the
+// middle and hw1 out past d1 (the sea between teammates), with a wavy shore; ford and isle are wobbly ellipses round the middle.
+const SHORE = 16, SEA_D = 9, FORD_D = 2.4, ISLE_H = 2.6; // wadeable shore band (px); sea bed, shallows bed, island crown (height units)
+function seaHW(sea, x) { // the channel's half-width at x
+  const d = Math.abs(x - sea.cx), t = sstep((d - sea.d0) / (sea.d1 - sea.d0));
+  return sea.hw0 + (sea.hw1 - sea.hw0) * t + t * (sea.a1 * dsin(d * sea.f1 + sea.p1) + sea.a2 * dsin(d * sea.f2 + sea.p2));
+}
+function ellQ(e, x, y) { // a wobbly ellipse that only wobbles in cos 4a and cos 6a, so it keeps both mirror symmetries: < 1 inside
+  const lx = (x - e.x) / e.rx, ly = (y - e.y) / e.ry, r = hyp(lx, ly); if (r === 0) return 0;
+  const c = lx / r, s = ly / r, c2 = c * c - s * s, s2 = 2 * c * s, c4 = c2 * c2 - s2 * s2, c6 = c4 * c2 - 2 * c2 * s2 * s2;
+  return r / (1 + e.k4 * c4 + e.k6 * c6);
+}
+function seaType(sea, x, y) { // what the sea makes of a point: -1 dry land (the island too), else FORD, WATER (the shore) or SEA
+  if (sea.isle && ellQ(sea.isle, x, y) < 1) return -1;
+  if (sea.ford && ellQ(sea.ford, x, y) < 1) return FORD;
+  const inn = seaHW(sea, x) - Math.abs(y - sea.y);
+  return inn < 0 ? -1 : inn < SHORE ? WATER : SEA;
+}
+function seaDepth(sea, x, y) { // how far the bed lies below the plain (the island's crown stands a little above it: negative)
+  const inn = seaHW(sea, x) - Math.abs(y - sea.y), fq = sea.ford ? ellQ(sea.ford, x, y) : 9, iq = sea.isle ? ellQ(sea.isle, x, y) : 9; // (the coast has neither)
+  const open = inn > 0 ? SEA_D * sstep(inn / 44) : 0;                  // the channel: a shelving beach down to the sea bed
+  const ford = FORD_D * (1 - sstep((fq - 0.88) / 0.14));               // the flat shallows, with a beach where their rim meets land
+  // where a sea arm meets the shallows the bed only drops, from the shallows' depth down to the sea's: no sandbar across the way
+  // in (GEP 2026-12-18: ships will sail in later)
+  let d = Math.max(ford, Math.min(open, FORD_D + (open - FORD_D) * sstep((fq - 0.95) / 0.45)));
+  if (iq < 1.2) d = d * sstep((iq - 0.9) / 0.28) - ISLE_H * bump(iq);  // the island's beach and crown
+  return d;
+}
+function heightAt(map, x, y, walk) {
+  if (!map) return 0;
+  let h = map.sea ? -seaDepth(map.sea, x, y) : 0;
+  for (const k of map.hills) { const dx = x - k.x, dy = y - k.y; if (Math.abs(dx) < k.r && Math.abs(dy) < k.r) h += k.h * bump(hyp(dx, dy) / k.r); }
+  if (map.mtns) for (const m of map.mtns) { const q = mtnQ(m, x, y); if (q < MTN_SKIRT) h += m.h * mtnProf(q, walk); }
+  for (const p of map.ponds) { const dx = x - p.x, dy = y - p.y, R = Math.max(p.rx, p.ry) * 1.35; if (Math.abs(dx) < R && Math.abs(dy) < R) { const c = dcos(p.rot), s = dsin(p.rot); const lx = (dx * c + dy * s) / (p.rx * 1.3), ly = (-dx * s + dy * c) / (p.ry * 1.3); h -= p.depth * bump(Math.min(1, hyp(lx, ly))); } }
+  return h;
+}
+
+// ---------------------------------------------------------------- map generation
+// Themes weight which features appear; every map is a mix.
+const THEMES = {
+  Farmland:  { village: 3, field: 3, woods: 2, hill: 1.2, pond: 0.9, rocks: 0.6, ruin: 0.8 },
+  Woodland:  { woods: 4.5, hill: 1.4, rocks: 1, pond: 1, village: 1, ruin: 0.8, field: 0.5 },
+  Highlands: { hill: 3, rocks: 2.6, woods: 2.2, ruin: 1, pond: 0.6, village: 0.8, field: 0.4 },
+  Lakeside:  { pond: 2.2, woods: 2.4, village: 1.5, field: 1.2, hill: 1, rocks: 0.6, ruin: 0.6 },
+  Valley:    { woods: 2.6, rocks: 1.4, hill: 1.4, ruin: 1, village: 1.2, pond: 0.8, field: 0.6 },
+  Badlands:  { rocks: 2.6, hill: 1.8, woods: 1.5, pond: 1.1, ruin: 1.2, village: 1 } // the Orcs' barren land (no crop fields)
+};
+// The big features (GEP 2026-12-17: "add more obstacles, lakes, mountains and forests"), per half: [fewest, most] mountains,
+// lakes and forests; walls: a ridge along each edge of the lane (a valley between mountains); mid: what may sit in the middle.
+const BIG = {
+  Farmland:  { mtn: [1, 2], lake: [0, 1], forest: [1, 2], mid: { village: 1, woods: 1, lake: 0.7, mtn: 0.6, ruin: 0.5 } },
+  Woodland:  { mtn: [1, 2], lake: [0, 1], forest: [2, 3], mid: { woods: 2, mtn: 0.8, lake: 0.6, ruin: 0.6 } },
+  Highlands: { mtn: [2, 3], lake: [0, 1], forest: [1, 2], mid: { mtn: 2, rocks: 0.8, ruin: 0.6, woods: 0.6 } },
+  Lakeside:  { mtn: [0, 1], lake: [1, 2], forest: [1, 2], mid: { lake: 2, woods: 0.8, village: 0.6, mtn: 0.4 } },
+  Valley:    { mtn: [0, 1], lake: [0, 1], forest: [1, 2], mid: { mtn: 1, woods: 1, lake: 0.8, ruin: 0.5 }, walls: true },
+  Badlands:  { mtn: [1, 2], lake: [1, 1], forest: [1, 2], mid: { rocks: 1, mtn: 1, lake: 0.6, ruin: 0.8 } }
+};
+// Race lands (GEP 2026-12-21): each half of the lane (each quarter of the island) is its own player's race's land. The race
+// picks the half's theme (mostly its home one: Humanity's farmland, the Elves' forest, the Dwarves' highlands, the Orcs'
+// badlands), and every land gets at least one mountain, one water (a lake or a pond) and one forest (place()'s guarantees).
+// The view draws each land in its race's look (snow over the Dwarves' side, withered woods on the Orcs', ...).
+const RACE_LAND = {
+  human: { Farmland: 3, Lakeside: 1, Valley: 0.7 },
+  elf:   { Woodland: 3, Lakeside: 1 },
+  dwarf: { Highlands: 3, Valley: 1 },
+  orc:   { Badlands: 3, Valley: 0.6 }
+};
+const LAND_NAME = { human: { Farmland: 'Human farmland', Lakeside: 'Human lakeland', Valley: 'Human vale' },
+  elf: { Woodland: 'Elven forest', Lakeside: 'Elven lakes' }, dwarf: { Highlands: 'Dwarven highlands', Valley: 'Dwarven pass' },
+  orc: { Badlands: 'Orc badlands', Valley: 'Orc gorge' } };
+const landRace = r => RACE_LAND[r] ? r : 'human';
+const SIZE = { woods: [60, 92], forest: [96, 128], village: [60, 80], field: [46, 62], hill: [80, 125], rocks: [26, 44], pond: [38, 58], ruin: [30, 36] };
+const PAD_ROCKS = 44; // (a boulder field's circle is drawn wide round its stones, so it may sit closer)
+const PAD_IMP = 76; // the least gap between two things no ground unit passes (mountains, deep lakes, ponds, boulders): a tank column fits
+function pickW(R, w) { let t = 0; for (const k in w) t += w[k]; let r = R() * t; for (const k in w) { r -= w[k]; if (r <= 0) return k; } return Object.keys(w)[0]; }
+
+const OLD_THEMES = ['Farmland', 'Woodland', 'Highlands', 'Lakeside', 'Valley']; // a map with no races given (tests): as before race lands
+function generate(seed, D) {
+  if (D.kind === 'island') return generateIsland(seed, D);
+  const W = D.W, H = D.land || D.H, TOP = D.TOP, BOT = D.BOT, CXM = W / 2; // H: the land (the coast map's sea lies below it)
+  const x0 = D.BASE_W + 100, x1 = W - D.BASE_W - 100; // obstacles stay clear of both bases and their wall lines
+  const coast = D.kind === 'coast' ? coastSea(seed, D) : null;
+  const lands = D.races ? [landRace(D.races[0]), landRace(D.races[1])] : null; // the left (blue) and right (red) players' races
+  for (let attempt = 0; attempt < 14; attempt++) {
+    const R = rng((Math.imul(seed | 0, 2654435761) ^ 0x5bd1e995) + attempt * 7919);
+    // a map that fails the fairness checks is drawn again; after a few tries with fewer big features, and at last without them
+    const lvl = attempt < 8 ? 0 : attempt < 11 ? 1 : 2, G = { W, H, TOP, BOT, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, coast };
+    let map, theme;
+    if (!lands) { theme = OLD_THEMES[Math.floor(R() * OLD_THEMES.length)]; map = layout(R, theme, G, lvl); map.name = map.name || theme; }
+    else { // race lands: one theme per half (the same race on both sides: the old mirrored map in that race's land)
+      const th = [pickW(R, RACE_LAND[lands[0]])]; th.push(lands[1] === lands[0] ? th[0] : pickW(R, RACE_LAND[lands[1]]));
+      theme = th[0]; G.lands = true;
+      map = lands[0] === lands[1] ? layout(R, theme, G, lvl) : joinLands(R, th, G, lvl);
+      Object.assign(map, { lands, themes: th, asym: lands[0] !== lands[1] && !D.open });
+      map.name = D.open ? 'Open field' : lands[0] === lands[1] ? LAND_NAME[lands[0]][th[0]] : LAND_NAME[lands[0]][th[0]] + ' v ' + LAND_NAME[lands[1]][th[1]];
+    }
+    map.seed = seed; map.theme = theme;
+    if (lands && lvl === 0 && !landsOk(map)) continue; // (race lands: a land that found no room for its water or woods is drawn again)
+    if (coast) { Object.assign(map, { H: D.H, land: H, kind: 'coast', sea: coast }); map.name += ' coast'; }
+    rasterize(map);
+    if (validate(map) || attempt === 13) { roads(map); if (lands) map.attempt = attempt; return map; }
+  }
+}
+
+// The coast map (GEP 2026-12-19: sea buildings and a navy, 1v1): the lane as it is, and a strait of open sea along its south
+// side (sim.js COAST_H) off a gently wavy shore that keeps clear of the sea build tiles on the quay. It is drawn from its own
+// random numbers, so the lane itself comes out as the inland map of the same seed (bar the odd tree or house on the beach).
+// The strait is the island map's sea channel with no ford or island in it and its middle line just off the bottom edge.
+function coastSea(seed, D) {
+  const R = rng((Math.imul(seed | 0, 2246822519) ^ 0x3c6ef372) >>> 0), y = D.H + 24;
+  const hw = y - D.land - 28 - R() * 6; // the shoreline (before its waves) runs 28-34 px below the land's edge
+  return { coast: true, y, cx: D.W / 2, hw0: hw, hw1: hw, d0: 0, d1: 1, a1: 3 + R() * 3, f1: 0.006 + R() * 0.004, p1: R() * TAU,
+    a2: 1 + R() * 2, f2: 0.017 + R() * 0.008, p2: R() * TAU, ford: null, isle: null };
+}
+// The island map (2v2): the sea, the ford and the island are drawn first, then a big mountain over the middle of the top half
+// and the usual features in the top-left quarter; the quarter is mirrored to the right, then the top half to the bottom.
+const ISLE_BIG = {
+  Farmland:  { mtn: [0, 1], lake: [0, 1], forest: [1, 2] },
+  Woodland:  { mtn: [0, 1], lake: [0, 1], forest: [2, 3] },
+  Highlands: { mtn: [1, 2], lake: [0, 0], forest: [1, 2] },
+  Lakeside:  { mtn: [0, 1], lake: [1, 1], forest: [1, 2] },
+  Badlands:  { mtn: [0, 1], lake: [0, 1], forest: [1, 2] }
+};
+const ISLE_LAND = { human: { Farmland: 3, Lakeside: 1 }, elf: { Woodland: 3, Lakeside: 1 }, dwarf: { Highlands: 1 }, orc: { Badlands: 1 } };
+function generateIsland(seed, D) {
+  const W = D.W, H = D.H, TOP = D.TOP, BOT = D.BOT, CXM = W / 2, MIDY = H / 2;
+  const x0 = D.BASE_W + 100, x1 = W - D.BASE_W - 100;
+  // race lands: players 0 and 1 hold the top bases (blue left, red right), 2 and 3 the bottom ones; each quarter is its player's land
+  const lands = D.races ? [0, 1, 2, 3].map(k => landRace(D.races[k] || D.races[k & 1])) : null, one = lands && lands.every(l => l === lands[0]);
+  for (let attempt = 0; attempt < 14; attempt++) {
+    const R = rng((Math.imul(seed | 0, 2654435761) ^ 0x2c1b3c6d) + attempt * 7919);
+    const names = ['Farmland', 'Woodland', 'Highlands', 'Lakeside']; let th = lands ? null : [names[Math.floor(R() * names.length)]]; // (no races: as before)
+    const lvl = attempt < 8 ? 0 : attempt < 11 ? 1 : 2;
+    const sea = { y: MIDY, cx: CXM, hw0: 70 + R() * 10, hw1: 92 + R() * 6, d0: 250, d1: 640,
+      a1: 5 + R() * 4, f1: 0.009 + R() * 0.006, p1: R() * TAU, a2: 2 + R() * 3, f2: 0.023 + R() * 0.01, p2: R() * TAU,
+      ford: { x: CXM, y: MIDY, rx: 235 + R() * 35, ry: 150 + R() * 22, k4: 0.01 + R() * 0.03, k6: (R() - 0.5) * 0.06 },
+      isle: { x: CXM, y: MIDY, rx: 118 + R() * 24, ry: 56 + R() * 12, k4: 0.05 + R() * 0.06, k6: (R() - 0.5) * 0.08 } };
+    const top = Math.round(MIDY - sea.hw1 - 14); // the top half's plain ends at the sea
+    const G = { W, H: top + 36, TOP, BOT: top, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, isle: sea, R, lands: !!lands };
+    let map;
+    if (lands) { let t = lands.map(l => pickW(R, ISLE_LAND[l])); if (one) t = t.map(() => t[0]); map = one ? layout(R, t[0], G, lvl) : joinIsle(R, t, G, lvl, H); Object.assign(map, { lands, themes: t, asym: !one && !D.open }); th = t; }
+    else map = layout(R, th[0], G, lvl);
+    const theme = th[0];
+    Object.assign(map, { H, BOT, kind: 'island', sea, midY: MIDY, bdy: D.BASE_DY, band: H - D.BASE_DY - 2 * TOP });
+    map.seed = seed; map.theme = theme; map.name = 'Island crossing (' + (lands && !one ? 'four lands' : lands ? LAND_NAME[lands[0]][theme] || theme : theme).toLowerCase() + ')';
+    rasterize(map);
+    if (validateIsle(map) || attempt === 13) { roadsIsle(map); map.attempt = attempt; return map; }
+  }
+}
+
+// Features are placed in the left half (and one optional centre feature straddling the middle), then mirrored.
+function layout(R, theme, G, lvl) {
+  const { W, H, TOP, BOT, CXM, x0 } = G, MIDY = (TOP + BOT) / 2;
+  const map = { W, H, TOP, BOT, x0: G.x0, x1: G.x1, hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], roads: [], ver: 1, theme };
+  if (G.open) { map.name = 'Open field'; return map; } // no features at all (tests, or a plain match)
+  const wts = THEMES[theme], big = G.isle ? ISLE_BIG[theme] : BIG[theme], feats = [], K = (BOT - TOP) / 320 * (G.isle ? 0.8 : 1); // K: lane depth against the old 7-row lane (320), so a wider lane gets as much cover per acre (an island quarter shares its room with the ford and the big mountain)
+  const cnt = ([a, b]) => { const n = a + Math.floor(R() * (b - a + 1)); return lvl >= 2 ? 0 : lvl ? Math.max(0, n - 1) : n; };
+  // clear of what is already placed: pad between outlines, PAD_IMP between two impassable ones, woods may run into woods;
+  // mirrored twins keep apart too
+  const clearOf = (x, y, r, pad, imp, kind) => feats.every(f => hyp(f.x - x, f.y - y) >= f.r + r + (imp && f.imp ? Math.max(pad, kind === 'rocks' || f.kind === 'rocks' ? PAD_ROCKS : PAD_IMP) : kind === 'woods' && (f.kind === 'woods' || f.kind === 'mtn') ? -10 : pad)) && (x >= CXM - 1 || Math.abs(CXM - x) >= r + (imp ? PAD_IMP / 2 : 26));
+  // an impassable feature either runs off the edge of the lane or leaves a full gap to it (no slit that traps a column); it
+  // may reach a little past the lane, not into the woods round the battlefield
+  const edgeOk = (y, r) => (y - r <= TOP + 6 || y - r >= TOP + PAD_IMP) && ((!G.isle && y + r >= BOT - 6) || y + r <= BOT - PAD_IMP) && y - r >= -36 && y + r <= H + 36; // (on the island nothing impassable runs into the sea)
+  // a wobbly ellipse as a row of circles along its long axis (spacing checks), and its half height (edge checks)
+  const caps = (p, w) => {
+    const long = p.rx >= p.ry, a = p.rot + (long ? 0 : HALF_PI), L = Math.abs(p.rx - p.ry), r = Math.min(p.rx, p.ry) * w * 1.05, out = [];
+    for (const t of [-1, -0.5, 0, 0.5, 1]) out.push({ x: p.x + dcos(a) * L * t, y: p.y + dsin(a) * L * t, r });
+    return out;
+  };
+  const halfH = (p, w) => Math.sqrt((p.rx * dsin(p.rot)) ** 2 + (p.ry * dcos(p.rot)) ** 2) * w;
+  // hills first: they shape the ground under everything else (and never block)
+  const nh = Math.round((wts.hill || 1) * (0.6 + R() * 0.8) * K);
+  for (let k = 0, tries = 0; k < nh && tries < 40; tries++) {
+    const r = SIZE.hill[0] + R() * (SIZE.hill[1] - SIZE.hill[0]), center = k === 0 && R() < 0.3 && !G.isle && !G.centre;
+    const x = center ? CXM : x0 + r * 0.8 + R() * Math.max(0, CXM - x0 - r * 1.8), y = TOP + 40 + R() * (BOT - TOP - 80);
+    if (map.hills.some(h => hyp(h.x - x, h.y - y) < (h.r + r) * 0.8)) continue;
+    map.hills.push({ x, y, r, h: 11 + R() * (HILL_H - 11) }); k++;
+  }
+  // mountains: a ridge of 2-4 wobbly ellipses along a line
+  const ridge = (x, y, len, wid, ang) => {
+    const n = 2 + Math.floor(len / 85), parts = [];
+    for (let k = 0; k < n; k++) {
+      const t = k / (n - 1) - 0.5, j = (R() - 0.5) * wid * 0.6, rx = wid * (1 + R() * 0.5), ry = wid * (0.72 + R() * 0.3);
+      parts.push({ x: x + dcos(ang) * len * t - dsin(ang) * j, y: y + dsin(ang) * len * t + dcos(ang) * j, rx, ry, rot: ang + (R() - 0.5) * 0.7, n1: R() * TAU, n2: R() * TAU });
+    }
+    return parts;
+  };
+  const partsOk = (parts, half, w) => parts.every(p => edgeOk(p.y, halfH(p, w)) && caps(p, w).every(c => (!half || (c.x - c.r >= x0 + 10 && c.x <= CXM - c.r - PAD_IMP / 2)) && clearOf(c.x, c.y, c.r, 40, true)));
+  const addMtn = (parts, x, y, center) => {
+    for (const p of parts) for (const c of caps(p, 1.2)) feats.push({ kind: 'mtn', x: c.x, y: c.y, r: c.r, imp: true });
+    const m = { x, y, h: 20 + R() * 8, parts, center: !!center }; mtnBox(m); map.mtns.push(m); // (the view's crags top out under the fog layer)
+    if (center) m._c = 1;
+  };
+  const nf0 = feats.length;
+  if (G.centre) for (const f of G.centre) feats.push(f); // race lands: the shared middle (centre feature, the island's ford and big mountain) came with the first land
+  else if (G.isle) {
+    // the island map: the shallows and the way up to them stay clear; a big mountain stands over the middle of the top half, so
+    // everything heading across funnels past the middle (GEP's sketch)
+    const fd = G.isle.ford;
+    for (const c of caps({ x: fd.x, y: fd.y, rx: fd.rx, ry: fd.ry, rot: 0 }, 1.1)) feats.push({ kind: 'ford', x: c.x, y: c.y, r: c.r });
+    for (let tries = 0; tries < 12; tries++) {
+      const yc = TOP + 60 + R() * 40, parts = [{ x: CXM, y: yc, rx: 150 + R() * 50, ry: 118 + R() * 32, rot: 0, n1: R() < 0.5 ? 0 : PI, n2: R() < 0.5 ? 0 : PI }];
+      const d = 150 + R() * 60, q = { x: CXM - d, y: TOP + 40 + R() * 50, rx: 90 + R() * 40, ry: 70 + R() * 30, rot: (R() - 0.5) * 0.8, n1: R() * TAU, n2: R() * TAU };
+      parts.push(q, { x: CXM + d, y: q.y, rx: q.rx, ry: q.ry, rot: -q.rot, n1: -q.n1, n2: -q.n2 });
+      if (R() < 0.7) { const o = { x: q.x - 110 - R() * 50, y: TOP + 10 + R() * 30, rx: 70 + R() * 30, ry: 55 + R() * 25, rot: (R() - 0.5) * 0.8, n1: R() * TAU, n2: R() * TAU }; parts.push(o, { x: 2 * CXM - o.x, y: o.y, rx: o.rx, ry: o.ry, rot: -o.rot, n1: -o.n1, n2: -o.n2 }); }
+      const foot = Math.max(...parts.map(p => p.y + halfH(p, 1.2)));
+      if (foot > fd.y - fd.ry * 1.12 - 150 || !parts.every(p => edgeOk(p.y, halfH(p, 1.2)))) continue; // (it straddles the middle by design: no partsOk)
+      addMtn(parts, CXM, yc, true);
+      const yb = fd.y - fd.ry; feats.push({ kind: 'keep', x: CXM - 40, y: (foot + yb) / 2, r: Math.max(40, (yb - foot) / 2) }); // the pass below it
+      break;
+    }
+  } else if (R() < 0.75) { // an optional centre feature, symmetric by construction (a centre part has no turn and no wobble phase; side parts are mirrored)
+    let kind = pickW(R, lvl >= 2 ? wts : big.mid); if (kind === 'field') kind = 'woods';
+    const y = MIDY + (R() - 0.5) * 140;
+    if (kind === 'mtn' && lvl < 2) {
+      const wid = 34 + R() * 14, tall = R() < 0.5, d = 40 + R() * 50, j = (R() - 0.5) * 40, side = R() < 0.6;
+      const parts = [{ x: CXM, y, rx: wid * (tall ? 0.85 : 1.35), ry: wid * (tall ? 1.35 : 0.8), rot: 0, n1: 0, n2: 0 }];
+      if (side) { const q = { x: CXM - d, y: y + j, rx: wid * (0.9 + R() * 0.3), ry: wid * (0.6 + R() * 0.25), rot: (R() - 0.5) * 0.8, n1: R() * TAU, n2: R() * TAU }; parts.push(q, { x: CXM + d, y: q.y, rx: q.rx, ry: q.ry, rot: -q.rot, n1: -q.n1, n2: -q.n2 }); }
+      if (partsOk(parts, false, 1.2)) addMtn(parts, CXM, y, true);
+    } else if (kind === 'lake' && lvl < 2) {
+      const p = { x: CXM, y, rx: 70 + R() * 40, ry: 0, rot: 0, n1: 0, n2: 0, a2: 0.06 + R() * 0.1, n3: 0, depth: 8, deep: 0.6, lake: true }; p.ry = p.rx * (0.55 + R() * 0.25);
+      if (partsOk([p], false, 1.2 + p.a2)) { p._c = 1; map.ponds.push(p); for (const c of caps(p, 1.2 + p.a2)) feats.push({ kind: 'lake', x: c.x, y: c.y, r: c.r, imp: true, center: true }); }
+    } else if (kind !== 'hill' && SIZE[kind]) { const r = SIZE[kind][0] + R() * (SIZE[kind][1] - SIZE[kind][0]); feats.push({ kind, x: CXM, y, r, center: true, imp: kind === 'rocks' || kind === 'pond' }); }
+  }
+  const cfeats = feats.slice(nf0); // what the middle holds (the other land is laid out round the same)
+  // race lands: every land has a mountain, a forest and some water (GEP 2026-12-21), unless the middle already gives it one
+  const must = G.lands && lvl < 2 && !G.open, midHas = k => cfeats.some(f => f.kind === k);
+  // ridges along both edges of the lane (a valley), then the other mountains: some lean on an edge, most stand in the lane
+  const nWall = big.walls && lvl < 2 ? 2 : 0, nM = Math.max(cnt(big.mtn), must && !midHas('mtn') && !nWall ? 1 : 0);
+  for (let k = 0, tries = 0; k < nWall + nM && tries < 80; tries++) {
+    const edge = k < nWall ? (k ? 1 : -1) : R() < 0.35 ? (R() < 0.5 || G.isle ? -1 : 1) : 0;
+    const len = edge ? 150 + R() * 150 : 80 + R() * 130, wid = edge ? 36 + R() * 16 : 34 + R() * 18, ang = edge ? (R() - 0.5) * 0.5 : (R() - 0.5) * 1.9;
+    const x = x0 + 20 + len / 2 + wid + R() * Math.max(0, CXM - x0 - len - 2 * wid - 90);
+    const y = edge < 0 ? TOP + wid * (R() * 0.55 - 0.2) : edge > 0 ? BOT - wid * (R() * 0.55 - 0.2) : TOP + 120 + R() * (BOT - TOP - 240);
+    const parts = ridge(x, y, len, wid, ang);
+    if (!partsOk(parts, true, 1.2)) continue;
+    addMtn(parts, x, y); k++;
+  }
+  // lakes: big wobbly water with a deep middle that only walkers wade
+  const nL = cnt(big.lake);
+  for (let k = 0, tries = 0; k < nL && tries < 80; tries++) {
+    const rx = 84 + R() * 48, ry = rx * (0.5 + R() * 0.25), edge = R() < 0.3 ? (R() < 0.5 || G.isle ? -1 : 1) : 0, rot = (R() - 0.5) * 0.7;
+    const x = x0 + 20 + rx * 1.3 + R() * Math.max(0, CXM - x0 - 2.6 * rx - 70), y = edge < 0 ? TOP + ry * (0.1 + R() * 0.3) : edge > 0 ? BOT - ry * (0.1 + R() * 0.3) : TOP + 60 + ry + R() * Math.max(0, BOT - TOP - 120 - 2 * ry);
+    const p = { x, y, rx, ry, rot, n1: R() * TAU, n2: R() * TAU, a2: 0.06 + R() * 0.12, n3: R() * TAU, depth: 8, deep: 0.6, lake: true };
+    if (!partsOk([p], true, 1.2 + p.a2)) continue;
+    map.ponds.push(p); for (const c of caps(p, 1.2 + p.a2)) feats.push({ kind: 'lake', x: c.x, y: c.y, r: c.r, imp: true }); k++;
+  }
+  // every map has a village on each side (houses are the most fun thing to fight over and knock down), placed before the
+  // forests take the room
+  for (let tries = 0; tries < 70 && !feats.some(f => f.kind === 'village' && !f.center); tries++) {
+    const r = (SIZE.village[0] + R() * (SIZE.village[1] - SIZE.village[0])) * (tries > 35 ? 0.8 : 1), x = x0 + r + R() * (CXM - 30 - 2 * r - x0), y = TOP + r * 0.45 + R() * (BOT - TOP - r * 0.9);
+    if (x <= CXM - r - 26 && clearOf(x, y, r, 28)) feats.push({ kind: 'village', x, y, r });
+  }
+  // race lands: a pond if this land has no water yet (before the forests and the small features take the room)
+  if (must && !feats.some(f => f.kind === 'pond' || f.kind === 'lake')) for (let tries = 0; tries < 120; tries++) {
+    const r = (SIZE.pond[0] + R() * (SIZE.pond[1] - SIZE.pond[0])) * (tries > 60 ? 0.75 : 1), x = x0 + r + R() * (CXM - 30 - r - x0 - r), y = TOP + r * 0.45 + R() * (BOT - TOP - r * 0.9);
+    if (x > CXM - r - 26 || !clearOf(x, y, r, 28, true, 'pond') || !edgeOk(y, r * 0.75)) continue;
+    feats.push({ kind: 'pond', x, y, r, imp: true }); break;
+  }
+  // forests: a few big woods
+  const nF = Math.max(cnt(big.forest), must ? 1 : 0);
+  for (let k = 0, tries = 0; k < nF && tries < 60; tries++) {
+    const r = (SIZE.forest[0] + R() * (SIZE.forest[1] - SIZE.forest[0])) * (must && tries > 30 ? 0.7 : 1), x = x0 + r * 0.8 + R() * Math.max(0, CXM - 30 - 1.8 * r - x0), y = TOP + r * 0.2 + R() * (BOT - TOP - r * 0.4);
+    if (x > CXM - r - 26 || !clearOf(x, y, r, 26, false, 'woods')) continue;
+    feats.push({ kind: 'woods', x, y, r, big: true }); k++;
+  }
+  const want = Math.round((7 + Math.floor(R() * 4)) * K), kinds = Object.assign({}, wts); delete kinds.hill;
+  for (let tries = 0; feats.filter(f => !f.center && f.kind !== 'mtn' && f.kind !== 'lake' && !f.big).length < want && tries < 220; tries++) { // (the village counts)
+    const kind = pickW(R, kinds);
+    const r = (SIZE[kind][0] + R() * (SIZE[kind][1] - SIZE[kind][0])) * (tries > 130 ? 0.75 : 1), imp = kind === 'rocks' || kind === 'pond'; // smaller ones fill the last gaps
+    const x = x0 + r + R() * (CXM - 30 - r - x0 - r), edge = kind === 'woods' || kind === 'rocks' ? 0.25 : 0.45;
+    const y = TOP + r * edge + R() * (BOT - TOP - 2 * r * edge);
+    if (x > CXM - r - 26 || !clearOf(x, y, r, 28, imp, kind) || (imp && !edgeOk(y, r * 0.75))) continue;
+    feats.push({ kind, x, y, r, imp });
+  }
+  // lone trees and small copses dotted over the open ground
+  const lone = Math.round((6 + Math.floor(R() * 7)) * K);
+  for (let k = 0, tries = 0; k < lone && tries < 90; tries++) {
+    const x = x0 + 10 + R() * (CXM - x0 - 30), y = TOP + 14 + R() * (BOT - TOP - 28);
+    if (!clearOf(x, y, 12, 18)) continue;
+    feats.push({ kind: 'lone', x, y, r: 12 }); k++;
+  }
+  // single boulders strewn over the open ground (own random stream, so the rest of the map is the same with or without them)
+  const RB = rng(Math.imul(G.seed, 40503) + 13), nb = Math.round((5 + Math.floor(RB() * 5)) * K);
+  for (let k = 0, tries = 0; k < nb && tries < 140; tries++) {
+    const r = 8 + RB() * 6, x = x0 + 10 + r + RB() * (CXM - x0 - 50 - 2 * r), y = TOP + 16 + r + RB() * (BOT - TOP - 32 - 2 * r);
+    if (!clearOf(x, y, r, 22, true, 'rocks')) continue;
+    feats.push({ kind: 'boulder', x, y, r, imp: true }); k++;
+  }
+  const LISTS = ['trees', 'houses', 'rocks', 'walls', 'ruins', 'farms', 'props', 'woods', 'ponds'];
+  for (const f of feats) {
+    if (G.centre && G.centre.includes(f)) continue; // (built by the first land)
+    const n0 = f.center && LISTS.map(k => map[k].length);
+    BUILD[f.kind](R, map, f, G);
+    if (n0) LISTS.forEach((k, i) => { for (let j = n0[i]; j < map[k].length; j++) map[k][j]._c = 1; });
+  }
+  // boulders fallen at the foot of the cliffs
+  for (const m of map.mtns) for (const p of m.parts) {
+    if (R() < 0.35) continue;
+    const a = R() * TAU, k = wob(p, a), lx = dcos(a) * k * p.rx, ly = dsin(a) * k * p.ry, c = dcos(p.rot), s = dsin(p.rot);
+    const x = p.x + lx * c - ly * s, y = p.y + lx * s + ly * c, r = 6 + R() * 5;
+    if (y < TOP - 6 || y > BOT + 6 || (m.center && x > CXM - r - 6) || mtnQ(m, x, y) < 0.97) continue;
+    const rk = { x, y, r, kind: Math.floor(R() * 3), rot: R() * TAU, foot: true }; if (m.center) rk._c = 1; map.rocks.push(rk);
+  }
+  if (G.keep) { map.cfeats = cfeats; return map; } // race lands: joined with the other lands (joinLands, joinIsle) instead of mirrored
+  mirror(map, G, R);
+  return map;
+}
+
+const treeKind = (R, theme) => { const pine = theme === 'Highlands' ? 0.75 : theme === 'Woodland' ? 0.45 : theme === 'Lakeside' ? 0.35 : theme === 'Badlands' ? 0.3 : 0.2; return R() < pine ? 'pine' : R() < 0.12 ? 'old' : 'leaf'; };
+function plantTrees(R, map, f, blob, spacing, half) {
+  const minX = Math.min(...blob.map(c => c.x - c.r)), maxX = Math.max(...blob.map(c => c.x + c.r));
+  const minY = Math.min(...blob.map(c => c.y - c.r)), maxY = Math.max(...blob.map(c => c.y + c.r));
+  const got = [];
+  for (let y = minY; y <= maxY; y += spacing * 0.87) for (let x = minX; x <= maxX; x += spacing) {
+    const px = x + (R() - 0.5) * spacing * 0.7 + ((Math.round((y - minY) / (spacing * 0.87)) % 2) ? spacing / 2 : 0), py = y + (R() - 0.5) * spacing * 0.6;
+    if (half && px > map.W / 2 - 3) continue;
+    if (!inBlob(blob, px, py, -5) || py < map.TOP - 20 || py > map.BOT + 20) continue;
+    if (map.mtns.some(m => mtnQ(m, px, py) < 1.04)) continue; // a wood running up to a mountain stops at the foot of the cliff
+    if (got.some(t => hyp(t.x - px, t.y - py) < spacing * 0.72)) continue;
+    const edge = !inBlob(blob, px, py, -16);
+    got.push({ x: px, y: py, kind: treeKind(R, map.theme), s: (edge ? 0.78 : 0.92) + R() * 0.3, rot: R() * 6.283 });
+  }
+  return got;
+}
+const BUILD = {
+  mtn() {}, lake() {}, ford() {}, keep() {}, // placed in layout() (ford, keep: the island map's clear ground)
+  woods(R, map, f) {
+    // a forest (f.big) is a wider spread of more clumps, its trees a little further apart
+    const blob = [], n = f.big ? 4 + Math.floor(R() * 3) : 2 + Math.floor(R() * 3), spread = f.big ? 0.55 : 0.42;
+    for (let k = 0; k < n; k++) { const a = R() * 6.283, d = f.r * spread * R(); blob.push({ x: f.x + dcos(a) * d * (f.center ? 0 : 1.3), y: f.y + dsin(a) * d, r: f.r * (f.big ? 0.4 + R() * 0.2 : 0.48 + R() * 0.24) }); }
+    if (f.center) for (const c of blob.slice()) if (Math.abs(c.x - map.W / 2) > 1) blob.push({ x: map.W - c.x, y: c.y, r: c.r });
+    const trees = plantTrees(R, map, f, blob, (f.big ? 21 : 19) * (map.theme === 'Badlands' ? 1.3 : 1), f.center); // (the Orcs' withered woods stand thinner)
+    map.woods.push({ blob, x: f.x, y: f.y, r: f.r, center: !!f.center, big: !!f.big });
+    for (const t of trees) map.trees.push(t);
+    // undergrowth: a few boulders in big woods
+    if (f.r > 70 && R() < 0.4) { const a = R() * 6.283, x = f.x + dcos(a) * f.r * 0.3, y = f.y + dsin(a) * f.r * 0.3; if (!f.center || x < map.W / 2 - 14) map.rocks.push({ x, y, r: 9 + R() * 4, kind: Math.floor(R() * 3), rot: R() * 6.283 }); }
+  },
+  lone(R, map, f) {
+    if (R() < 0.35) { // a small copse of 2-4 trees
+      const n = 2 + Math.floor(R() * 3), blob = [{ x: f.x, y: f.y, r: 22 }];
+      map.woods.push({ blob, x: f.x, y: f.y, r: 22 });
+      for (let k = 0; k < n; k++) { const a = k * 6.283 / n + R(), d = 8 + R() * 6; map.trees.push({ x: f.x + dcos(a) * d, y: f.y + dsin(a) * d, kind: treeKind(R, map.theme), s: 0.85 + R() * 0.3, rot: R() * 6.283 }); }
+    } else {
+      map.woods.push({ blob: [{ x: f.x, y: f.y, r: 9 }], x: f.x, y: f.y, r: 9, lone: true });
+      map.trees.push({ x: f.x, y: f.y, kind: R() < 0.3 ? 'old' : treeKind(R, map.theme), s: 1 + R() * 0.25, rot: R() * 6.283, lone: true });
+    }
+  },
+  village(R, map, f) {
+    const n = f.center ? 2 : 3 + Math.floor(R() * 3), a0 = R() * 6.283, placed = [];
+    const styles = ['cottage', 'farmhouse', 'barn', 'townhouse'];
+    for (let k = 0, tries = 0; k < n && tries < 30; tries++) {
+      const a = f.center ? (k === 0 ? PI : PI) + (R() - 0.5) * 1.2 + k * 1.5 : a0 + k * 6.283 / n + (R() - 0.5) * 0.5;
+      const rho = f.r * (0.45 + R() * 0.2), x = f.x + dcos(a) * rho * 1.15, y = clamp(f.y + dsin(a) * rho, map.TOP + 18, map.BOT - 18);
+      if (f.center && x > map.W / 2 - 26) continue;
+      const style = styles[Math.floor(R() * styles.length)], big = style === 'barn' || style === 'farmhouse';
+      const w = big ? 40 + R() * 6 : 32 + R() * 6, d = big ? 26 + R() * 4 : 22 + R() * 4;
+      const rot = (Math.abs(dcos(a)) > 0.7 ? PI / 2 : 0) + (R() - 0.5) * 0.24;
+      const h = { x, y, w, d, rot, style, roof: Math.floor(R() * 3) };
+      if (placed.some(o => hyp(o.x - x, o.y - y) < (o.w + w) / 2 + 22)) continue;
+      placed.push(h); k++;
+    }
+    for (const h of placed) map.houses.push(h);
+    // yard clutter (cosmetic): a well or cart in the middle, hay, barrels
+    const centerProps = ['well', 'cart', 'hay', 'stall'];
+    if (!f.center) map.props.push({ kind: centerProps[Math.floor(R() * centerProps.length)], x: f.x, y: f.y, rot: R() * 6.283 });
+    for (const h of placed) if (R() < 0.6) { const a = R() * 6.283; map.props.push({ kind: R() < 0.5 ? 'hay' : 'barrels', x: h.x + dcos(a) * (h.w / 2 + 9), y: h.y + dsin(a) * (h.d / 2 + 9), rot: R() * 6.283 }); }
+    // a garden wall off one or two houses
+    for (const h of placed) if (R() < 0.45) {
+      const c = dcos(h.rot), s = dsin(h.rot), side = R() < 0.5 ? -1 : 1, L = 26 + R() * 18;
+      const ax = h.x + c * h.w / 2 * side - s * h.d / 2, ay = h.y + s * h.w / 2 * side + c * h.d / 2;
+      const bx = ax + c * L * side, by = ay + s * L * side;
+      if (!f.center || Math.max(ax, bx) < map.W / 2 - 8) map.walls.push({ x0: ax, y0: ay, x1: bx, y1: by, kind: R() < 0.5 ? 'stone' : 'fence' });
+    }
+  },
+  field(R, map, f) { // a walled crop field: walls on three sides, a gate in one of them
+    const w = f.r * (1.4 + R() * 0.3), d = f.r * (1.0 + R() * 0.25), rot = (R() - 0.5) * 0.35, kind = R() < 0.5 ? 'stone' : R() < 0.5 ? 'hedge' : 'fence';
+    const crop = ['wheat', 'corn', 'pumpkin', 'cabbage'][Math.floor(R() * 4)];
+    map.farms.push({ x: f.x, y: f.y, w, d, rot, crop });
+    const c = dcos(rot), s = dsin(rot), P = (lx, ly) => [f.x + lx * c - ly * s, f.y + lx * s + ly * c];
+    const corners = [P(-w / 2, -d / 2), P(w / 2, -d / 2), P(w / 2, d / 2), P(-w / 2, d / 2)];
+    const open = Math.floor(R() * 4), gateSide = (open + 1 + Math.floor(R() * 3)) % 4;
+    for (let k = 0; k < 4; k++) {
+      if (k === open) continue;
+      const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % 4];
+      if (k === gateSide) { // two pieces with a gap for a gate
+        const g0 = 0.38 + R() * 0.1, g1 = g0 + 0.22;
+        map.walls.push({ x0: ax, y0: ay, x1: ax + (bx - ax) * g0, y1: ay + (by - ay) * g0, kind });
+        map.walls.push({ x0: ax + (bx - ax) * g1, y0: ay + (by - ay) * g1, x1: bx, y1: by, kind });
+      } else map.walls.push({ x0: ax, y0: ay, x1: bx, y1: by, kind });
+    }
+  },
+  boulder(R, map, f) { map.rocks.push({ x: f.x, y: f.y, r: f.r, kind: (f.x * 7 + f.y * 3 | 0) % 3, rot: f.x * 0.37 + f.y * 0.11 }); }, // (no draws from R: see layout)
+  rocks(R, map, f) {
+    const n = 2 + Math.floor(R() * 3);
+    for (let k = 0; k < n; k++) {
+      const a = R() * 6.283, d = k ? f.r * (0.3 + R() * 0.45) : 0, r = k ? 9 + R() * 9 : 15 + R() * 8;
+      const x = f.x + dcos(a) * d * (f.center ? 0.6 : 1), y = f.y + dsin(a) * d;
+      if (f.center && k && x > map.W / 2 - r) continue;
+      map.rocks.push({ x, y, r, kind: Math.floor(R() * 3), rot: R() * 6.283 });
+    }
+  },
+  pond(R, map, f) {
+    // a centre pond keeps the wobble phases at 0, which makes its outline mirror-symmetric
+    map.ponds.push({ x: f.x, y: f.y, rx: f.r, ry: f.r * (0.55 + R() * 0.2), rot: f.center ? 0 : (R() - 0.5) * 0.6, n1: f.center ? 0 : R() * 6.283, n2: f.center ? 0 : R() * 6.283, depth: 5 });
+  },
+  ruin(R, map, f) { map.ruins.push({ x: f.x, y: f.y, w: 46 + R() * 8, d: 30 + R() * 6, rot: f.center ? 0 : (R() - 0.5) * 0.5, style: R() < 0.5 ? 'chapel' : 'tower' }); }
+};
+// mirror everything left of the middle to the right half
+function mirror(map, G, R) {
+  if (G.isle || G.coast) dryOut(map, G.isle || G.coast);
+  const W = G.W, M = x => W - x, edge = x => Math.abs(x - W / 2) < 0.5;
+  const twin = (list, f) => { const n = list.length; for (let i = 0; i < n; i++) { const o = list[i]; if (!edge(o.x)) list.push(f(o)); } };
+  twin(map.hills, h => Object.assign({}, h, { x: M(h.x) }));
+  twin(map.ponds, p => Object.assign({}, p, { x: M(p.x), rot: -p.rot, n1: -p.n1, n2: -p.n2, n3: -(p.n3 || 0) }));
+  twin(map.mtns, m => { const t = Object.assign({}, m, { x: M(m.x), parts: m.parts.map(p => Object.assign({}, p, { x: M(p.x), rot: -p.rot, n1: -p.n1, n2: -p.n2 })) }); mtnBox(t); return t; });
+  map.mtns.forEach((m, i) => { m.id = i; });
+  twin(map.trees, t => Object.assign({}, t, { x: M(t.x), rot: PI - t.rot }));
+  twin(map.houses, h => Object.assign({}, h, { x: M(h.x), rot: -h.rot, flip: true }));
+  twin(map.rocks, r => Object.assign({}, r, { x: M(r.x), rot: PI - r.rot }));
+  twin(map.ruins, r => Object.assign({}, r, { x: M(r.x), rot: -r.rot }));
+  twin(map.farms, f => Object.assign({}, f, { x: M(f.x), rot: -f.rot }));
+  twin(map.props, p => Object.assign({}, p, { x: M(p.x), rot: PI - p.rot }));
+  twin(map.woods, w => Object.assign({}, w, { x: M(w.x), blob: w.blob.map(c => ({ x: M(c.x), y: c.y, r: c.r })) }));
+  const nw = map.walls.length; for (let i = 0; i < nw; i++) { const w = map.walls[i]; map.walls.push(Object.assign({}, w, { x0: M(w.x0), x1: M(w.x1) })); }
+  if (G.isle) { mirrorY(map, G.isle.y); isleDress(R, map, G.isle); }
+  map.mtns.forEach((m, i) => { m.id = i; });
+  map.trees.forEach((t, i) => { t.id = i; t.alive = true; });
+  map.houses.forEach((h, i) => { h.id = i; h.alive = true; h.hp = h.maxHp = HOUSE_HP; });
+  map.walls.forEach((w, i) => { w.id = i; w.alive = true; });
+  untag(map);
+}
+const LAND_LISTS = ['hills', 'ponds', 'mtns', 'trees', 'houses', 'rocks', 'ruins', 'farms', 'props', 'woods', 'walls'];
+function untag(map) { for (const k of LAND_LISTS) for (const o of map[k]) if (o._c) delete o._c; }
+// Race lands (GEP 2026-12-21): two (lane) or four (island) lands, each laid out on the left half (the top-left quarter) round
+// the same middle and turned into place, instead of one land mirrored. src: lists to copy; fx/fy: mirror in x / y
+function placeInto(dst, src, W, fx, fy, y0) {
+  const MX = x => fx ? W - x : x, MY = y => fy ? 2 * y0 - y : y, sr = (fx ? -1 : 1) * (fy ? -1 : 1);
+  const turn = a => fx && fy ? a + PI : fx ? PI - a : fy ? -a : a; // a facing angle (trees, rocks, props) under the mirrors
+  const ell = p => Object.assign({}, p, { x: MX(p.x), y: MY(p.y), rot: sr * p.rot, n1: fx && !fy ? -p.n1 : fy && !fx ? PI - p.n1 : fx && fy ? p.n1 - PI : p.n1, n2: fx && !fy ? -p.n2 : fy && !fx ? PI - p.n2 : fx && fy ? p.n2 - PI : p.n2 });
+  for (const h of src.hills) dst.hills.push(Object.assign({}, h, { x: MX(h.x), y: MY(h.y) }));
+  for (const p of src.ponds) { const q = ell(p); q.n3 = (fx !== fy ? -1 : 1) * (p.n3 || 0); dst.ponds.push(q); }
+  for (const m of src.mtns) { const t = Object.assign({}, m, { x: MX(m.x), y: MY(m.y), parts: m.parts.map(ell) }); mtnBox(t); dst.mtns.push(t); }
+  for (const t of src.trees) dst.trees.push(Object.assign({}, t, { x: MX(t.x), y: MY(t.y), rot: turn(t.rot) }));
+  for (const h of src.houses) dst.houses.push(Object.assign({}, h, { x: MX(h.x), y: MY(h.y), rot: sr * h.rot, flip: (fx !== fy) !== !!h.flip }));
+  for (const r of src.rocks) dst.rocks.push(Object.assign({}, r, { x: MX(r.x), y: MY(r.y), rot: turn(r.rot) }));
+  for (const r of src.ruins) dst.ruins.push(Object.assign({}, r, { x: MX(r.x), y: MY(r.y), rot: sr * r.rot }));
+  for (const f of src.farms) dst.farms.push(Object.assign({}, f, { x: MX(f.x), y: MY(f.y), rot: sr * f.rot }));
+  for (const p of src.props) dst.props.push(Object.assign({}, p, { x: MX(p.x), y: MY(p.y), rot: turn(p.rot) }));
+  for (const w of src.woods) dst.woods.push(Object.assign({}, w, { x: MX(w.x), y: MY(w.y), blob: w.blob.map(c => ({ x: MX(c.x), y: MY(c.y), r: c.r })) }));
+  for (const w of src.walls) dst.walls.push(Object.assign({}, w, { x0: MX(w.x0), x1: MX(w.x1), y0: MY(w.y0), y1: MY(w.y1) }));
+}
+const pickLists = (map, f) => { const o = {}; for (const k of LAND_LISTS) o[k] = map[k].filter(f); return o; };
+const midX = W => o => Math.abs(o.x - W / 2) >= 0.5; // (a piece standing on the middle line is its own mirror image)
+// the lane: the left land as built (with the middle), the middle's left pieces turned to the right, the right land turned over
+function joinLands(R, th, G, lvl) {
+  const A = layout(R, th[0], Object.assign({}, G, { keep: true }), lvl);
+  if (!A.cfeats) return A; // (an open field: nothing to join)
+  const B = layout(rng(Math.imul(G.seed | 0, 2246822519) ^ 0x7f4a7c15), th[1], Object.assign({}, G, { keep: true, centre: A.cfeats }), lvl);
+  return joinX(A, [B], G, R);
+}
+function joinX(A, others, G, R) {
+  const sea = G.isle || G.coast, W = G.W; if (sea) for (const m of [A].concat(others)) dryOut(m, sea);
+  const mid = pickLists(A, o => o._c && (o.x == null || midX(W)(o))); mid.walls = A.walls.filter(w => w._c);
+  placeInto(A, mid, W, true, false);
+  placeInto(A, pickLists(others[0], o => o.x == null || midX(W)(o)), W, true, false); // (walls have no x: all of them)
+  delete A.cfeats; finishLands(A);
+  return A;
+}
+// the island: top-left land A (with the middle: the ford's clear ground and the big mountain), top-right B, bottom-left C and
+// bottom-right D, each laid out as a top-left quarter round A's middle; the bottom quarters are turned upside down
+function joinIsle(R, th, G, lvl, H) {
+  const A = layout(R, th[0], Object.assign({}, G, { keep: true }), lvl);
+  if (!A.cfeats) return A; // (an open field)
+  const Q = [1, 2, 3].map(k => layout(rng(Math.imul(G.seed | 0, 2246822519) ^ (0x7f4a7c15 + k * 7919)), th[k], Object.assign({}, G, { keep: true, centre: A.cfeats }), lvl));
+  const sea = G.isle, W = G.W, y0 = sea.y; for (const m of [A].concat(Q)) dryOut(m, sea);
+  const midAll = pickLists(A, o => o._c), midSide = pickLists(A, o => o._c && midX(W)(o));
+  const all = m => pickLists(m, o => o.x == null || midX(W)(o));
+  placeInto(A, midSide, W, true, false);                                  // the middle's top-right pieces
+  placeInto(A, all(Q[0]), W, true, false);                                 // B: top right
+  placeInto(A, all(Q[1]), W, false, true, y0); placeInto(A, midAll, W, false, true, y0); placeInto(A, midSide, W, true, true, y0); // C: bottom left, and the middle's bottom
+  placeInto(A, all(Q[2]), W, true, true, y0);                              // D: bottom right
+  isleDress(R, A, sea);
+  delete A.cfeats; finishLands(A);
+  return A;
+}
+function finishLands(map) {
+  map.mtns.forEach((m, i) => { m.id = i; });
+  map.trees.forEach((t, i) => { t.id = i; t.alive = true; });
+  map.houses.forEach((h, i) => { h.id = i; h.alive = true; h.hp = h.maxHp = HOUSE_HP; });
+  map.walls.forEach((w, i) => { w.id = i; w.alive = true; });
+  untag(map);
+}
+// every land has water, woods and a mountain (the middle's count for both halves)
+function landsOk(map) {
+  if (!map.lands || map.name === 'Open field') return true;
+  for (const side of [0, 1]) {
+    const inH = x => side ? x > map.W / 2 - 0.5 : x < map.W / 2 + 0.5;
+    if (!map.ponds.some(p => inH(p.x)) || !map.mtns.some(m => inH(m.x)) || !map.woods.some(w => !w.lone && w.r > 40 && inH(w.x))) return false;
+  }
+  return true;
+}
+// which race's land a point lies in (the view's looks): the lane's halves, the island's quarters
+function landAt(map, x, y) {
+  if (!map || !map.lands) return null;
+  const right = x >= map.W / 2 ? 1 : 0;
+  return map.kind === 'island' ? map.lands[right + (y >= map.midY ? 2 : 0)] : map.lands[right];
+}
+// The island and coast maps: nothing stands in the sea or the shallows (woods that run down to the shore stop at it: the sea wins in rasterize)
+function dryOut(map, sea) {
+  const wet = (x, y, r) => seaType(sea, x, y) >= 0 || seaType(sea, x, y + r) >= 0 || seaType(sea, x + r, y) >= 0 || seaType(sea, x - r, y) >= 0 || seaType(sea, x, y - r) >= 0;
+  map.trees = map.trees.filter(t => !wet(t.x, t.y, 4));
+  map.houses = map.houses.filter(h => !wet(h.x, h.y, Math.max(h.w, h.d) / 2 + 4));
+  map.rocks = map.rocks.filter(r => !wet(r.x, r.y, r.r));
+  map.props = map.props.filter(p => !wet(p.x, p.y, 6));
+  map.farms = map.farms.filter(f => !wet(f.x, f.y, Math.max(f.w, f.d) / 2));
+  map.ruins = map.ruins.filter(r => !wet(r.x, r.y, Math.max(r.w, r.d) / 2));
+  map.walls = map.walls.filter(w => !wet(w.x0, w.y0, 4) && !wet(w.x1, w.y1, 4));
+}
+// mirror the top half to the bottom (y -> 2 y0 - y): each side's bottom base faces the same ground as its top base
+function mirrorY(map, y0) {
+  const M = y => 2 * y0 - y, twin = (list, f) => { const n = list.length; for (let i = 0; i < n; i++) list.push(f(list[i])); };
+  twin(map.hills, h => Object.assign({}, h, { y: M(h.y) }));
+  // a wobbly ellipse turned upside down: angle a -> -a, so rot and the cos phase flip sign and the sin phases become PI - n
+  twin(map.ponds, p => Object.assign({}, p, { y: M(p.y), rot: -p.rot, n1: PI - p.n1, n2: PI - p.n2, n3: -(p.n3 || 0) }));
+  twin(map.mtns, m => { const t = Object.assign({}, m, { y: M(m.y), parts: m.parts.map(p => Object.assign({}, p, { y: M(p.y), rot: -p.rot, n1: PI - p.n1, n2: PI - p.n2 })) }); mtnBox(t); return t; });
+  twin(map.trees, t => Object.assign({}, t, { y: M(t.y), rot: -t.rot }));
+  twin(map.houses, h => Object.assign({}, h, { y: M(h.y), rot: -h.rot, flip: !h.flip }));
+  twin(map.rocks, r => Object.assign({}, r, { y: M(r.y), rot: -r.rot }));
+  twin(map.ruins, r => Object.assign({}, r, { y: M(r.y), rot: -r.rot }));
+  twin(map.farms, f => Object.assign({}, f, { y: M(f.y), rot: -f.rot }));
+  twin(map.props, p => Object.assign({}, p, { y: M(p.y), rot: -p.rot }));
+  twin(map.woods, w => Object.assign({}, w, { y: M(w.y), blob: w.blob.map(c => ({ x: c.x, y: M(c.y), r: c.r })) }));
+  twin(map.walls, w => Object.assign({}, w, { y0: M(w.y0), y1: M(w.y1) }));
+}
+// The island itself: an old ruin in the middle and a few trees round it, the same in all four quarters
+function isleDress(R, map, sea) {
+  const e = sea.isle;
+  map.ruins.push({ x: e.x, y: e.y, w: 46 + R() * 8, d: 30 + R() * 6, rot: 0, style: R() < 0.5 ? 'chapel' : 'tower' });
+  for (let k = 0, tries = 0; k < 2 && tries < 30; tries++) {
+    const dx = 36 + R() * (e.rx - 40), dy = 10 + R() * (e.ry - 14);
+    if (ellQ(e, e.x - dx, e.y - dy) > 0.72 || (dx < 44 && dy < 30)) continue;
+    const kind = R() < 0.5 ? 'leaf' : 'pine', s = 0.9 + R() * 0.25, rot = R() * TAU;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const x = e.x + sx * dx, y = e.y + sy * dy;
+      map.woods.push({ blob: [{ x, y, r: 9 }], x, y, r: 9, lone: true });
+      map.trees.push({ x, y, kind, s, rot: sx * sy > 0 ? rot : -rot, lone: true });
+    }
+    k++;
+  }
+}
+
+// ---------------------------------------------------------------- grid
+function rasterize(map) {
+  const nx = Math.ceil(map.W / CELL), ny = Math.ceil(map.H / CELL), N = nx * ny;
+  Object.assign(map, { nx, ny, N, type: new Uint8Array(N), owner: new Int16Array(N).fill(-1), hgt: new Float32Array(N), slope: new Float32Array(N), crater: new Uint8Array(N) });
+  map.cy0 = Math.ceil(map.TOP / CELL - 0.5); map.cy1 = Math.floor(map.BOT / CELL - 0.5); // rows whose centre is inside the lane
+  map.flow = []; map.flowVer = [];
+  map.cx0 = Math.max(1, Math.floor((map.x0 - 90) / CELL)); map.cx1 = Math.min(nx - 2, Math.ceil((map.x1 + 90) / CELL)); // field domain
+  const sea = map.sea || null;
+  if (sea && map.kind === 'island') { map.gx0 = map.cx0; map.gx1 = map.cx1; map.cx0 = 1; map.cx1 = nx - 2; } // island: the fields cover the bases too (the sea runs between them); gx0/gx1: where each base begins
+  for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) {
+    const i = cy * nx + cx, x = (cx + 0.5) * CELL, y = (cy + 0.5) * CELL;
+    map.hgt[i] = heightAt(map, x, y);
+    // the slope a unit feels: walkable ground only (the cliff of a mountain beside it is not under its feet)
+    const gx = heightAt(map, x + 2, y, true) - heightAt(map, x - 2, y, true), gy = heightAt(map, x, y + 2, true) - heightAt(map, x, y - 2, true);
+    map.slope[i] = hyp(gx, gy) / 4;
+    let t = OPEN, own = -1;
+    if (sea) { const w = seaType(sea, x, y); if (w >= 0) t = w; }
+    if (x < map.x0 - 60 || x > map.x1 + 60) { map.type[i] = t; continue; }
+    if (t === OPEN) for (const m of map.mtns) if (mtnQ(m, x, y) < 1) { t = MOUNT; break; }
+    if (t === OPEN) for (let k = 0; k < map.rocks.length; k++) { const r = map.rocks[k]; if (Math.abs(x - r.x) < r.r + 1 && hyp(x - r.x, y - r.y) <= r.r) { t = ROCK; own = k; break; } } // (a rock cell remembers its boulder: sight lines need its height)
+    if (t === OPEN) for (const p of map.ponds) if (inPond(p, x, y)) { t = p.deep && blobQ(p, x, y) < p.deep ? DEEP : WATER; break; }
+    if (t === OPEN) for (const h of map.houses) if (inRect(h, x, y, 1)) { t = h.alive ? HOUSE : RUIN; own = h.id; break; }
+    if (t === OPEN) for (const w of map.walls) if (segDist(x, y, w.x0, w.y0, w.x1, w.y1) <= 4.5) { t = w.alive ? WALL : RUIN; own = w.id; break; }
+    if (t === OPEN) for (const r of map.ruins) if (inRect(r, x, y)) { t = RUIN; break; }
+    if (t === OPEN) for (const w of map.woods) if (inBlob(w.blob, x, y, w.lone ? 0 : -2)) { t = WOODS; break; }
+    map.type[i] = t; map.owner[i] = own;
+  }
+  // trees in a bucket grid (16 px) so crushing and blasts find them fast
+  map.tb = new Map();
+  for (const t of map.trees) { const k = ((t.y / 16) | 0) * 1000 + ((t.x / 16) | 0); if (!map.tb.has(k)) map.tb.set(k, []); map.tb.get(k).push(t.id); }
+  // each house and wall remembers its cells
+  for (const h of map.houses) h.cells = [];
+  for (const w of map.walls) w.cells = [];
+  for (let i = 0; i < N; i++) { const o = map.owner[i]; if (o < 0) continue; if (map.type[i] === HOUSE) map.houses[o].cells.push(i); else if (map.type[i] === WALL) map.walls[o].cells.push(i); }
+  if (sea) deriveSea(map);
+  derive(map);
+}
+// Signed distance to what each movement type cannot enter, cell costs, then the march fields.
+function derive(map) {
+  const { nx, ny, N } = map;
+  map.sdf = []; map.cost = [];
+  const done = []; // movement types blocked by exactly the same ground (foot and walkers: only rocks) share the distance transforms
+  for (let m = 0; m < NMOB; m++) {
+    const blocked = new Uint8Array(N);
+    for (let i = 0; i < N; i++) blocked[i] = SPEED[m][map.type[i]] === 0 ? 1 : 0;
+    const twin = done.find(d => { for (let i = 0; i < N; i++) if (d.mask[i] !== blocked[i]) return false; return true; });
+    const dOut = twin ? twin.dOut : edt(blocked, nx, ny, 1), dIn = twin ? twin.dIn : edt(blocked, nx, ny, 0), sdf = new Float32Array(N);
+    for (let i = 0; i < N; i++) sdf[i] = blocked[i] ? -(dIn[i] - CELL / 2) : dOut[i] - CELL / 2;
+    const mask = twin ? null : blocked.slice();
+    // the lane edges count as obstacles for the proximity penalty only (a unit may still march along the edge): a gap
+    // between an obstacle and the lane edge is a narrow corridor, so routes prefer the open ground in between
+    for (let i = 0; i < N; i++) { const cy = (i / nx) | 0; if (cy < map.cy0 || cy > map.cy1) blocked[i] = 1; }
+    const dE = twin ? twin.dE : edt(blocked, nx, ny, 1);
+    if (!twin) done.push({ mask, dOut, dIn, dE });
+    const cost = new Float32Array(N).fill(Infinity);
+    for (let cy = map.cy0; cy <= map.cy1; cy++) for (let cx = 0; cx < nx; cx++) {
+      const i = cy * nx + cx, sp = SPEED[m][map.type[i]];
+      if (!sp || sdf[i] < CLEAR[m]) continue;
+      const prox = sdf[i] - CLEAR[m], edge = sdf[i] < 60 ? dE[i] - CELL / 2 - CLEAR[m] * 0.5 : 99; // the edge only matters with an obstacle near
+      const pen = Math.max(prox < 14 ? 0.45 * (1 - prox / 14) : 0, edge < 14 ? 0.45 * (1 - Math.max(0, edge) / 14) : 0);
+      cost[i] = (1 + SLOPE_K[m] * map.slope[i]) / sp * (1 + pen);
+    }
+    map.sdf.push(sdf); map.cost.push(cost);
+  }
+  if (map.ship) { map.sdf[SHIP] = map.ship.sdf; map.cost[SHIP] = map.ship.cost; map.sdf[SUBM] = map.subm.sdf; map.cost[SUBM] = map.subm.cost; } // the sea never changes: worked out once (deriveSea)
+}
+// 2D Euclidean distance transform (Felzenszwalb-Huttenlocher): distance in px from each cell to the nearest cell with mask == want
+function edt(mask, nx, ny, want) {
+  const INF = 1e12, f = new Float64Array(Math.max(nx, ny)), d = new Float64Array(Math.max(nx, ny)), v = new Int32Array(Math.max(nx, ny)), z = new Float64Array(Math.max(nx, ny) + 1);
+  const g = new Float64Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) g[i] = mask[i] === want ? 0 : INF;
+  const pass = (n) => {
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+  };
+  for (let x = 0; x < nx; x++) { for (let y = 0; y < ny; y++) f[y] = g[y * nx + x]; pass(ny); for (let y = 0; y < ny; y++) g[y * nx + x] = d[y]; }
+  for (let y = 0; y < ny; y++) { for (let x = 0; x < nx; x++) f[x] = g[y * nx + x]; pass(nx); for (let x = 0; x < nx; x++) g[y * nx + x] = d[x]; }
+  const out = new Float32Array(nx * ny);
+  for (let i = 0; i < nx * ny; i++) out[i] = Math.min(9999, Math.sqrt(g[i]) * CELL);
+  return out;
+}
+
+// ---------------------------------------------------------------- search (binary heap on typed arrays)
+function Heap(n) { this.k = new Float64Array(n + 1); this.v = new Int32Array(n + 1); this.n = 0; }
+Heap.prototype.push = function (key, val) {
+  if (this.n + 1 >= this.k.length) { const k = new Float64Array(this.k.length * 2), v = new Int32Array(this.v.length * 2); k.set(this.k); v.set(this.v); this.k = k; this.v = v; }
+  let i = ++this.n; const K = this.k, V = this.v;
+  while (i > 1) { const p = i >> 1; if (K[p] <= key) break; K[i] = K[p]; V[i] = V[p]; i = p; }
+  K[i] = key; V[i] = val;
+};
+Heap.prototype.pop = function () { // returns the value; the key is left in this.top
+  const K = this.k, V = this.v, top = V[1]; this.top = K[1];
+  const key = K[this.n], val = V[this.n--]; let i = 1;
+  while (true) { let c = i << 1; if (c > this.n) break; if (c < this.n && K[c + 1] < K[c]) c++; if (K[c] >= key) break; K[i] = K[c]; V[i] = V[c]; i = c; }
+  K[i] = key; V[i] = val; return top;
+};
+const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+const NBX = NB.map(n => n[0]), NBY = NB.map(n => n[1]), NBL = NB.map(n => n[2]); // the same steps as flat lists (searches walk them by index: faster)
+// March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
+// island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
+function buildField(map, m, side, goal) {
+  // Late-game speed (2026-12-16): the neighbours are walked by index and the clearance-band costs are worked out once per cell
+  // up front (zcost is a pure function of the cell); the search itself, its order and its arithmetic are unchanged, so the
+  // field is the same to the last bit. Rebuilds follow every bit of destroyed ground and used to stall the battle for a moment.
+  const { nx, cx0, cx1, cy0, cy1, N } = map, cost = map.cost[m];
+  const F = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), heap = new Heap(4096); // float64: a float32 store can round up and re-queue forever
+  if (map.kind === 'island') {
+    const ya = map.TOP + (goal ? map.bdy : 0), gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)), gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5));
+    const ga = side === 0 ? map.gx1 : cx0, gb = side === 0 ? cx1 : map.gx0;
+    for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = cy * nx + cx; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
+  } else {
+    const gc = side === 0 ? cx1 : cx0;
+    for (let cy = cy0; cy <= cy1; cy++) { const i = cy * nx + gc; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
+  }
+  while (heap.n) {
+    const i = heap.pop(), f = heap.top;
+    if (f > F[i]) continue;
+    const cx = i % nx, cy = (i / nx) | 0;
+    for (let q = 0; q < 8; q++) {
+      const dx = NBX[q], dy = NBY[q], x = cx + dx, y = cy + dy;
+      if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
+      const j = y * nx + x;
+      if (cost[j] === Infinity) continue;
+      if (dx && dy && (cost[cy * nx + x] === Infinity || cost[y * nx + cx] === Infinity)) continue; // no corner cutting
+      const nf = f + CELL * NBL[q] * (cost[i] + cost[j]) * 0.5;
+      if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
+    }
+  }
+  // Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
+  // shoved in there by the crowd heads out the way it was going instead of to the nearest route cell (which can be behind it).
+  // Route cells are final by now, so the band never becomes a short cut between them.
+  const zc = new Float64Array(N); // zcost(map, m, j, -CELL / 2) of every cell in the field
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const j = cy * nx + cx; zc[j] = zcost(map, m, j, -CELL / 2); }
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+    const i = cy * nx + cx; if (!(F[i] < Infinity)) continue;
+    for (let q = 0; q < 8; q++) {
+      const x = cx + NBX[q], y = cy + NBY[q]; if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
+      const j = y * nx + x; if (cost[j] === Infinity && zc[j] < Infinity) { heap.push(F[i], i); break; }
+    }
+  }
+  while (heap.n) {
+    const i = heap.pop(), f = heap.top;
+    if (f > F[i]) continue;
+    const cx = i % nx, cy = (i / nx) | 0, ci = cost[i] < Infinity ? cost[i] : zc[i];
+    for (let q = 0; q < 8; q++) {
+      const dx = NBX[q], dy = NBY[q], x = cx + dx, y = cy + dy;
+      if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
+      const j = y * nx + x; if (cost[j] < Infinity) continue;
+      const cj = zc[j]; if (cj === Infinity) continue;
+      if (dx && dy && (zc[cy * nx + x] === Infinity || zc[y * nx + cx] === Infinity)) continue;
+      const nf = f + CELL * NBL[q] * (ci + cj) * 0.5;
+      if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
+    }
+  }
+  return { F: new Float32Array(F), next }; // stored at half size: only the route (next) needs exact values
+}
+// Travel cost of a cell inside the clearance band (passable ground, but closer to an obstacle than routes may go); it keeps
+// rising toward the obstacle. Cells nearer than minSdf, or impassable ones, are Infinity.
+function zcost(map, m, j, minSdf) {
+  const v = SPEED[m][map.type[j]], d = map.sdf[m][j]; if (!v || d < minSdf) return Infinity;
+  const cl = CLEAR[m]; return (1 + SLOPE_K[m] * map.slope[j]) / v * (1.45 + 3 * (cl - Math.max(0, d)) / cl);
+}
+// march fields are stored by key: movement type and side, and on the island which enemy base
+const fieldKey = (map, m, side, goal) => map.kind === 'island' ? m * 4 + side * 2 + (goal ? 1 : 0) : m * 2 + side;
+function rebuildField(map, k) { return map.kind === 'island' ? buildField(map, k >> 2, (k >> 1) & 1, k & 1) : buildField(map, k >> 1, k & 1, 0); }
+function field(map, m, side, goal) {
+  const k = fieldKey(map, m, side, goal);
+  if (!map.flow[k]) { map.flow[k] = buildField(map, m, side, goal); map.flowVer[k] = map.costVer; } // tagged with the cost grid it was built from: one built while a rebuild is pending is rebuilt after it
+  return map.flow[k];
+}
+// A* toward a target cell (bounded); falls back to the reachable cell closest to the target
+let AS = null;
+function astar(map, m, i0, i1, maxExp, rad) {
+  const { nx, N } = map, cost = map.cost[m];
+  if (!AS || AS.N !== N) AS = { N, g: new Float64Array(N), par: new Int32Array(N), stamp: new Uint32Array(N), shut: new Uint32Array(N), s: 0, heap: new Heap(2048) };
+  const A = AS; A.s++; const st = A.s, heap = A.heap; heap.n = 0;
+  const tx = i1 % nx, ty = (i1 / nx) | 0, rmin = rad ? rad * 0.9 : Infinity, ya = m >= SHIP ? 0 : map.cy0, yb = m >= SHIP ? map.ny - 1 : map.cy1; // (ships sail every row)
+  const hOf = j => { const dx = Math.abs(j % nx - tx), dy = Math.abs(((j / nx) | 0) - ty); return CELL * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)); };
+  A.g[i0] = 0; A.par[i0] = -1; A.stamp[i0] = st; heap.push(hOf(i0), i0);
+  let best = i0, bh = hOf(i0), exp = 0;
+  while (heap.n && exp < maxExp) {
+    const i = heap.pop();
+    if (A.shut[i] === st) continue;
+    A.shut[i] = st; exp++;
+    const hi = hOf(i); if (hi < bh) { bh = hi; best = i; }
+    if (i === i1) { best = i; break; }
+    const cx = i % nx, cy = (i / nx) | 0, ci = cost[i] < Infinity ? cost[i] : Math.min(4, zcost(map, m, i, -Infinity));
+    for (let q = 0; q < 8; q++) {
+      const dx = NBX[q], dy = NBY[q], len = NBL[q], x = cx + dx, y = cy + dy;
+      if (x < 0 || x >= nx || y < ya || y > yb) continue;
+      const j = y * nx + x;
+      if (A.shut[j] === st) continue;
+      const cj = cost[j] < Infinity ? cost[j] : rmin < Infinity ? zcost(map, m, j, rmin) : Infinity; // the band, where this unit fits
+      if (cj === Infinity) continue;
+      if (dx && dy && (!(cost[cy * nx + x] < Infinity || zcost(map, m, cy * nx + x, rmin) < Infinity) || !(cost[y * nx + cx] < Infinity || zcost(map, m, y * nx + cx, rmin) < Infinity))) continue;
+      const ng = A.g[i] + CELL * len * (ci + cj) * 0.5;
+      if (A.stamp[j] !== st || ng < A.g[j]) { A.stamp[j] = st; A.g[j] = ng; A.par[j] = i; heap.push(ng + hOf(j), j); }
+    }
+  }
+  const path = []; for (let c = best; c !== -1 && c !== i0; c = A.par[c]) path.push(c);
+  path.reverse();
+  return { path, cost: A.g[best], reached: best === i1 };
+}
+
+// ---------------------------------------------------------------- queries
+const cellOf = (map, x, y) => clamp((y / CELL) | 0, 0, map.ny - 1) * map.nx + clamp((x / CELL) | 0, 0, map.nx - 1);
+const cX = (map, i) => (i % map.nx + 0.5) * CELL, cY = (map, i) => (((i / map.nx) | 0) + 0.5) * CELL;
+function typeAt(map, x, y) { return map ? map.type[cellOf(map, x, y)] : OPEN; }
+// bilinear sample of a cell-centred grid
+function sample(map, grid, x, y) {
+  const fx = clamp(x / CELL - 0.5, 0, map.nx - 1.001), fy = clamp(y / CELL - 0.5, 0, map.ny - 1.001), cx = fx | 0, cy = fy | 0, tx = fx - cx, ty = fy - cy, i = cy * map.nx + cx;
+  const a = grid[i], b = grid[i + 1], c = grid[i + map.nx], d = grid[i + map.nx + 1];
+  return { v: (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty, gx: ((b - a) * (1 - ty) + (d - c) * ty) / CELL, gy: ((c - a) * (1 - tx) + (d - b) * tx) / CELL };
+}
+// A straight line is walkable for this unit if it keeps clear of everything it cannot enter and never crosses ground
+// slower than `maxCost` (so string-pulling does not cut through the woods a path went round).
+function clearSeg(map, m, x0, y0, x1, y1, rad, maxCost) {
+  const dx = x1 - x0, dy = y1 - y0, L = hyp(dx, dy), n = Math.max(1, Math.ceil(L / 4)), sdf = map.sdf[m], cost = map.cost[m], i0 = cellOf(map, x0, y0);
+  for (let k = 1; k <= n; k++) {
+    const i = cellOf(map, x0 + dx * k / n, y0 + dy * k / n);
+    if (i === i0) continue;
+    if (sdf[i] < rad || !(cost[i] <= maxCost)) return false;
+  }
+  return true;
+}
+function nearestOpen(map, m, i0, F, rmax) { // closest cell a unit of this type may stand in (and that has a route, for fields)
+  const { nx } = map, cost = map.cost[m], cx = i0 % nx, cy = (i0 / nx) | 0, ya = m >= SHIP ? 0 : map.cy0, yb = m >= SHIP ? map.ny - 1 : map.cy1;
+  for (let r = 1; r < (rmax || 8); r++) {
+    let best = -1, bd = 1e9;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = cx + dx, y = cy + dy; if (x < 0 || x >= nx || y < ya || y > yb) continue;
+      const j = y * nx + x; if (cost[j] === Infinity || (F && !(F[j] < Infinity))) continue;
+      const d = dx * dx + dy * dy; if (d < bd) { bd = d; best = j; }
+    }
+    if (best >= 0) return best;
+  }
+  return -1;
+}
+// follow a cell path from the unit, aiming at the furthest point it can walk to in a straight line
+function pull(map, m, u, pts, rad) {
+  let maxc = map.cost[m][cellOf(map, u.x, u.y)]; if (!(maxc < Infinity)) maxc = 1;
+  const mc = pts.map(p => (maxc = Math.max(maxc, map.cost[m][p])));
+  for (let k = pts.length - 1; k > 0; k--) if (clearSeg(map, m, u.x, u.y, cX(map, pts[k]), cY(map, pts[k]), rad, mc[k] + 1e-4)) return k;
+  return 0;
+}
+
+// ---------------------------------------------------------------- per-unit movement
+// Where should this ground unit head next, on its way to (tx, ty)? Returns a waypoint, or null to go straight.
+// march: heading for the enemy end of the lane (the field route), otherwise a point target (chasing, following).
+function steer(s, u, tx, ty, march, tgt) {
+  const map = s.map;
+  const m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
+  if (m < 0) return null;
+  const lo = map.x0 - 70, hi = map.x1 + 70;
+  if (((u.x < lo && tx < lo) || (u.x > hi && tx > hi)) && (map.kind !== 'island' || (u.y < map.midY) === (ty < map.midY))) return null; // both ends inside a base: open ground (on the island, the same base: the sea runs between a side's two)
+  const nav = u.nav;
+  if (nav && s.t < nav.t && nav.march === march && Math.abs(nav.tx - tx) < 14 && Math.abs(nav.ty - ty) < 14 && Math.abs(nav.wp.x - u.x) + Math.abs(nav.wp.y - u.y) > 10 && nav.v === map.ver) return nav.wp;
+  const rad = Math.max(u.r * 0.95, Math.min(u.r + 1.5, CLEAR[m])), i0 = cellOf(map, u.x, u.y);
+  let wp = null;
+  if (march) {
+    const side = u.side ? 1 : 0, F = field(map, m, side, map.kind === 'island' && ty > map.midY ? 1 : 0); // (island: the enemy base it marches on)
+    if (u.x >= map.cx0 * CELL && u.x <= (map.cx1 + 1) * CELL) {
+      let c = i0;
+      if (!(F.F[c] < Infinity)) { const j = nearestOpen(map, m, c, F.F); if (j >= 0) wp = { x: cX(map, j), y: cY(map, j) }; }
+      else {
+        const pts = [];
+        for (let n = 0; n < 18; n++) { const nc = F.next[c]; if (nc < 0) break; c = nc; pts.push(c); }
+        if (pts.length) {
+          const k = pull(map, m, u, pts, rad), p = pts[k], row = (i0 / map.nx) | 0;
+          let straight = true; for (let q = 0; q <= k; q++) if (((pts[q] / map.nx) | 0) !== row) { straight = false; break; }
+          // open ground straight ahead keeps the unit on its own line instead of snapping it to cell centres
+          wp = { x: k === pts.length - 1 && F.next[p] === -2 ? tx : cX(map, p), y: straight ? u.y : cY(map, p) };
+        }
+      }
+    }
+  } else if (!clearSeg(map, m, u.x, u.y, tx, ty, rad, Math.max(1.4, map.cost[m][i0] < Infinity ? map.cost[m][i0] : 1))) {
+    let it = cellOf(map, tx, ty);
+    if (map.cost[m][it] === Infinity) { const j = nearestOpen(map, m, it); if (j >= 0) it = j; }
+    const r = astar(map, m, i0, it, 2600, u.r);
+    if (r.path.length) {
+      const k = pull(map, m, u, r.path.slice(0, 24), rad), p = r.path[k];
+      wp = { x: cX(map, p), y: cY(map, p) };
+      // a target only reachable by a long detour is not worth chasing: look for another for a few seconds
+      const straight = hyp(tx - u.x, ty - u.y);
+      if (tgt && (!r.reached || r.cost > straight * 2.2 + 90)) u.avoid = { id: tgt.id, until: s.t + 4 };
+    } else if (tgt) u.avoid = { id: tgt.id, until: s.t + 4 };
+  }
+  u.nav = { t: s.t + 0.3, tx, ty, march, wp: wp || { x: tx, y: ty }, v: map.ver };
+  return wp;
+}
+
+// ---------------------------------------------------------------- ships (GEP 2026-12-19: sea buildings and naval units)
+// Ships and submarines sail the open sea (ships and swimmers the island's shallows too, slower); the shore band, ponds, lakes
+// and the land are all out of bounds, and so is the map's edge. Their grids are worked out once per map (the sea never changes)
+// and kept as map.ship and map.subm (the same grid where there are no shallows): the distance to anything they cannot enter
+// (sdf), a cost per cell that keeps them off the shore, and one march field per side toward the far end of the sea, where the
+// enemy's sea tiles are.
+const SEA_GOAL = 330; // px from the enemy's edge of the map: the sea in front of its harbor (its sea tiles run from 40 to 404)
+function seaGrid(map, m) {
+  const { nx, ny, N } = map, sp = SPEED[m], cl = CLEAR[m], blocked = new Uint8Array(N);
+  for (let i = 0; i < N; i++) { const cx = i % nx, cy = (i / nx) | 0; blocked[i] = !sp[map.type[i]] || cx === 0 || cy === 0 || cx === nx - 1 || cy === ny - 1 ? 1 : 0; }
+  const dOut = edt(blocked, nx, ny, 1), dIn = edt(blocked, nx, ny, 0), sdf = new Float32Array(N), cost = new Float32Array(N).fill(Infinity);
+  for (let i = 0; i < N; i++) {
+    sdf[i] = blocked[i] ? -(dIn[i] - CELL / 2) : dOut[i] - CELL / 2;
+    if (blocked[i] || sdf[i] < cl) continue;
+    const prox = sdf[i] - cl; // routes keep a little off the shore
+    cost[i] = 1 / sp[map.type[i]] * (1 + (prox < 24 ? 0.5 * (1 - prox / 24) : 0));
+  }
+  return { sdf, cost, F: [] };
+}
+function deriveSea(map) {
+  map.ship = seaGrid(map, SHIP);
+  let ford = false; for (let i = 0; i < map.N; i++) if (map.type[i] === FORD) { ford = true; break; }
+  map.subm = ford ? seaGrid(map, SUBM) : map.ship; // (the coast has no shallows: the submarines' sea is the ships')
+  // Where each side's artillery ships and carriers hold (GEP 2026-12-19: they "stop and patrol near the island. They never cross
+  // it"): HOLD_GAP short of the shallows on that side; on the coast, with no island, short of the middle of the sea.
+  let f0 = map.nx, f1 = -1;
+  if (ford) for (let i = 0; i < map.N; i++) if (map.type[i] === FORD) { const cx = i % map.nx; if (cx < f0) f0 = cx; if (cx > f1) f1 = cx; }
+  map.seaHold = f1 >= 0 ? [f0 * CELL - HOLD_GAP, (f1 + 1) * CELL + HOLD_GAP] : [map.W / 2 - HOLD_GAP, map.W / 2 + HOLD_GAP];
+  if (map.sdf) { map.sdf[SHIP] = map.ship.sdf; map.cost[SHIP] = map.ship.cost; map.sdf[SUBM] = map.subm.sdf; map.cost[SUBM] = map.subm.cost; }
+}
+const HOLD_GAP = 40;
+const seaOf = (map, m) => m === SUBM ? map.subm : map.ship;
+// submarines keep out of the shallows, and so do the artillery ships and carriers (stayOff: they never cross the island)
+const seaMob = u => (u.sub && !u.def.swim) || u.def.stayOff ? SUBM : SHIP;
+// Dijkstra over the sea grid from the seed cells already in F (as buildField)
+function seaRun(map, cost, F, next, heap) {
+  const { nx, ny } = map;
+  while (heap.n) {
+    const i = heap.pop(), f = heap.top;
+    if (f > F[i]) continue;
+    const cx = i % nx, cy = (i / nx) | 0;
+    for (let q = 0; q < 8; q++) {
+      const dx = NBX[q], dy = NBY[q], x = cx + dx, y = cy + dy;
+      if (x < 0 || x >= nx || y < 0 || y >= ny) continue;
+      const j = y * nx + x; if (cost[j] === Infinity) continue;
+      if (dx && dy && (cost[cy * nx + x] === Infinity || cost[y * nx + cx] === Infinity)) continue;
+      const nf = f + CELL * NBL[q] * (cost[i] + cost[j]) * 0.5;
+      if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
+    }
+  }
+}
+// March field for one side's ships (or submarines): the cost from every sea cell to the enemy's end of the sea. Water cut off
+// from it (the island's shallows close the way to submarines) marches to its own front instead, the few columns furthest
+// toward the enemy, and the submarines lie in wait there.
+const SEA_FRONT = 3; // columns
+function seaField(map, side, m) {
+  const sh = seaOf(map, m || SHIP); if (sh.F[side]) return sh.F[side];
+  const { nx, ny, N } = map, cost = sh.cost, F = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), heap = new Heap(4096);
+  const ga = side === 0 ? Math.floor((map.W - SEA_GOAL) / CELL) : 0, gb = side === 0 ? nx - 1 : Math.ceil(SEA_GOAL / CELL);
+  for (let cy = 0; cy < ny; cy++) for (let cx = ga; cx <= gb; cx++) { const i = cy * nx + cx; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
+  seaRun(map, cost, F, next, heap);
+  const seen = new Uint8Array(N), stack = [], part = [];
+  for (let i0 = 0; i0 < N; i0++) {
+    if (seen[i0] || !(cost[i0] < Infinity) || F[i0] < Infinity) continue;
+    let front = side === 0 ? -1 : nx; part.length = 0; stack.push(i0); seen[i0] = 1;
+    while (stack.length) { // one stretch of water the field did not reach (4-neighbours: a diagonal step needs both of them open)
+      const i = stack.pop(), cx = i % nx, cy = (i / nx) | 0; part.push(i);
+      if (side === 0 ? cx > front : cx < front) front = cx;
+      if (cx > 0 && !seen[i - 1] && cost[i - 1] < Infinity) { seen[i - 1] = 1; stack.push(i - 1); }
+      if (cx < nx - 1 && !seen[i + 1] && cost[i + 1] < Infinity) { seen[i + 1] = 1; stack.push(i + 1); }
+      if (cy > 0 && !seen[i - nx] && cost[i - nx] < Infinity) { seen[i - nx] = 1; stack.push(i - nx); }
+      if (cy < ny - 1 && !seen[i + nx] && cost[i + nx] < Infinity) { seen[i + nx] = 1; stack.push(i + nx); }
+    }
+    part.sort((a, b) => a - b); // (the same seed order on every machine)
+    for (const i of part) if (Math.abs(i % nx - front) < SEA_FRONT) { F[i] = 0; next[i] = -2; heap.push(0, i); }
+    seaRun(map, cost, F, next, heap);
+  }
+  return (sh.F[side] = { F: new Float32Array(F), next });
+}
+// Where should this ship head next on its way to (tx, ty)? As steer() for the ground: march follows the side's sea field
+// (u.atGoal once it is in front of the enemy's harbor), a point target is reached straight or by A* round the land, and a
+// target on land is sailed for by the nearest water to it. Returns a waypoint, or null to go straight.
+function steerSea(s, u, tx, ty, march) {
+  const map = s.map; if (!map || !map.ship) return null;
+  const nav = u.nav;
+  if (nav && s.t < nav.t && nav.march === march && Math.abs(nav.tx - tx) < 14 && Math.abs(nav.ty - ty) < 14 && Math.abs(nav.wp.x - u.x) + Math.abs(nav.wp.y - u.y) > 10) return nav.wp;
+  const m = seaMob(u), sh = seaOf(map, m);
+  const rad = Math.max(u.r * 0.6, Math.min(u.r + 2, CLEAR[m])), i0 = cellOf(map, u.x, u.y), cost = sh.cost;
+  let wp = null; u.atGoal = false;
+  if (march) {
+    const F = seaField(map, u.side ? 1 : 0, m), dir = u.side ? -1 : 1, ly = u.laneY != null ? u.laneY : u.y;
+    const ax = u.x + dir * 150, ay = u.y + clamp(ly - u.y, -50, 50); // open water ahead: keep to its own lane (a fleet sails abreast)
+    let c = i0;
+    if (!(F.F[c] < Infinity)) { const j = nearestOpen(map, m, c, F.F, 14); if (j >= 0) wp = { x: cX(map, j), y: cY(map, j) }; }
+    else if (F.next[c] === -2) { u.atGoal = true; wp = { x: u.x, y: u.y }; }
+    else if (clearSeg(map, m, u.x, u.y, ax, ay, rad, 1.6) && F.F[cellOf(map, ax, ay)] < F.F[c]) wp = { x: ax, y: ay };
+    else {
+      const pts = [];
+      for (let n = 0; n < 24; n++) { const nc = F.next[c]; if (nc < 0) break; c = nc; pts.push(c); }
+      if (pts.length) { const k = pull(map, m, u, pts, rad), p = pts[k]; wp = { x: cX(map, p), y: cY(map, p) }; }
+    }
+  } else if (!clearSeg(map, m, u.x, u.y, tx, ty, rad, 4)) {
+    let it = cellOf(map, tx, ty);
+    if (!(cost[it] < Infinity)) { const j = nearestOpen(map, m, it, null, 16); if (j >= 0) it = j; }
+    const r = astar(map, m, i0, it, 3000, 0);
+    if (r.path.length) { const k = pull(map, m, u, r.path.slice(0, 30), rad), p = r.path[k]; wp = { x: cX(map, p), y: cY(map, p) }; }
+    else wp = { x: u.x, y: u.y }; // as close as the water goes
+  }
+  u.nav = { t: s.t + 0.3, tx, ty, march, wp: wp || { x: tx, y: ty }, v: 0 };
+  return wp;
+}
+// Keep a ship on the water: pushed out along the sea's distance field (it slides along the shore), and inside the map
+function collideSea(s, u) {
+  const map = s.map; if (!map || !map.ship) return;
+  const m = seaMob(u), r = Math.min(u.r * 0.7, CLEAR[m]), q = sample(map, seaOf(map, m).sdf, u.x, u.y);
+  if (q.v < r) {
+    const g = hyp(q.gx, q.gy);
+    if (g > 0.05) { const k = (r - q.v) / g; u.x += q.gx / g * Math.min(k, 6); u.y += q.gy / g * Math.min(k, 6); }
+    else { const j = nearestOpen(map, m, cellOf(map, u.x, u.y), null, 16); if (j >= 0) { u.x += (cX(map, j) - u.x) * 0.5; u.y += (cY(map, j) - u.y) * 0.5; } }
+  }
+  u.x = clamp(u.x, 12, map.W - 12); u.y = clamp(u.y, 12, map.H - 12);
+}
+// After moving: velocity for the views, speed for the next step (the island's shallows slow ships down)
+function afterSea(s, u, dt) {
+  const map = s.map; if (!map) return;
+  const i = cellOf(map, u.x, u.y), t = map.type[i];
+  if (u.ox != null && dt > 0) { u.vx = (u.vx || 0) * 0.6 + (u.x - u.ox) / dt * 0.4; u.vy = (u.vy || 0) * 0.6 + (u.y - u.oy) / dt * 0.4; }
+  u.ox = u.x; u.oy = u.y; u.terr = t; u.cover = 1; u.hide = 1; u.highK = 1; u.crater = 0;
+  u.terrK = SPEED[seaMob(u)][t] || 0.5;
+}
+// Where a sea building's ships put out: the nearest water deep and wide enough for a hull, straight out to sea from the tile
+// (m: SUBM for a submarine pen, whose boats never enter the shallows)
+function seaLaunch(map, x, y, m) {
+  if (!map || !map.ship || !map.sea) return null;
+  m = m === SUBM ? SUBM : SHIP;
+  const dir = map.sea.y > y ? 1 : -1, sdf = seaOf(map, m).sdf, need = CLEAR[m] + 6;
+  for (let d = 0; d < 360; d += 4) { const yy = y + dir * d; if (yy < 0 || yy > map.H) break; if (sdf[cellOf(map, x, yy)] >= need) return { x, y: yy }; }
+  const j = nearestOpen(map, m, cellOf(map, x, y), null, 40);
+  return j >= 0 ? { x: cX(map, j), y: cY(map, j) } : null;
+}
+// Is a point open water a ship may sail to?
+function seaOk(map, x, y) { return !!(map && map.ship && map.ship.cost[cellOf(map, x, y)] < Infinity); }
+// A torpedo runs under the water, so only through the open sea: never through the island's shallows, the shore band or over
+// land (GEP 2026-12-19). cut0: the first px a shore launcher sends it down to the water (until it is wet); cut1: the last px,
+// the target's own hull or the shore under a sea building. null for a clear run, else the point where it runs aground.
+function torpRun(map, ax, ay, bx, by, cut0, cut1) {
+  if (!map || !map.sea) return null;
+  const dx = bx - ax, dy = by - ay, L = hyp(dx, dy), end = L - cut1;
+  let wet = !(cut0 > 0);
+  for (let d = 4; d < end; d += 6) {
+    const k = d / L, x = ax + dx * k, y = ay + dy * k;
+    if (map.type[cellOf(map, x, y)] === SEA) { wet = true; continue; }
+    if (!wet && d < cut0) continue;
+    return { x, y };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- crowd flow
+let DBG = null; // debug hook for tools/terrain-check
+// Ground units in 40 px columns, one set of columns per side (a unit only steers round friends), rebuilt every step. Kept
+// outside the game state (it holds unit references), so snapshots of the state stay plain data.
+// A crowded column also gets its units' rows sorted top to bottom (a.ys, a.ix), so avoid() looks only at the few near its
+// own row. Units move a little during the step after the columns are built (at most a few px), hence the columns' slack.
+const UB = 40, UBS = new WeakMap(), UB_SORT = 12;
+function bucket(s) {
+  const map = s.map; let ub = UBS.get(map); if (!ub) UBS.set(map, ub = [new Map(), new Map()]);
+  for (const side of ub) for (const a of side.values()) a.length = 0;
+  let vmax = 0;
+  for (const u of s.units) if (u.alive && !u.fly && !u.sea) { const cols = ub[u.side], k = (u.x / UB) | 0; let a = cols.get(k); if (!a) cols.set(k, a = []); a.push(u); if (u.spd > vmax) vmax = u.spd; }
+  ub[0].slack = ub[1].slack = 8 + 8 * vmax / 30; // four moves a step at twice the fastest speed, and some room
+  for (const side of ub) for (const a of side.values()) {
+    const n = a.length; if (n < UB_SORT) continue;
+    if (!a.ix || a.ix.length < n) { a.ix = new Int32Array(n * 2); a.ys = new Float64Array(n * 2); a.tmp = new Float64Array(n * 2); }
+    const ix = a.ix.subarray(0, n), tmp = a.tmp;
+    for (let i = 0; i < n; i++) { ix[i] = i; tmp[i] = a[i].y; }
+    ix.sort((p, q) => tmp[p] - tmp[q]);
+    for (let i = 0; i < n; i++) a.ys[i] = tmp[ix[i]];
+  }
+}
+let NB_SEL = new Int32Array(64);
+// Local avoidance among friends (sampled velocity obstacles): when the way ahead would run into a friend within about a
+// second, the unit tries a fan of headings and speeds and takes the one closest to where it wants to go that keeps clear of
+// friends (by their current velocities) and of ground it cannot enter. So fast units overtake slow ones, a whole line
+// abreast included, a crowd unpicks itself instead of shoving, and a unit with no way through slows down behind the one in
+// front instead of pushing into it. Choices are smoothed and the last one is favoured, so nobody wobbles between two ways.
+// (ex, ey): its way (unit vector); sp: this step's travel. Returns { x, y, sp } or null to carry straight on.
+const AV_T = 0.8, AV_ANG = [0, 0.26, -0.26, 0.52, -0.52, 0.79, -0.79, 1.13, -1.13, 1.57, -1.57], AV_SP = [1, 0.6];
+const AV_C = AV_ANG.map(a => dcos(a)), AV_S = AV_ANG.map(a => dsin(a)), AV_MAX = 14;
+const NB_X = new Float64Array(AV_MAX), NB_Y = new Float64Array(AV_MAX), NB_VX = new Float64Array(AV_MAX), NB_VY = new Float64Array(AV_MAX), NB_R = new Float64Array(AV_MAX), NB_D = new Float64Array(AV_MAX);
+let NB_N = 0;
+function ttc(vx, vy) { // seconds until the unit, moving at (vx, vy), touches the first gathered friend (Infinity: none soon)
+  let t = Infinity;
+  for (let k = 0; k < NB_N; k++) {
+    const px = NB_X[k], py = NB_Y[k], wx = vx - NB_VX[k], wy = vy - NB_VY[k], rs = NB_R[k];
+    const pw = px * wx + py * wy, pp = px * px + py * py - rs * rs;
+    if (pp <= 0) { if (pw > 0) return 0; continue; } // already touching: only moving apart is fine
+    if (pw <= 0) continue;
+    const ww = wx * wx + wy * wy, D = pw * pw - ww * pp; if (D < 0) continue;
+    const tc = (pw - Math.sqrt(D)) / ww; if (tc < t) t = tc;
+  }
+  return t;
+}
+const avPen = t => t >= AV_T ? 0 : 1.6 * (1 - t / AV_T) * (1 - t / AV_T) + (t < 0.15 ? 2.5 : 0); // a bump soon is costly
+function avoid(s, u, ex, ey, sp, dt) {
+  if (DBG && DBG.noAvoid) return null;
+  const map = s.map, m = u.mob, ub = UBS.get(map) && UBS.get(map)[u.side];
+  if (m == null || m < 0 || !ub || sp <= 0 || u.x < map.x0 - 140 || u.x > map.x1 + 140) { u.avA = 0; u.avS = 1; return null; }
+  const R = u.r, v0 = sp / dt, reach = R + 22 + v0 * AV_T + 40;
+  // the nearest friends around (up to AV_MAX), relative to the unit
+  NB_N = 0;
+  const near = n => {
+    if (n === u || !n.alive) return;
+    const px = n.x - u.x, py = n.y - u.y; if (Math.abs(px) > reach || Math.abs(py) > reach) return;
+    const d = px * px + py * py; let j = NB_N < AV_MAX ? NB_N++ : -1;
+    if (j < 0) { let w = 0; for (let q = 1; q < AV_MAX; q++) if (NB_D[q] > NB_D[w]) w = q; if (NB_D[w] <= d) return; j = w; }
+    NB_X[j] = px; NB_Y[j] = py; NB_VX[j] = n.vx || 0; NB_VY[j] = n.vy || 0; NB_D[j] = d;
+    NB_R[j] = R + n.r + ((n.vx || 0) * ex + (n.vy || 0) * ey < v0 * 0.55 ? -1 : 1); // a much slower friend may be brushed past
+  };
+  for (let k = ((u.x - reach) / UB) | 0, k1 = ((u.x + reach) / UB) | 0; k <= k1; k++) {
+    const a = ub.get(k); if (!a) continue;
+    if (a.length < UB_SORT) { for (const n of a) near(n); continue; }
+    // a crowded column: only the units whose row (when the columns were built) is within reach, in the column's own order
+    const ys = a.ys, lo = u.y - reach - ub.slack, hi = u.y + reach + ub.slack, n = a.length;
+    let i0 = 0, i1 = n;
+    while (i0 < i1) { const mid = (i0 + i1) >> 1; if (ys[mid] < lo) i0 = mid + 1; else i1 = mid; }
+    if (NB_SEL.length < n) NB_SEL = new Int32Array(n * 2);
+    let m = 0;
+    for (let i = i0; i < n && ys[i] <= hi; i++) { // insertion sort back into the column's order (a handful each)
+      const v = a.ix[i]; let j = m++;
+      while (j > 0 && NB_SEL[j - 1] > v) { NB_SEL[j] = NB_SEL[j - 1]; j--; }
+      NB_SEL[j] = v;
+    }
+    for (let i = 0; i < m; i++) near(a[NB_SEL[i]]);
+  }
+  const prevA = u.avA || 0, prevS = u.avS == null ? 1 : u.avS;
+  const tStraight = NB_N ? ttc(ex * v0, ey * v0) : Infinity;
+  if (tStraight >= AV_T && prevA === 0 && prevS === 1) return null; // clear ahead
+  // pace of the friend it would run into first, for falling in behind it
+  let kLead = 0;
+  for (let k = 0; k < NB_N; k++) {
+    const al = NB_X[k] * ex + NB_Y[k] * ey, la = NB_Y[k] * ex - NB_X[k] * ey;
+    if (al > 0 && Math.abs(la) < NB_R[k] && al < reach) kLead = Math.max(kLead, clamp((NB_VX[k] * ex + NB_VY[k] * ey) / v0, 0, 0.98));
+  }
+  const sdf = map.sdf[m], need = Math.min(R + 1.5, CLEAR[m]), cx0 = clamp(prevA, -1.57, 1.57), look = Math.min(32, v0 * AV_T);
+  let best = Infinity, bA = 0, bS = 0;
+  const consider = (i, k, t) => {
+    let c = 1 - k * AV_C[i] + 0.3 * k * Math.abs(AV_S[i]) + avPen(t); // lost progress, sideways drift, bumping into friends
+    c += 0.1 * Math.abs(AV_ANG[i] - cx0) + 0.1 * Math.abs(k - prevS) + (AV_ANG[i] > 0 ? 0.02 : 0); // keep to its choice; pass on the right
+    if (c < best) { best = c; bA = AV_ANG[i]; bS = k; }
+  };
+  // big armies (2026-12-18): a choice whose cost without any bump already loses to the best so far cannot win (the bump only adds),
+  // so its ground and friends are not looked at; every choice that is looked at costs exactly what it did before
+  const lb = (i, k) => 1 - k * AV_C[i] + 0.3 * k * Math.abs(AV_S[i]) + 0 + (0.1 * Math.abs(AV_ANG[i] - cx0) + 0.1 * Math.abs(k - prevS) + (AV_ANG[i] > 0 ? 0.02 : 0));
+  for (let i = 0; i < AV_ANG.length; i++) {
+    if (i > 0 && lb(i, AV_SP[0]) >= best && lb(i, AV_SP[1]) >= best) continue;
+    const dx = ex * AV_C[i] - ey * AV_S[i], dy = ex * AV_S[i] + ey * AV_C[i];
+    // ground it cannot enter along this heading (the route itself already keeps clear of it)
+    let tTer = Infinity;
+    if (i > 0) for (const f of [0.25, 0.6, 1]) {
+      const d = look * f, qx = u.x + dx * d, qy = u.y + dy * d;
+      if (qy < map.TOP || qy > map.BOT || sdf[cellOf(map, qx, qy)] < need) { tTer = d / v0; break; }
+    }
+    for (let j = 0; j < AV_SP.length; j++) { const k = AV_SP[j]; if (i > 0 && lb(i, k) >= best) continue; consider(i, k, Math.min(tTer / k, i === 0 && j === 0 ? tStraight : ttc(dx * v0 * k, dy * v0 * k))); }
+  }
+  if (kLead > 0.05) consider(0, kLead, ttc(ex * v0 * kLead, ey * v0 * kLead)); // fall in behind at its pace
+  const tStop = ttc(0, 0), cStop = 1 + avPen(tStop) + 0.1 * prevS; // waiting is the last resort
+  if (cStop < best) { bA = cx0; bS = 0; }
+  // smooth: the heading swings at up to 3 rad/s, speed picks up at up to 1.5x a second (it may brake at once)
+  const A = prevA + clamp(bA - prevA, -3 * dt, 3 * dt), S = bS < prevS ? bS : Math.min(bS, prevS + 1.5 * dt);
+  u.avA = A; u.avS = S;
+  if (S < 0.9 && S > 0) u.queue = s.t + 0.4; // moving slowly in a crowd is not a stall
+  const c = dcos(A), sn = dsin(A);
+  return { x: ex * c - ey * sn, y: ex * sn + ey * c, sp: sp * S };
+}
+
+// Keep ground units out of what they cannot enter: push out along the distance field (they slide along edges).
+function collide(s, u) {
+  const map = s.map, m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
+  if (m < 0 || (map.kind !== 'island' && (u.x < map.x0 - 80 || u.x > map.x1 + 80))) return; // (on the island the bases have a shore too)
+  const r = u.r * 0.92, q = sample(map, map.sdf[m], u.x, u.y);
+  if (q.v >= r) return;
+  const g = hyp(q.gx, q.gy);
+  if (g > 0.05) { const k = (r - q.v) / g; u.x += q.gx / g * Math.min(k, 6); u.y += q.gy / g * Math.min(k, 6); }
+  else { const j = nearestOpen(map, m, cellOf(map, u.x, u.y)); if (j >= 0) { u.x += (cX(map, j) - u.x) * 0.5; u.y += (cY(map, j) - u.y) * 0.5; } }
+  u.bump = (u.bump || 0) + 1; // counted by the pathing checks
+}
+
+// After moving: terrain flags for combat and the view, speed for the next step, and crushing.
+function afterMove(s, u, dt) {
+  const map = s.map, m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
+  if (m < 0) return;
+  const i = cellOf(map, u.x, u.y), t = map.type[i];
+  if (u.ox != null && dt > 0) { u.vx = (u.vx || 0) * 0.6 + (u.x - u.ox) / dt * 0.4; u.vy = (u.vy || 0) * 0.6 + (u.y - u.oy) / dt * 0.4; } // smoothed velocity (crowd flow)
+  u.ox = u.x; u.oy = u.y;
+  u.terr = t;
+  u.cover = m === FOOT ? COVER[t] : 1;
+  u.hide = m <= HORSE ? HIDE[m][t] : 1;
+  const h = map.hgt[i];
+  u.highK = h > 1 ? 1 + HIGH_RANGE * clamp(h / HILL_H, 0, 1) : 1;
+  u.terrK = Math.max(0.2, SPEED[m][t] || 0.3) / (1 + SLOPE_K[m] * map.slope[i] * 0.8);
+  u.crater = map.crater ? map.crater[i] : 0; // 0..255: how deep a crater it is crossing
+  if (u.crater && CRATER_SLOW[m]) u.terrK *= 1 - CRATER_SLOW[m] * u.crater / 255;
+  if (CRUSHER[m] && u.x > map.x0 - 60 && u.x < map.x1 + 60) crush(s, u, dt);
+}
+function crush(s, u, dt) {
+  const map = s.map, R = u.r * 0.85, m = u.mob;
+  // trees under the hull or the feet go down, falling away from it
+  const bx0 = ((u.x - R - TREE_R) / 16) | 0, bx1 = ((u.x + R + TREE_R) / 16) | 0, by0 = ((u.y - R - TREE_R) / 16) | 0, by1 = ((u.y + R + TREE_R) / 16) | 0;
+  let felled = false;
+  for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) {
+    const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+    for (const id of ids) { const t = map.trees[id]; if (t.alive && hyp(t.x - u.x, t.y - u.y) < R + 3) { fellTree(s, t, datan2(t.y - u.y, t.x - u.x) * 0.5 + datan2(u.y - (u.py ?? u.y), u.x - (u.px ?? u.x)) * 0.5, 'crush'); felled = true; } }
+  }
+  if (felled) settleTrees(map, u.x, u.y, R + TREE_R + 4);
+  // houses and walls under it
+  const r2 = Math.ceil(R / CELL), cx = (u.x / CELL) | 0, cy = (u.y / CELL) | 0, hitH = new Set();
+  for (let dy = -r2; dy <= r2; dy++) for (let dx = -r2; dx <= r2; dx++) {
+    const x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= map.nx || y >= map.ny) continue;
+    const j = y * map.nx + x, tp = map.type[j];
+    if (hyp((x + 0.5) * CELL - u.x, (y + 0.5) * CELL - u.y) > R + 2) continue;
+    if (tp === HOUSE) hitH.add(map.owner[j]);
+    else if (tp === WALL) breakWall(s, map.walls[map.owner[j]]);
+  }
+  for (const id of hitH) { const h = map.houses[id]; if (!h.alive) continue; damageHouse(s, h, h.maxHp / CRUSH_T[m] * dt, 'crush'); if (s.t - (h.dustT || 0) > 0.5) { h.dustT = s.t; s.events.length < 600 && s.events.push({ k: 'crush', x: u.x, y: u.y, id: h.id }); } }
+  u.px = u.x; u.py = u.y;
+}
+function fellTree(s, t, a, how) {
+  t.alive = false; t.fallA = a; t.how = t.fire != null && how !== 'crush' ? 'burn' : how; t.downT = s.t; how = t.how;
+  if (s.events.length < 600) s.events.push({ k: 'treefall', id: t.id, x: t.x, y: t.y, a, how });
+}
+// woods cells with no standing tree near them become felled woods (passable to wheels)
+function settleTrees(map, x, y, r) {
+  const c0 = Math.max(0, ((x - r) / CELL) | 0), c1 = Math.min(map.nx - 1, ((x + r) / CELL) | 0), r0 = Math.max(0, ((y - r) / CELL) | 0), r1 = Math.min(map.ny - 1, ((y + r) / CELL) | 0);
+  let changed = false;
+  for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+    const i = cy * map.nx + cx; if (map.type[i] !== WOODS) continue;
+    const px = (cx + 0.5) * CELL, py = (cy + 0.5) * CELL;
+    let stand = false;
+    for (let by = ((py - TREE_R) / 16) | 0; by <= ((py + TREE_R) / 16 | 0) && !stand; by++) for (let bx = ((px - TREE_R) / 16) | 0; bx <= ((px + TREE_R) / 16 | 0) && !stand; bx++) {
+      const ids = map.tb.get(by * 1000 + bx); if (ids) for (const id of ids) { const t = map.trees[id]; if (t.alive && hyp(t.x - px, t.y - py) < TREE_R) { stand = true; break; } }
+    }
+    if (!stand) { map.type[i] = STUMPS; changed = true; }
+  }
+  if (changed) dirty(map);
+}
+// ---------------------------------------------------------------- fire
+// Flamers and incendiary blasts set trees and houses alight. A burning tree now and then sets a close neighbour alight (a
+// few generations at most, so a fire burns a patch of woods, not the whole map) and falls, burnt out, after BURN_T
+// seconds. A burning house loses HP until it collapses, unless it burns out first.
+const BURN_T = 7, SPREAD_R = 24, SPREAD_P = 0.22, SPREAD_GEN = 3, HOUSE_BURN = 16, HOUSE_BURN_DMG = 1 / 22;
+function ignite(s, t, gen) {
+  if (!t.alive || t.fire != null) return;
+  t.fire = s.t; t.gen = gen; t.spreadT = s.t + 1;
+  (s.map.burning || (s.map.burning = [])).push(t.id);
+  if (s.events.length < 600) s.events.push({ k: 'ignite', id: t.id, x: t.x, y: t.y });
+}
+function igniteNear(s, x, y, r, gen) {
+  const map = s.map;
+  for (let by = ((y - r) / 16) | 0; by <= ((y + r) / 16 | 0); by++) for (let bx = ((x - r) / 16) | 0; bx <= ((x + r) / 16 | 0); bx++) {
+    const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+    for (const id of ids) { const t = map.trees[id]; if (t.alive && t.fire == null && hyp(t.x - x, t.y - y) < r) ignite(s, t, gen); }
+  }
+}
+function igniteHouse(s, h) {
+  if (!h.alive || h.fire != null) return;
+  h.fire = s.t;
+  if (s.events.length < 600) s.events.push({ k: 'ignite', house: h.id, x: h.x, y: h.y });
+}
+function burn(s, dt) {
+  const map = s.map, list = map.burning;
+  if (list && list.length) {
+    let out = null;
+    for (let k = 0; k < list.length; k++) {
+      const t = map.trees[list[k]];
+      if (!t.alive) { (out || (out = list.slice(0, k))); continue; }
+      if (s.t >= t.spreadT) { // every second: maybe set a neighbour alight
+        t.spreadT += 1;
+        if (t.gen < SPREAD_GEN) for (let by = ((t.y - SPREAD_R) / 16) | 0; by <= ((t.y + SPREAD_R) / 16 | 0); by++) for (let bx = ((t.x - SPREAD_R) / 16) | 0; bx <= ((t.x + SPREAD_R) / 16 | 0); bx++) {
+          const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+          for (const id of ids) { const n = map.trees[id]; if (n.alive && n.fire == null && hyp(n.x - t.x, n.y - t.y) < SPREAD_R && hash3(t.id, id, t.spreadT) < SPREAD_P) ignite(s, n, t.gen + 1); }
+        }
+      }
+      if (s.t - t.fire >= BURN_T) { fellTree(s, t, hash3(t.id, 5, 9) * TAU, 'burn'); settleTrees(map, t.x, t.y, TREE_R * 2 + 4); if (!out) out = list.slice(0, k); continue; }
+      if (out) out.push(list[k]);
+    }
+    if (out) map.burning = out;
+  }
+  for (const h of map.houses) if (h.alive && h.fire != null) {
+    if (s.t - h.fire > HOUSE_BURN) { h.fire = null; h.burnt = true; } // burnt out: a blackened shell, still standing
+    else damageHouse(s, h, h.maxHp * HOUSE_BURN_DMG * dt, 'burn');
+  }
+}
+// Shots that hit a soldier in cover hit the cover too: a house under fire is slowly shot to pieces, a heavy round can bring
+// a tree down, and flamers set either alight. blocked: the damage the cover took off the hit.
+function coverHit(s, u, blocked, type, fire) {
+  const map = s.map; if (!map || u.terr == null || blocked <= 0) return;
+  if (u.terr === HOUSE) {
+    const h = map.houses[map.owner[cellOf(map, u.x, u.y)]];
+    if (!h || !h.alive) return;
+    if (fire) igniteHouse(s, h);
+    damageHouse(s, h, blocked * (type === 'blast' ? 1 : type === 'pen' || type === 'energy' ? 0.8 : 0.35), 'shot');
+  } else if (u.terr === WOODS) {
+    if (fire) { igniteNear(s, u.x, u.y, 16, 0); return; }
+    if (blocked < 120) return;
+    let best = null, bd = 18;
+    for (let by = ((u.y - 18) / 16) | 0; by <= ((u.y + 18) / 16 | 0); by++) for (let bx = ((u.x - 18) / 16) | 0; bx <= ((u.x + 18) / 16 | 0); bx++) {
+      const ids = map.tb.get(by * 1000 + bx); if (ids) for (const id of ids) { const t = map.trees[id], d = hyp(t.x - u.x, t.y - u.y); if (t.alive && d < bd) { bd = d; best = t; } }
+    }
+    if (best && hash3(best.id, (s.t * 30) | 0, 3) < blocked / 1500) { fellTree(s, best, hash3(best.id, 1, 2) * TAU, 'blast'); settleTrees(map, best.x, best.y, TREE_R * 2 + 4); }
+  }
+}
+
+function damageHouse(s, h, dmg, how) {
+  if (!h.alive) return;
+  h.hp -= dmg; h.hitT = s.t;
+  if (h.hp > 0) return;
+  h.alive = false; h.hp = 0; h.ruinT = s.t; h.fire = null;
+  for (const i of h.cells) map_set(s.map, i, RUIN);
+  dirty(s.map);
+  if (s.events.length < 600) s.events.push({ k: 'collapse', id: h.id, x: h.x, y: h.y, how });
+}
+function breakWall(s, w) {
+  if (!w || !w.alive) return;
+  w.alive = false;
+  for (const i of w.cells) map_set(s.map, i, RUIN);
+  dirty(s.map);
+  if (s.events.length < 600) s.events.push({ k: 'wallbreak', id: w.id, x: (w.x0 + w.x1) / 2, y: (w.y0 + w.y1) / 2 });
+}
+function map_set(map, i, t) { if (map.type[i] === HOUSE || map.type[i] === WALL || map.type[i] === WOODS) map.type[i] = t; }
+function dirty(map) { map.ver++; map.dirty = true; }
+
+// Explosions wreck the ground they land on: houses take damage, big blasts blow trees down and breach walls, heavy ones crack
+// boulders, and blasts in a pond boil it away (GEP 2026-12-19).
+// strike: a base strike's warhead (ICBM, orbital lance, plasma cannon bolt; sim.js w.strike)
+function blast(s, x, y, r, dmg, type, burn, strike) {
+  const map = s.map; if (!map || x < map.x0 - 60 || x > map.x1 + 60) return;
+  const flash = !!strike && dmg >= POND_FLASH;
+  if (dmg >= 60 && map.ponds.length) boil(s, x, y, r, dmg, type, burn, flash); // (first: a pond boiled dry by this blast takes its crater)
+  crater(map, x, y, r, dmg, type);
+  if (dmg >= ROCK_MIN && map.rocks.length) chipRocks(s, x, y, r, dmg, type, flash);
+  const k = type === 'blast' ? 1 : type === 'energy' ? 0.8 : type === 'pen' ? 0.5 : 0.3;
+  for (const h of map.houses) if (h.alive && Math.abs(h.x - x) < r + 30 && hyp(h.x - x, h.y - y) < r + Math.max(h.w, h.d) / 2) { if (burn) igniteHouse(s, h); damageHouse(s, h, dmg * k, 'blast'); }
+  if (burn) igniteNear(s, x, y, Math.max(14, r * 0.8), 0);
+  if (dmg >= 250) {
+    const p = Math.min(1, dmg / 1200), rr = Math.max(14, r * 0.7);
+    let any = false;
+    for (let by = ((y - rr) / 16) | 0; by <= ((y + rr) / 16 | 0); by++) for (let bx = ((x - rr) / 16) | 0; bx <= ((x + rr) / 16 | 0); bx++) {
+      const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+      for (const id of ids) { const t = map.trees[id]; if (t.alive && hyp(t.x - x, t.y - y) < rr && hash3(id, x * 8, y * 8) < p) { fellTree(s, t, datan2(t.y - y, t.x - x), burn ? 'burn' : 'blast'); any = true; } }
+    }
+    if (any) settleTrees(map, x, y, rr + TREE_R + 4);
+    if (dmg >= 300) for (const w of map.walls) if (w.alive && segDist(x, y, w.x0, w.y0, w.x1, w.y1) < r * 0.6) breakWall(s, w);
+  }
+}
+// A blast of 120 damage or more digs a crater where the view draws one (battlefield3d.js keeps to the same rules: bullets and flak
+// dig none, a pond closes over it, smaller blasts only scorch the grass). The deepest crater at a spot counts (0..255 per cell)
+// and every crater dug over it churns the ground a little deeper (30% of the shallower one, GEP 2026-12-19); it stays for the
+// rest of the match, so a shelled field gets rougher and rougher; afterMove slows vehicles in it (CRATER_SLOW).
+function crater(map, x, y, splash, dmg, type) {
+  const tw = map.crater ? typeAt(map, x, y) : 0;
+  if (!map.crater || !(dmg >= 120) || type === 'pierce' || type === 'aa' || tw === WATER || tw === DEEP || tw === FORD || tw === SEA) return;
+  const big = dmg >= 3000, sp = splash || 20, r = big ? sp * 0.5 : clamp(sp * 0.5, 5, 26), R = r * 1.1, k = big ? 1 : clamp(dmg / 600, 0.35, 1);
+  const c0 = Math.max(0, ((x - R) / CELL) | 0), c1 = Math.min(map.nx - 1, ((x + R) / CELL) | 0), r0 = Math.max(0, ((y - R) / CELL) | 0), r1 = Math.min(map.ny - 1, ((y + R) / CELL) | 0);
+  for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+    const q = hyp((cx + 0.5) * CELL - x, (cy + 0.5) * CELL - y) / R; if (q >= 1) continue;
+    const i = cy * map.nx + cx, v = Math.round(255 * k * (q < 0.6 ? 1 : (1 - q) / 0.4)), o = map.crater[i];
+    if (v > 0) map.crater[i] = Math.min(255, (o > v ? o : v) + Math.round((o > v ? v : o) * 0.3));
+  }
+}
+
+// ---------------------------------------------------------------- ponds boil dry (GEP 2026-12-19)
+// "Too many explosions evaporate a pond, a massive one ends it instantly." Every blast that lands in a pond, or close enough
+// for its splash to reach the water, heats it: high explosive fully, armour-piercing rounds a quarter, plasma and other energy
+// weapons half again, incendiaries half again more; bullets and flak not at all. The water falls with the heat taken, in four
+// steps, and the pond shrinks towards its middle: the shore it gives up is a bed of baked mud (MUD) that everything on the
+// ground crosses, wheels and tracks too, and a lake's deep middle shrinks with it. Once it has taken its fill (POND_HEAT per
+// px² of water, x its depth / 5: a small pond goes after a dozen heavy bombs, a lake after about 65) it is gone for the rest
+// of the match. A base strike's warhead of POND_FLASH or more (an ICBM, an orbital lance, a plasma cannon bolt; not one a
+// veil has worn down below that) boils any pond it reaches dry at once.
+// Events for the views: 'boil' (each blast in a pond: L = the water left, 1..0), 'pond' (a step down), 'dry' (gone).
+const POND_HEAT = 3, POND_FLASH = 5000, POND_Q = [0, 0.5, 0.71, 0.87, 1]; // POND_Q[step]: the outline (blobQ) still under water
+const HEAT_K = { blast: 1, energy: 1.5, pen: 0.25 };
+function pondCap(p) { return POND_HEAT * PI * p.rx * p.ry * p.depth / 5; }
+function pondLevel(p) { return p.heat ? Math.max(0, 1 - p.heat / pondCap(p)) : 1; } // the water left: 1 full .. 0 dry
+const pondStage = L => L > 0.75 ? 4 : L > 0.5 ? 3 : L > 0.25 ? 2 : L > 0 ? 1 : 0;
+function boil(s, x, y, r, dmg, type, burn, flash) {
+  const map = s.map, kt = HEAT_K[type] || 0; if (!kt) return;
+  const reach = Math.max(6, (r || 0) * 0.6);
+  for (let i = 0; i < map.ponds.length; i++) {
+    const p = map.ponds[i]; if (p.dry) continue;
+    const R = Math.max(p.rx, p.ry) * (1.25 + (p.a2 || 0)) + reach;
+    if (Math.abs(x - p.x) > R || Math.abs(y - p.y) > R) continue;
+    const q = blobQ(p, x, y), d = q <= 1 ? 0 : (q - 1) * Math.min(p.rx, p.ry); if (d >= reach) continue;
+    const cap = pondCap(p);
+    p.heat = Math.min(cap, (p.heat || 0) + (flash ? cap : dmg * kt * (burn ? 1.5 : 1) * (1 - d / reach)));
+    const L = pondLevel(p), st = pondStage(L);
+    if (s.events.length < 600) s.events.push({ k: 'boil', pond: i, x, y, L, flash });
+    if (st !== (p.stage ?? 4)) pondStep(s, p, i, st, flash);
+  }
+}
+// The pond's water shrinks to POND_Q[st] of its outline: the cells it leaves turn to mud (it only ever gets easier to cross).
+function pondStep(s, p, i, st, flash) {
+  const map = s.map, qL = POND_Q[st], R = Math.max(p.rx, p.ry) * (1.25 + (p.a2 || 0));
+  p.stage = st; if (!st) p.dry = true;
+  const c0 = Math.max(0, ((p.x - R) / CELL) | 0), c1 = Math.min(map.nx - 1, ((p.x + R) / CELL) | 0), r0 = Math.max(0, ((p.y - R) / CELL) | 0), r1 = Math.min(map.ny - 1, ((p.y + R) / CELL) | 0);
+  for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+    const j = cy * map.nx + cx, t = map.type[j]; if (t !== WATER && t !== DEEP && t !== MUD) continue;
+    const x = (cx + 0.5) * CELL, y = (cy + 0.5) * CELL; if (!inPond(p, x, y)) continue; // (not the island map's sea shore)
+    const q = blobQ(p, x, y);
+    map.type[j] = q < qL ? (p.deep && q < p.deep * qL ? DEEP : WATER) : MUD;
+  }
+  dirty(map);
+  if (s.events.length < 600) s.events.push(st ? { k: 'pond', pond: i, stage: st, x: p.x, y: p.y } : { k: 'dry', pond: i, x: p.x, y: p.y, flash });
+}
+
+// ---------------------------------------------------------------- boulders crack (GEP 2026-12-19)
+// Blasts of ROCK_MIN damage or more chip the boulders their splash reaches (armour-piercing rounds half); one that has taken
+// ROCK_HP x its radius² (a 10 px boulder: 7000, about five heavy bombs) breaks into a heap of rubble (ruin cells, which every
+// ground unit crosses and soldiers shelter in), and a strike that would flash-boil a pond shatters every boulder it reaches.
+const ROCK_MIN = 600, ROCK_HP = 70;
+function chipRocks(s, x, y, r, dmg, type, flash) {
+  const map = s.map, kt = type === 'blast' || type === 'energy' ? 1 : type === 'pen' ? 0.5 : 0; if (!kt) return;
+  const reach = (r || 0) * 0.6 + 2;
+  for (let k = 0; k < map.rocks.length; k++) {
+    const b = map.rocks[k]; if (b.broken || Math.abs(b.x - x) > reach + b.r || Math.abs(b.y - y) > reach + b.r) continue;
+    const d = hyp(b.x - x, b.y - y) - b.r; if (d >= reach) continue;
+    b.dmg = (b.dmg || 0) + (flash ? ROCK_HP * b.r * b.r : dmg * kt * (d <= 0 ? 1 : 1 - d / reach));
+    if (b.dmg >= ROCK_HP * b.r * b.r) breakRock(s, b, k, x, y);
+  }
+}
+function breakRock(s, b, k, x, y) {
+  const map = s.map, R = b.r + CELL; b.broken = true;
+  const c0 = Math.max(0, ((b.x - R) / CELL) | 0), c1 = Math.min(map.nx - 1, ((b.x + R) / CELL) | 0), r0 = Math.max(0, ((b.y - R) / CELL) | 0), r1 = Math.min(map.ny - 1, ((b.y + R) / CELL) | 0);
+  for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+    const j = cy * map.nx + cx; if (map.type[j] !== ROCK || map.owner[j] !== k) continue;
+    const px = (cx + 0.5) * CELL, py = (cy + 0.5) * CELL; let o = -1;
+    for (let n = 0; n < map.rocks.length; n++) { const q = map.rocks[n]; if (!q.broken && Math.abs(px - q.x) < q.r + 1 && hyp(px - q.x, py - q.y) <= q.r) { o = n; break; } } // a boulder it leaned on still stands there
+    if (o >= 0) map.owner[j] = o; else { map.type[j] = RUIN; map.owner[j] = -1; }
+  }
+  dirty(map);
+  if (s.events.length < 600) s.events.push({ k: 'rockbreak', id: k, x: b.x, y: b.y, r: b.r, a: datan2(b.y - y, b.x - x) });
+}
+
+// ---------------------------------------------------------------- line of sight (GEP 2026-12-16)
+// Height of the ground under a point: the hills (a pond counts as its water surface, 0), bilinear between cell centres.
+function groundAt(map, x, y) {
+  if (!map) return 0;
+  const fx = clamp(x / CELL - 0.5, 0, map.nx - 1.001), fy = clamp(y / CELL - 0.5, 0, map.ny - 1.001), cx = fx | 0, cy = fy | 0, tx = fx - cx, ty = fy - cy, i = cy * map.nx + cx, G = map.hgt;
+  const v = (G[i] * (1 - tx) + G[i + 1] * tx) * (1 - ty) + (G[i + map.nx] * (1 - tx) + G[i + map.nx + 1] * tx) * ty;
+  return v > 0 ? v : 0;
+}
+// Can a unit of movement type m stand at (x, y): in the lane, on ground it may enter, clear of what it cannot?
+function canStand(map, m, x, y) { if (!map) return true; if (y < map.TOP || y > map.BOT) return false; const c = map.cost && map.cost[m]; return !c || c[cellOf(map, x, y)] < Infinity; }
+// The house, field wall or boulder standing at a point, as a key for sightLine (a soldier sees out of the house it holds and is
+// seen in it; a gun set on a boulder fires over it), or -1.
+function ownAt(map, x, y) { if (!map) return -1; const i = cellOf(map, x, y), t = map.type[i]; return t === HOUSE || t === WALL || t === ROCK ? t * 65536 + map.owner[i] : -1; }
+// Is the way clear for a shot from (ax, ay) at height az to (bx, by) at height bz? Heights are above the plain, ground included.
+// arc lifts the middle of the path: a curved shot flies arc * 4k(1 - k) above the straight line at a fraction k of the way, so it
+// clears what stands mid-way and only cover close to either end, on the side it comes from, still stops it. The first cut0 px
+// and the last cut1 px (the shooter's and the target's own footprint) are left out, and so are the house, wall or boulder
+// each of them stands in (own0, own1 from ownAt). Returns null if the way is clear, else where the shot is stopped:
+// { x, y, z: the shot's height there, g: the ground's, what: 'hill' | 'house' | 'rock' | 'wall' | 'ruin' | 'woods', id }.
+function sightLine(map, ax, ay, az, bx, by, bz, arc, cut0, cut1, own0, own1) {
+  if (!map) return null;
+  const dx = bx - ax, dy = by - ay, L = hyp(dx, dy);
+  if (L < 1) return null;
+  let k0 = cut0 / L, k1 = 1 - cut1 / L;
+  const lo = map.x0 - 70, hi = map.x1 + 70; // nothing stands outside the battlefield (the bases are flat and open)
+  if (dx !== 0) { const ka = (lo - ax) / dx, kb = (hi - ax) / dx; k0 = Math.max(k0, Math.min(ka, kb)); k1 = Math.min(k1, Math.max(ka, kb)); }
+  else if (ax < lo || ax > hi) return null;
+  if (!(k1 > k0)) return null;
+  const n = Math.ceil((k1 - k0) * L / LOS_STEP), dk = (k1 - k0) / n, step = dk * L;
+  let wood = 0;
+  for (let j = 0; j <= n; j++) {
+    const k = k0 + dk * j, x = ax + dx * k, y = ay + dy * k, z = az + (bz - az) * k + 4 * arc * k * (1 - k);
+    const i = cellOf(map, x, y), tp = map.type[i];
+    let g = 0;
+    if (map.hgt[i] > 0.05) { g = groundAt(map, x, y); if (g > z) return { x, y, z, g, what: tp === MOUNT ? 'mountain' : 'hill', id: -1 }; }
+    if (tp === OPEN || tp === WATER || tp === STUMPS || tp === MOUNT || tp === DEEP || tp === FORD || tp === SEA || tp === MUD) continue;
+    if (tp === WOODS) { if (z < g + CANOPY && (wood += step) > WOODS_SEE) return { x, y, z, g, what: 'woods', id: -1 }; continue; }
+    let top = RUIN_TOP, what = 'ruin';
+    if (tp === HOUSE || tp === WALL) {
+      const o = map.owner[i], key = tp * 65536 + o; if (key === own0 || key === own1) continue;
+      if (tp === HOUSE) { top = HOUSE_TOP[map.houses[o].style] || 14; what = 'house'; } else { top = WALL_TOP[map.walls[o].kind] || 1.8; what = 'wall'; }
+    } else if (tp === ROCK) {
+      const key = tp * 65536 + map.owner[i]; if (key === own0 || key === own1) continue;
+      const r = map.rocks[map.owner[i]], q = r ? hyp(x - r.x, y - r.y) / r.r : 0;
+      top = r ? ROCK_K * r.r * Math.sqrt(Math.max(0.09, 1 - q * q)) : 8; what = 'rock';
+    }
+    if (g + top > z) return { x, y, z, g, what, id: what === 'house' || what === 'wall' ? map.owner[i] : -1 };
+  }
+  return null;
+}
+// A shot that cover stopped on its way (sim.js): a house takes it like gunfire at a soldier inside it (coverHit), a heavy round
+// may bring a tree down, a flamer sets the wood or the house alight. Hills, boulders and walls just eat it.
+function shotCover(s, b, dmg, type, fire) {
+  const map = s.map; if (!map || !b) return;
+  if (b.what === 'house') {
+    const h = map.houses[b.id]; if (!h || !h.alive) return;
+    if (fire) igniteHouse(s, h);
+    damageHouse(s, h, dmg * (type === 'blast' ? 1 : type === 'pen' || type === 'energy' ? 0.8 : 0.35), 'shot');
+  } else if (b.what === 'woods') {
+    if (fire) { igniteNear(s, b.x, b.y, 14, 0); return; }
+    if (dmg < 120) return;
+    let best = null, bd = 16;
+    for (let by = ((b.y - 16) / 16) | 0; by <= ((b.y + 16) / 16 | 0); by++) for (let bx = ((b.x - 16) / 16) | 0; bx <= ((b.x + 16) / 16 | 0); bx++) {
+      const ids = map.tb.get(by * 1000 + bx); if (ids) for (const id of ids) { const t = map.trees[id], d = hyp(t.x - b.x, t.y - b.y); if (t.alive && d < bd) { bd = d; best = t; } }
+    }
+    if (best && hash3(best.id, (s.t * 30) | 0, 7) < dmg / 1500) { fellTree(s, best, hash3(best.id, 3, 4) * TAU, 'blast'); settleTrees(map, best.x, best.y, TREE_R * 2 + 4); }
+  }
+}
+
+// Once per step: rebuild what changed (crushed woods and houses open new routes). Fields are rebuilt one per step so a
+// burst of destruction never stalls a frame; until then units use the old (more cautious) route.
+function update(s, dt) {
+  const map = s.map; if (!map) return;
+  bucket(s);
+  burn(s, dt || 1 / 30);
+  if (map.dirty && s.t >= (map.rebuildAt || 0)) { map.dirty = false; map.rebuildAt = s.t + 0.75; derive(map); map.costVer = map.ver; }
+  if (!map.dirty && map.costVer === map.ver) for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver) { map.flow[k] = rebuildField(map, k); map.flowVer[k] = map.ver; break; }
+}
+
+// ---------------------------------------------------------------- snapshots (online play, lockstep.js)
+// The distance fields, cost grids and march fields are about 1.8 MB of numbers, all worked out from the cell types. A snapshot
+// leaves out every one of them that is up to date (pack) and the receiver works them out again (unpack): the same arithmetic,
+// so the same numbers to the last bit. Only grids that are waiting for a rebuild (ground was just destroyed) travel as they are,
+// because the receiver could not get the stale version back from the new ground.
+function pack(map) {
+  const clean = !map.dirty && map.costVer === map.ver, o = Object.assign({}, map), lean = { cost: clean, flow: [] };
+  o.flow = [];
+  for (let k = 0; k < map.flow.length; k++) {
+    const f = map.flow[k] || null, skip = !!f && clean && map.flowVer[k] === map.ver;
+    lean.flow.push(skip); o.flow.push(skip ? null : f);
+  }
+  if (clean) { o.sdf = null; o.cost = null; }
+  if (map.ship) { o.ship = null; o.subm = null; o.seaHold = null; lean.ship = true; } // the receiver works the sea out again (it never changes)
+  if (map.crater && !map.crater.some(v => v)) { o.crater = null; lean.crater = true; } // no crater dug yet: the receiver starts an empty grid
+  o.lean = lean;
+  return o;
+}
+function unpack(map) {
+  const lean = map.lean; if (!lean) return map;
+  delete map.lean;
+  if (lean.crater) map.crater = new Uint8Array(map.N);
+  if (lean.ship) deriveSea(map);
+  if (lean.cost) derive(map);
+  for (let k = 0; k < lean.flow.length; k++) if (lean.flow[k]) map.flow[k] = rebuildField(map, k);
+  return map;
+}
+
+// A mine needs open ground (not inside rocks, water, houses or mountains).
+function mineOk(s, x, y) { const t = typeAt(s.map, x, y); return t !== ROCK && t !== WATER && t !== HOUSE && t !== MOUNT && t !== DEEP && t !== FORD && t !== SEA; }
+
+// Every movement type must have a fair route across the map (no row with a detour of more than ~60%), and no stretch of the
+// lane may be squeezed: in every column at least 40% of the rows stay open to tanks, with one gap of 12 cells or more (96 px
+// plus the tanks' own clearance on both sides), so a crowd never has to file through a slit.
+const SQUEEZE = 0.4, GAP_MIN = 12;
+function validate(map) {
+  map.flow = []; map.flowVer = []; map.costVer = map.ver;
+  const span = (map.cx1 - map.cx0) * CELL, rows = map.cy1 - map.cy0 + 1, tc = map.cost[TRACK];
+  for (let cx = map.cx0; cx <= map.cx1; cx++) {
+    let open = 0, run = 0, best = 0;
+    for (let cy = map.cy0; cy <= map.cy1; cy++) if (tc[cy * map.nx + cx] < Infinity) { open++; run++; if (run > best) best = run; } else run = 0;
+    if (open < rows * SQUEEZE || best < GAP_MIN) return false;
+  }
+  for (let m = 0; m < NMOB; m++) {
+    const limit = m === FOOT ? 1.45 : m === WHEEL ? 1.85 : 1.7;
+    for (let side = 0; side < (map.asym ? 2 : 1); side++) { // (a mirrored map: red's routes are blue's)
+      const F = field(map, m, side).F, cx = side ? map.cx1 : map.cx0;
+      let worst = 0, open = 0;
+      for (let cy = map.cy0; cy <= map.cy1; cy++) { const i = cy * map.nx + cx, v = F[i]; if (v < Infinity && map.cost[m][i] < Infinity) { open++; worst = Math.max(worst, v / span); } }
+      if (open < (map.cy1 - map.cy0 + 1) * 0.7 || worst > limit) return false;
+    }
+    field(map, m, 1);
+  }
+  return true;
+}
+// The island map: the top half (the bottom is its mirror image) must not be squeezed between the sea and the mountains, and from
+// each blue base every movement type needs a fair route to both red bases (the map is symmetric, so red's routes are the same).
+function validateIsle(map) {
+  map.flow = []; map.flowVer = []; map.costVer = map.ver;
+  const tc = map.cost[TRACK], halves = map.asym ? 2 : 1; // (four lands: the bottom half is no longer the top's mirror image)
+  for (let hf = 0; hf < halves; hf++) {
+    const ya = hf ? Math.ceil(map.midY / CELL - 0.5) : map.cy0, yb = hf ? map.ny - 1 - map.cy0 : Math.floor(map.midY / CELL - 0.5), rows = yb - ya + 1;
+    for (let cx = map.gx0; cx <= map.gx1; cx++) {
+      let open = 0, run = 0, best = 0;
+      for (let cy = ya; cy <= yb; cy++) if (tc[cy * map.nx + cx] < Infinity) { open++; run++; if (run > best) best = run; } else run = 0;
+      if (open < rows * 0.33 || best < GAP_MIN) return false;
+    }
+  }
+  for (let m = 0; m < NMOB; m++) {
+    const limit = m === FOOT ? 1.6 : m === WHEEL ? 2.0 : 1.85;
+    for (let side = 0; side < halves; side++) for (let b = 0; b < halves; b++) for (let g = 0; g < 2; g++) { // from each base (blue top alone on a mirrored map) to both enemy bases
+      const sx = side ? map.W - (map.x0 - 80) : map.x0 - 80, cxs = (sx / CELL) | 0, gxg = side ? (map.gx0 + 0.5) * CELL : (map.gx1 + 0.5) * CELL;
+      const F = field(map, m, side, g).F, gy = map.TOP + g * map.bdy + map.band / 2, yb0 = map.TOP + b * map.bdy;
+      let worst = 0, open = 0, n = 0;
+      for (let y = yb0 + 30; y <= yb0 + map.band - 30; y += CELL) {
+        const i = ((y / CELL) | 0) * map.nx + cxs; n++;
+        if (F[i] < Infinity && map.cost[m][i] < Infinity) { open++; worst = Math.max(worst, F[i] / hyp(gxg - sx, gy - y)); }
+      }
+      if (open < n * 0.7 || worst > limit) return false;
+    }
+  }
+  for (let m = 0; m < NMOB; m++) for (let k = 0; k < 4; k++) field(map, m, k >> 1, k & 1); // the rest, up front
+  return true;
+}
+// The island's roads: the wheeled route from each base out to the shallows, the same in all four quarters
+function roadsIsle(map) {
+  if (map.asym) return roadsIsleLands(map);
+  const fd = map.sea.ford, ym = map.TOP + map.band / 2, ex = map.W / 2, ey = fd.y - fd.ry * 1.02 - 16;
+  const i0 = cellOf(map, map.x0 - 80, ym), i1 = cellOf(map, ex, ey), r = astar(map, WHEEL, i0, i1, 30000);
+  if (r.path.length < 5) return;
+  let pts = [[map.x0 - 140, ym], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
+  pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
+  for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
+  pts.push([ex, pts[pts.length - 1][1]]);
+  const top = pts.concat(pts.slice(0, -1).reverse().map(([x, y]) => [map.W - x, y]));
+  map.roads.push({ pts: top, w: 22 }, { pts: top.map(([x, y]) => [x, map.H - y]), w: 22 });
+}
+// four lands: each base's own road out to the shallows
+function roadsIsleLands(map) {
+  const fd = map.sea.ford, ex = map.W / 2;
+  for (let q = 0; q < 4; q++) {
+    const right = q & 1, low = q >> 1, ym = map.TOP + low * map.bdy + map.band / 2, ey = low ? fd.y + fd.ry * 1.02 + 16 : fd.y - fd.ry * 1.02 - 16;
+    const sx = right ? map.W - (map.x0 - 80) : map.x0 - 80, i0 = cellOf(map, sx, ym), i1 = cellOf(map, ex, ey), r = astar(map, WHEEL, i0, i1, 30000);
+    if (r.path.length < 5) continue;
+    let pts = [[right ? map.W - (map.x0 - 140) : map.x0 - 140, ym], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
+    pts = smoothRoad(pts); pts.push([ex, pts[pts.length - 1][1]]);
+    map.roads.push({ pts, w: 22 });
+  }
+}
+function smoothRoad(pts) {
+  pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
+  for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
+  return pts;
+}
+// cosmetic dirt roads: the wheeled route from each base to the middle, mirrored, plus tracks to each village
+function roads(map) {
+  if (map.asym) { // race lands: each half's own road, meeting in the middle
+    const mid = (map.TOP + map.BOT) / 2, half = side => {
+      const sx = side ? map.W - (map.x0 - 80) : map.x0 - 80, i0 = cellOf(map, sx, mid), i1 = cellOf(map, map.W / 2, mid), r = astar(map, WHEEL, i0, i1, 9000);
+      if (r.path.length <= 4) return null;
+      const pts = smoothRoad([[side ? map.W - (map.x0 - 140) : map.x0 - 140, mid], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)])));
+      pts.push([map.W / 2, pts[pts.length - 1][1]]); return pts;
+    };
+    const a = half(0), b = half(1);
+    if (a && b) map.roads.push({ pts: a.concat(b.slice().reverse()), w: 22 }); else for (const p of [a, b]) if (p) map.roads.push({ pts: p, w: 22 });
+    return;
+  }
+  const m = WHEEL, mid = (map.TOP + map.BOT) / 2, i0 = cellOf(map, map.x0 - 80, mid), i1 = cellOf(map, map.W / 2, mid);
+  const r = astar(map, m, i0, i1, 9000);
+  if (r.path.length > 4) {
+    let pts = [[map.x0 - 140, mid], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
+    pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
+    for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
+    const yc = pts[pts.length - 1][1]; pts.push([map.W / 2, yc]);
+    const right = pts.slice().reverse().map(([x, y]) => [map.W - x, y]);
+    map.roads.push({ pts: pts.concat(right.slice(1)), w: 22 });
+  }
+}
+
+// What the selected unit's ground gives it (info panel)
+function info(s, u) {
+  if (!s.map || u.fly || u.terr == null) return null;
+  const m = u.mob, t = u.terr, bits = [];
+  if (u.cover < 1) bits.push(Math.round((1 - u.cover) * 100) + '% cover from gunfire');
+  if (u.hide < 1) bits.push('hard to spot');
+  if (u.highK > 1.005) bits.push('high ground +' + Math.round((u.highK - 1) * 100) + '% range');
+  if (u.crater > 40 && CRATER_SLOW[m]) bits.push('crossing a crater');
+  if (u.terrK < 0.95) bits.push('speed ' + Math.round(u.terrK * 100) + '%');
+  if (u.blind > s.t) bits.push('no clear shot at its target: moving to get one'); // sim.js: weapon 0 in range, but the way is blocked
+  const k = m != null ? m : mobOf(u.def); // (ships steer by their own code and never cache a movement type)
+  return { ground: TYPES[t], mob: MOBS[k] || (k === SHIP ? 'Ship' : k === SUBM ? 'Submarine' : ''), text: TYPES[t] + (bits.length ? ': ' + bits.join(', ') : '') };
+}
+// One line per movement type for the help screen
+function rules() {
+  const name = (m, t) => { const sp = SPEED[m][t]; return sp === 0 ? 'goes round' : CRUSHER[m] && (t === WOODS || t === HOUSE || t === WALL) ? 'crushes it' : 'through (' + Math.round(sp * 100) + '% speed)'; };
+  return MOBS.map((mob, m) => ({ mob, woods: name(m, WOODS), house: name(m, HOUSE), wall: name(m, WALL), water: name(m, WATER), deep: name(m, DEEP), rocks: name(m, ROCK), mountain: name(m, MOUNT), ford: name(m, FORD), sea: name(m, SEA), mud: name(m, MUD) }));
+}
+
+// Fingerprint of this file's source: online, players must all run exactly the same terrain rules.
+const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
+
+const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
+  seaType, seaDepth, seaHW, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
+  SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
+  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
+})(typeof window !== 'undefined' ? window : globalThis);

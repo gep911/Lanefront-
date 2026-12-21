@@ -1,0 +1,1174 @@
+// Lanefront "next" renderer: the battle view. Implements the same View3D interface ui.js already drives (render, onEvent,
+// toScreen, pick, zoom, drag, home, fit, gfx...), so the game, its rules and its interface are untouched: the sim owns the
+// state, this only draws it. Everything is batched: one draw per model type (units, buildings, trees, debris), animated on
+// the GPU from a few numbers per copy (rig.js), so hundreds of soldiers cost a handful of draws.
+import * as THREE from 'three/webgpu';
+import { createStage, LEVELS } from './stage.js';
+import { rigMaterial, Pools, Pool, fogTex, U as RU } from './rig.js';
+import { unitGeometry, unitBob, unitScale, raceKey, raceTwin, rootsGeometry } from './units.js';
+import { SKIN, loadSkins, skinFor, animate, startAttack, seatAt, packState } from './skins.js';
+import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, ballistaGeometry, HAS_TURRET } from './buildings.js';
+import { BLD, loadBlds, bldModel, bldGeometry, bldMaterial, bldExtra } from './blds.js';
+import { seaBuildingGeometry, quayGeometry } from './naval.js';
+import { shipModel, shipGeometry, hullLength } from './ships.js';
+import { createMachines } from './machines.js';
+import { createWorld } from './world.js';
+import { createFx } from './fx.js';
+import { createSfx } from './sfx.js';
+import { Kit, F, M, P, col } from './kit.js';
+import { uniform, normalize, cameraPosition, positionWorld, normalWorld, pow, float, abs, dot, sin } from 'three/tsl';
+
+const HALF = Math.PI / 2, TAU = Math.PI * 2;
+const TEAM = [[0.05, 0.2, 0.72], [0.72, 0.06, 0.035]]; // linear: a clear blue and a clear red once lit and tone-mapped
+const HOME_GLOW = [1, 0.3, 0.03]; // the ember-orange ring under a unit fighting for its home (sim homeTick); a selection's ring is yellow
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+const SAVE_KEY = 'lf.gfx';
+const ALT = 1.4; // the view's height per sim altitude unit (aircraft), as the classic view
+
+export async function createView(host, overlay, S, opt = {}) {
+  const TR = S.Terrain || window.LanefrontTerrain;
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  const st = await createStage(host, { before: overlay, level: saved.level != null ? saved.level : 3, forceWebGL: opt.forceWebGL, onLost: info => { dead = true; if (opt.onLost) opt.onLost(info); } });
+  let dead = false;
+  const { scene, camera, renderer } = st;
+  overlay.style.background = 'transparent';
+  // the graphics chip: a browser drawing on the processor (SwiftShader, llvmpipe) starts at the lowest level
+  const GPU = { name: '', soft: false };
+  try {
+    if (st.backend === 'WebGPU') { const ad = renderer.backend.adapter, inf = ad && (ad.info || (ad.requestAdapterInfo && await ad.requestAdapterInfo())); GPU.name = inf ? [inf.vendor, inf.architecture, inf.description].filter(Boolean).join(' ') : 'WebGPU'; }
+    else { const gl = renderer.backend.gl, ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); GPU.name = gl ? String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '') : ''; }
+  } catch (e) { /* unknown */ }
+  GPU.soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(GPU.name);
+  let level = saved.level != null ? saved.level : GPU.soft ? 0 : 3, auto = saved.auto != null ? !!saved.auto : true;
+  st.setLevel(level);
+
+  // ---------------------------------------------------------------- materials, pools, world, effects
+  const mat = { inf: rigMaterial({ bob: 0.35 }), cav: rigMaterial({ bob: 0.7 }), still: rigMaterial({}) };
+  const pools = { inf: new Pools(scene, mat.inf), cav: new Pools(scene, mat.cav), still: new Pools(scene, mat.still), fly: new Pools(scene, mat.still, { shadow: true }) };
+  // real soldier models (skins.js): loaded in the background; units without one keep their low-poly model
+  pools.skin = new Pools(scene, null);
+  // one pack per Age (skins.json, then skins-a2.json ... skins-a5.json), one at a time so a later one never slows the first:
+  // Age 2 as soon as Age 1 is in, Age N once any player has reached Age N-1 (the Age being played first when several are due).
+  // A pack that is missing fails quietly: its units keep their low-poly models.
+  const skinUrl = (age) => new URL('../assets/next/' + (age === 1 ? 'skins.json' : 'skins-a' + age + '.json'), import.meta.url).href;
+  const skinQ = { busy: false, want: new Set(), off: opt.skins === false };
+  const maxAgeOf = (g) => { let m = 1; for (const P of (g && g.players) || []) if (P && P.age > m) m = P.age; return m; };
+  function nextSkinPack(maxAge) {
+    if (skinQ.off || skinQ.busy) return;
+    const due = []; for (let n = 2; n <= 5; n++) if (!packState(n) && (skinQ.want.has(n) || (packState(1) && maxAge >= n - 1))) due.push(n);
+    if (!due.length) return;
+    due.sort((a, b) => (b === maxAge) - (a === maxAge) || (skinQ.want.has(b) - skinQ.want.has(a)) || b - a); // the Age in play first
+    skinQ.busy = true; loadSkins(skinUrl(due[0]), due[0]).finally(() => { skinQ.busy = false; nextSkinPack(maxAge); });
+  }
+  if (!skinQ.off) { skinQ.busy = true; loadSkins(skinUrl(1), 1).finally(() => { skinQ.busy = false; nextSkinPack(maxAgeOf(game)); }); }
+  // real building models (blds.js): the same, for the buildings
+  if (opt.blds !== false) loadBlds(new URL('../assets/next/blds.json', import.meta.url).href);
+  const SKIN_S = 7.2; // sim pixels per metre: a 1.8 m soldier stands 13 px, like the low-poly ones
+  // near soldiers get the full model, far ones (or every one on the two lowest graphics levels) the light copy
+  const SKIN_FAR2 = 460 * 460;
+  const skinPool = (mdl, x, y, z) => {
+    const cp = camera.position, dx = x - cp.x, dy = y - cp.y, dz = z - cp.z;
+    if (level <= 1 || dx * dx + dy * dy + dz * dz > SKIN_FAR2) mdl = mdl.far || mdl;
+    return pools.skin.get('s:' + mdl.pool, () => ({ geo: mdl.geo, mat: mdl.pk.mat })); // (per pack: a model key may repeat in another pack)
+  };
+  // a soldier, or a rider on its mount: the rider sits on the mount's seat as the mount moves in that frame; when the pair
+  // dies the mount plays its own death and the rider falls beside it. st.bank: a flying beast's roll into a turn (radians)
+  function drawSkin(r, sk, st, x, y, z, sc, c, k, fl, ch, dt) {
+    const S = SKIN_S * sc * (sk.scale || 1), bd = sk.build; // (sk.scale: a giant on a soldier's skeleton)
+    const sy = (sk.dwarf ? 0.8 : 1) * (bd ? bd[0] : 1), sw = (sk.dwarf ? 1.14 : 1) * (bd ? bd[1] : 1); // (bd: the race's build, taller or broader)
+    let rx = x, ry = y, rz = z;
+    const bank = st.bank || 0;
+    if (sk.mount) {
+      const mo = animate(r, sk.mount, st, dt, clock, S, 'sm');
+      skinPool(sk.mount, x, y, z).put(x, y, z, r.yaw, S, mo[0], mo[1], mo[2], c[0] * k, c[1] * k, c[2] * k, fl, 1, 1, ch, bank);
+      const p = st.dead ? [1.1, 0, 0.3] : seatAt(mo, sk.mount.pk), rs = sk.riderSeat || sk.pk.riderSeat, a = r.yaw + Math.PI / 2;
+      let ox = st.dead ? p[0] : p[0] - rs[0] * sw, oy = st.dead ? 0 : p[1] - rs[1] * sy + 0.05; const oz = st.dead ? p[2] : p[2] - rs[2] * sw;
+      if (bank) { const cb = Math.cos(bank), sb = Math.sin(bank), x0 = ox; ox = x0 * cb - oy * sb; oy = x0 * sb + oy * cb; } // a flying mount's roll carries its rider
+      rx = x + (ox * Math.cos(a) + oz * Math.sin(a)) * S; ry = y + oy * S; rz = z + (oz * Math.cos(a) - ox * Math.sin(a)) * S;
+    }
+    const ro = animate(r, sk, st, dt, clock, S * sy);
+    skinPool(sk, rx, ry, rz).put(rx, ry, rz, r.yaw, S, ro[0], ro[1], ro[2], c[0] * k, c[1] * k, c[2] * k, fl, sy, sw, ch, bank);
+  }
+  // real war machines and aircraft (machines.js): one pack per Age, loaded the first time a unit of that Age is drawn
+  const mach = opt.machines !== false ? createMachines(scene, { camera, fx: null, level: () => level, drawSkin, skinFor, race: (u, d) => ownerRace(u, d), groundAt: (x, z) => world.hS(x + S.W / 2, z + S.MID), base: new URL('../assets/next/', import.meta.url).href }) : null;
+  const discPool = (R) => pools.still.get('disc:' + R, () => { const k = new Kit(7 + R); k.torus(R * 0.88, R * 0.065, 0, 0.14, 0, '#ffffff', 28, F.TEAM); return k.geometry(); });
+  const discR = (d) => Math.round(Math.max(3.2, Math.min(9, (d.r || 5) * 0.95)) / ((d && d.scale) || 1) * 2) / 2;
+  // a big animated model (a giant, a golem, a war beast: armour-class, drawn at scale 1 at its own height) stands on a ring
+  // that fits its footprint, not the low-poly armour's (which shrinks by def.scale)
+  const skinDiscR = (d, sk) => d.cls === 'arm' || (sk.h || 0) >= 3 ? Math.round(clamp((d.r || 8) * 0.85, 6, 16) / unitScale(d) * 2) / 2 : discR(d);
+  const wctx = { S, TR, fx: null }, world = createWorld(st, wctx);
+  const noise = (() => { // the particles' puff texture (same noise as the ground's grain)
+    const n = 128, d = new Uint8Array(n * n * 4); let a = 7; const r = () => (a = (a * 16807) % 2147483647) / 2147483647;
+    const g = []; for (let i = 0; i < 64; i++) g.push(r());
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u = i / n * 8, v = j / n * 8, x = Math.floor(u), y = Math.floor(v), tx = u - x, ty = v - y, at = (p, q) => g[((q & 7) * 8 + (p & 7))]; const k = (j * n + i) * 4; d[k] = d[k + 1] = d[k + 2] = 255 * ((at(x, y) * (1 - tx) + at(x + 1, y) * tx) * (1 - ty) + (at(x, y + 1) * (1 - tx) + at(x + 1, y + 1) * tx) * ty); d[k + 3] = 255; }
+    const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+  })();
+  const fx = createFx(scene, noise, mat.still);
+  wctx.fx = fx; if (mach) mach.fx = fx; fx.groundY = (x, z) => world.hS(x + S.W / 2, z + S.MID);
+  // combat sounds (sfx.js): played from the same events, placed by where the camera looks
+  const sfx = opt.sfx === false ? null : createSfx(S, { map: () => world.map, mine: e => e.side === ME });
+
+  // projectile models, built along +Y (the instance's fall and yaw lay them along their flight)
+  const PROJ = {
+    arrow: () => { const k = new Kit(1); k.cyl(0.17, 0.17, 6.4, 0, -3.2, 0, P.plank, 4); k.cone(0.4, 1, 0, 3.2, 0, P.steel, 4); k.box(0.08, 1.2, 0.75, 0, -3.1, 0, P.linen); k.box(0.75, 1.2, 0.08, 0, -3.1, 0, P.linen); return k.geometry(); }, // about a metre: sized to the real soldiers
+    javelin: () => { const k = new Kit(10); k.cyl(0.22, 0.2, 10, 0, -5, 0, P.timberD, 5); k.tbox(0.5, 0.5, 0.05, 0.05, 1.7, 0, 5, 0, P.iron, F.METAL); return k.geometry(); }, // a 1.6 m throwing spear
+    bolt: () => { const k = new Kit(2); k.cyl(0.35, 0.35, 5, 0, -2.5, 0, P.timber, 4); k.cone(0.6, 1.2, 0, 2.5, 0, P.iron, 4); k.box(1.2, 1, 0.1, 0, -2.4, 0, P.leather); return k.geometry(); },
+    shell: () => { const k = new Kit(3); k.cyl(0.9, 0.9, 3, 0, -1.5, 0, P.brass, 6, F.METAL); k.cone(0.9, 1.6, 0, 1.5, 0, P.ironD, 6, F.METAL); return k.geometry(); },
+    ball: () => { const k = new Kit(4); k.ball(1.4, 0, 0, 0, P.ironD, 1, F.METAL); return k.geometry(); },
+    bomb: () => { const k = new Kit(5); k.cyl(1.3, 1.3, 4, 0, -2, 0, P.oliveD, 8, F.METAL); k.cone(1.3, 2, 0, 2, 0, P.oliveD, 8, F.METAL); for (const a of [0, HALF]) k.box(3.2, 1.4, 0.2, 0, -2.6, 0, P.iron, 0, { ry: a }); return k.geometry(); },
+    rocket: () => { const k = new Kit(6); k.cyl(0.6, 0.6, 5, 0, -2.5, 0, P.grey, 6, F.METAL); k.cone(0.6, 1.4, 0, 2.5, 0, P.red, 6); for (const a of [0, HALF]) k.box(2, 1.2, 0.15, 0, -2.6, 0, P.iron, 0, { ry: a }); k.cone(0.55, 2, 0, -3.2, 0, P.amber, 6, F.GLOW, { rx: Math.PI }); return k.geometry(); },
+    plasma: () => { const k = new Kit(7); k.ball(2.2, 0, 0, 0, P.cyan, 1, F.GLOW); k.ball(1.3, 0, -2.4, 0, '#bff3ff', 0, F.GLOW); return k.geometry(); },
+    torpedo: () => { const k = new Kit(11); k.cyl(0.55, 0.55, 5.6, 0, -2.8, 0, '#4d5457', 8, F.METAL); k.dome(0.55, 0.9, 0, 2.8, 0, P.brass, 8, F.METAL); for (const a of [0, HALF]) k.box(1.6, 0.9, 0.12, 0, -3.1, 0, P.ironD, 0, { ry: a }); return k.geometry(); },
+    flak: () => { const k = new Kit(8); k.cyl(0.6, 0.6, 2.2, 0, -1.1, 0, P.brass, 5, F.METAL); return k.geometry(); },
+    icbm: () => { const k = new Kit(9); k.cyl(3, 3, 26, 0, -13, 0, P.panel, 10, F.METAL); k.cone(3, 7, 0, 13, 0, P.red, 10); for (const a of [0, HALF]) k.box(9, 6, 0.4, 0, -13, 0, P.grey, 0, { ry: a }); k.cone(2.8, 6, 0, -15, 0, P.amber, 8, F.GLOW, { rx: Math.PI }); return k.geometry(); }
+  };
+  const projPool = key => pools.fly.get('p:' + key, () => PROJ[key] ? PROJ[key]() : PROJ.shell());
+
+  // ---------------------------------------------------------------- overlays: rings, build tiles, aims, covers, domes, beams
+  const OV = new THREE.Group(); scene.add(OV);
+  const canvasTex = (draw, n = 512) => { const c = document.createElement('canvas'); c.width = c.height = n; draw(c.getContext('2d'), n / 2); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const ringTex = canvasTex((x, C) => { x.strokeStyle = '#fff'; x.lineWidth = 14; x.beginPath(); x.arc(C, C, C - 10, 0, 7); x.stroke(); x.globalAlpha = 0.3; x.lineWidth = 40; x.beginPath(); x.arc(C, C, C - 30, 0, 7); x.stroke(); }, 256);
+  const aimTex = canvasTex((x, C) => {
+    const gr = x.createRadialGradient(C, C, 0, C, C, 250); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.7, 'rgba(255,255,255,.04)'); gr.addColorStop(1, 'rgba(255,255,255,.2)'); x.fillStyle = gr; x.beginPath(); x.arc(C, C, 250, 0, 7); x.fill();
+    x.strokeStyle = '#fff'; x.lineCap = 'round'; x.lineWidth = 7; x.beginPath(); x.arc(C, C, 246, 0, 7); x.stroke();
+    x.globalAlpha = 0.55; x.lineWidth = 3; x.setLineDash([12, 14]); x.beginPath(); x.arc(C, C, 123, 0, 7); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+    for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6, r0 = i % 3 === 0 ? 196 : 224; x.lineWidth = i % 3 === 0 ? 7 : 4; x.beginPath(); x.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); x.lineTo(C + Math.cos(a) * 246, C + Math.sin(a) * 246); x.stroke(); }
+    x.lineWidth = 5; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { x.beginPath(); x.moveTo(C + dx * 12, C + dy * 12); x.lineTo(C + dx * 40, C + dy * 40); x.stroke(); }
+  });
+  const coverTex = {};
+  const coverTexOf = kind => coverTex[kind] || (coverTex[kind] = canvasTex((x, C) => {
+    const R = 246, gr = x.createRadialGradient(C, C, 0, C, C, R); gr.addColorStop(0, 'rgba(255,255,255,.03)'); gr.addColorStop(0.75, 'rgba(255,255,255,.065)'); gr.addColorStop(1, 'rgba(255,255,255,.2)');
+    x.fillStyle = gr; x.beginPath(); x.arc(C, C, R, 0, 7); x.fill();
+    x.save(); x.beginPath(); x.arc(C, C, R, 0, 7); x.clip(); x.strokeStyle = 'rgba(255,255,255,.1)'; x.lineWidth = 2;
+    if (kind === 'veil') { const h = 26, w = h * Math.sqrt(3); for (let row = -1; row * h * 1.5 < 520; row++) for (let c = -1; c * w < 540; c++) { const cx = c * w + (row % 2 ? w / 2 : 0), cy = row * h * 1.5; x.beginPath(); for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; x.lineTo(cx + Math.cos(a) * h, cy + Math.sin(a) * h); } x.closePath(); x.stroke(); } }
+    else { for (const f of [0.33, 0.66]) { x.beginPath(); x.arc(C, C, R * f, 0, 7); x.stroke(); } x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = 3; x.beginPath(); x.moveTo(C, C); x.lineTo(C + R, C); x.stroke(); }
+    x.restore(); x.strokeStyle = '#fff'; x.lineWidth = 8; if (kind !== 'veil') x.setLineDash([30, 18]); x.beginPath(); x.arc(C, C, R, 0, 7); x.stroke();
+  }));
+  const flatGeo = new THREE.PlaneGeometry(2, 2).rotateX(-HALF);
+  const flatMat = (tex, c, o = {}) => { const m = new THREE.MeshBasicNodeMaterial({ map: tex, color: new THREE.Color(c), transparent: true, depthWrite: false, depthTest: o.depthTest !== false, blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false }); m.opacity = o.opacity != null ? o.opacity : 1; return m; };
+  const flats = []; let flatN = 0; // a reusable pool of flat overlay planes
+  function flat(x, y, z, r, tex, c, opacity, o = {}) {
+    let m = flats[flatN];
+    if (!m) { m = new THREE.Mesh(flatGeo, flatMat(tex, c, o)); m.renderOrder = 7; OV.add(m); flats[flatN] = m; }
+    flatN++;
+    const mt = m.material; if (mt.map !== tex) { mt.map = tex; mt.needsUpdate = true; }
+    mt.color.set(c); mt.opacity = opacity; mt.depthTest = o.depthTest !== false; mt.blending = o.add ? THREE.AdditiveBlending : THREE.NormalBlending;
+    m.position.set(x, y, z); m.scale.set(r * (o.sx || 1), 1, r * (o.sz || 1)); m.rotation.y = o.rot || 0; m.visible = true;
+    return m;
+  }
+  const dashTex = canvasTex((x, C) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 2 * C, 2 * C); }, 8);
+  const tileTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(8, 8, 2 * C - 16, 2 * C - 16); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 5; x.setLineDash([22, 10]); x.strokeRect(8, 8, 2 * C - 16, 2 * C - 16); }, 128);
+  // Aegis veil domes
+  const domeGeo = new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, HALF);
+  const domes = new Map();
+  // the veil: a faint honeycomb glass, clear where you look straight through it, bright at its rim
+  function domeMat() {
+    const k = uniform(1), c = uniform(new THREE.Color('#8fd0ff'));
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const v = normalize(cameraPosition.sub(positionWorld)), rim = pow(float(1).sub(abs(dot(normalWorld, v))), 2.5);
+    const hex = sin(positionWorld.x.mul(0.35)).mul(sin(positionWorld.z.mul(0.35).add(positionWorld.y.mul(0.3)))).abs().pow(18);
+    m.colorNode = c.mul(rim.mul(0.55).add(hex.mul(0.12)).add(0.015).mul(k)); m.toneMapped = false;
+    m.userData = { k, c };
+    return m;
+  }
+  // lance beams
+  const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), beams = [];
+
+  // ---------------------------------------------------------------- camera
+  const CW = 1200; let CH = 470;
+  const cam = { tx: 0, tz: 0, dist: 600, ry: 0, pitch: 0.92, home: true, side: 0, base: 0 };
+  let ME = 0, MEP = 0, shakeV = 0;
+  const hfov = () => Math.atan(Math.tan(camera.fov * Math.PI / 360) * CW / CH);
+  const fitDist = () => 1240 / Math.tan(hfov()) * Math.max(0.6, Math.sin(cam.pitch) * 0.95);
+  const yaw = () => (ME ? Math.PI : 0) + cam.ry;
+  function clampCam() {
+    cam.pitch = clamp(cam.pitch, 0.42, 1.45);
+    cam.dist = clamp(cam.dist, 90, fitDist() * 1.15);
+    cam.tx = clamp(cam.tx, -S.W / 2 - 260, S.W / 2 + 260); cam.tz = clamp(cam.tz, -S.MID - 140, S.H - S.MID + 140);
+  }
+  function placeCam() {
+    clampCam();
+    const y = yaw(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), sx = (Math.random() - 0.5) * shakeV, sy = (Math.random() - 0.5) * shakeV;
+    const gy = Math.max(0, world.hS(cam.tx + S.W / 2, cam.tz + S.MID) * 0.6);
+    camera.position.set(cam.tx + Math.sin(y) * cp * cam.dist + sx, gy + sp * cam.dist + sy, cam.tz + Math.cos(y) * cp * cam.dist);
+    camera.lookAt(cam.tx + sx, gy, cam.tz);
+    camera.updateMatrixWorld();
+    if (scene.fog) { scene.fog.near = cam.dist * 1.1 + 200; scene.fog.far = cam.dist * 3.2 + 1600; } // haze over the far hills, never over the battle
+    // the sun's shadow box follows what is in view
+    const span = Math.min(1300, cam.dist * (1.0 + 0.6 * (1.45 - cam.pitch)) + 140);
+    const fwd = 0.25 * cam.dist * cp;
+    st.aimSun(cam.tx - Math.sin(y) * fwd, cam.tz - Math.cos(y) * fwd, span);
+  }
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), _hit = new THREE.Vector3(), _a = new THREE.Vector3();
+  const _n = new THREE.Vector3(), ndc = (x, y, h) => { _n.set(X(x), h || 0, Z(y)).project(camera); return { x: _n.x, y: _n.y, behind: _n.z > 1 }; }; // where a sim spot is on screen (-1..1): sounds pan by it
+  function pickN(nx, ny, h) { ray.setFromCamera({ x: nx * 2 - 1, y: -(ny * 2 - 1) }, camera); plane.constant = -(h || 0); return ray.ray.intersectPlane(plane, _hit) ? _hit.clone() : null; }
+  // the start (and Base) view: as close over the own base as lets its whole depth show between the top bar and the build bar
+  // (every build tile can be tapped from it); the HQ toward the near side, the base's front ahead
+  const _p = new THREE.Vector3();
+  const projY = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 - _p.y) / 2; };
+  // the share of the view's height left free between the top bar and the build bar (the island HUD has a second row)
+  function hudBand() {
+    let top = 0.14, bot = 0.79;
+    try {
+      const cr = host.getBoundingClientRect(); if (!(cr.height > 0)) return [top, bot];
+      const vis = el => el && !el.hidden && el.offsetParent !== null && el.getBoundingClientRect().height > 0;
+      let t = 0; for (const id of ['topbar', 'topbtns']) { const e = document.getElementById(id); if (vis(e)) t = Math.max(t, e.getBoundingClientRect().bottom); }
+      const bb = document.getElementById('buildbar');
+      if (t > 0) top = Math.min(0.3, (t - cr.top) / cr.height + 0.02);
+      if (vis(bb)) bot = Math.max(top + 0.3, (bb.getBoundingClientRect().top - cr.top) / cr.height - 0.02);
+    } catch (e) { /* no page */ }
+    return [top, bot];
+  }
+  function homeView() {
+    const LH = S.LANE_H || S.H, x = ME ? S.W - 300 : 300; let y0 = (MEP >> 1) * (S.BASE_DY || 0), y1 = y0 + LH;
+    // a coast: the shore is the base's too, with its quays, piers and moored ships (GEP 2026-12-20: sea buildings sat under the build bar)
+    const sy = world.map && world.map.sea && S.shoreY && game ? S.shoreY(game, MEP) : null; if (sy != null) { if (sy > (y0 + y1) / 2) y1 = Math.max(y1, sy + 108); else y0 = Math.min(y0, sy - 108); }
+    const [TOP, BOT] = hudBand(), want = (TOP + BOT) / 2;
+    cam.ry = 0; cam.pitch = 0.9; cam.tx = x - S.W / 2;
+    const aim = d => { // at this distance, slide the view so the base's depth sits in the middle of the free band; does it fit?
+      cam.dist = d; cam.tz = (y0 + y1) / 2 - S.MID;
+      let a = 0, b = 1;
+      for (let i = 0; i < 4; i++) {
+        placeCam(); a = projY(x, y0 + 12); b = projY(x, y1 - 12);
+        const span = (b - a) / (y1 - y0 - 24); if (!(Math.abs(span) > 1e-6)) break;
+        cam.tz += ((a + b) / 2 - want) / span;
+      }
+      placeCam(); a = projY(x, y0 + 12); b = projY(x, y1 - 12);
+      return Math.min(a, b) >= TOP && Math.max(a, b) <= BOT;
+    };
+    let lo = 360, hi = 1500;
+    if (aim(lo)) hi = lo; else for (let i = 0; i < 12; i++) { const d = (lo + hi) / 2; if (aim(d)) hi = d; else lo = d; }
+    aim(hi);
+  }
+
+  // right-drag turns the view (and tilts it); a right click without a drag stays a right click
+  const rot = { on: false, x: 0, y: 0, moved: 0 };
+  const L = []; const on = (t, ev, f, c) => { t.addEventListener(ev, f, c); L.push([t, ev, f, c]); };
+  on(overlay, 'pointerdown', e => { if (e.button === 2) { rot.on = true; rot.x = e.clientX; rot.y = e.clientY; rot.moved = 0; try { overlay.setPointerCapture(e.pointerId); } catch (er) { /* fine */ } } });
+  on(overlay, 'pointermove', e => {
+    if (!rot.on) return;
+    const dx = e.clientX - rot.x, dy = e.clientY - rot.y; rot.x = e.clientX; rot.y = e.clientY; rot.moved += Math.abs(dx) + Math.abs(dy);
+    if (rot.moved < 4) return;
+    cam.home = false; cam.ry = wrap(cam.ry - dx * 0.006); cam.pitch = clamp(cam.pitch + dy * 0.004, 0.42, 1.45);
+  });
+  const rotEnd = e => { if (rot.on && e.button === 2) { rot.on = false; rot.wasDrag = rot.moved >= 4; setTimeout(() => { rot.wasDrag = false; }, 50); } };
+  on(overlay, 'pointerup', rotEnd); on(overlay, 'pointercancel', rotEnd);
+  on(window, 'contextmenu', e => { if (e.target === overlay && (rot.wasDrag || (rot.on && rot.moved >= 4))) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  // keys: , and . turn the view, / puts it back (ui.js does not use them)
+  on(window, 'keydown', e => {
+    if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.key === ',' || e.key === '<') { cam.ry = wrap(cam.ry + 0.26); cam.home = false; }
+    else if (e.key === '.' || e.key === '>') { cam.ry = wrap(cam.ry - 0.26); cam.home = false; }
+    else if (e.key === '/') { cam.ry = 0; cam.pitch = 0.9; }
+  });
+
+  // ---------------------------------------------------------------- fog of war (what this side sees): a small map the materials read
+  const fogCv = document.createElement('canvas'), fogCtx = fogCv.getContext('2d', { willReadFrequently: true });
+  let fogAt = 0, fogFor = null, fogData = null, fogOn = false;
+  function updateFog(g) {
+    const on = !!(g.fog && !(g.reveal && g.reveal[ME] && g.reveal[ME].all > 0));
+    if (on !== fogOn) { fogOn = on; RU.fogOn.value = on ? 1 : 0; }
+    if (!on) return;
+    const now = performance.now(); if (fogFor === g && now - fogAt < 100 && now >= fogAt) return;
+    fogAt = now; fogFor = g;
+    const GH = S.H + 260, w = 300, h = Math.round(w * GH / S.W), k = w / S.W;
+    if (fogCv.width !== w || fogCv.height !== h) { fogCv.width = w; fogCv.height = h; fogData = new Uint8Array(w * h); fogTex.image = { data: fogData, width: w, height: h }; fogTex.dispose(); }
+    const c = fogCtx;
+    c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h);
+    const wch = S.watchOf ? S.watchOf(g, ME) : g.players[ME] && g.players[ME].watch; if (wch) { c.fillStyle = '#fff'; c.fillRect(ME ? (S.W - wch) * k : 0, 0, wch * k, h); }
+    for (const o of g.units) if (o.alive && o.side === ME) blot(c, o, k);
+    for (const o of g.buildings) if (o.alive && o.side === ME) blot(c, o, k);
+    const img = c.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < w * h; i++) fogData[i] = img[i * 4 + 3];
+    fogTex.needsUpdate = true;
+    RU.fogXf.value.set(1 / S.W, 0.5, 1 / GH, (S.MID + 130) / GH);
+  }
+  function blot(c, o, k) {
+    const r = S.sightOf(o) * k, x = o.x * k, y = (o.y + 130) * k; if (!(r > 0)) return;
+    const gr = c.createRadialGradient(x, y, r * 0.7, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+
+  // ---------------------------------------------------------------- units
+  const objs = new Map(); // id -> display record
+  const corpses = [];
+  const X = x => x - S.W / 2, Z = y => y - S.MID;
+  // races: a unit or building of an Orc, Elf or Dwarf player (def.race, or its owner's race) gets that race's cut
+  const sideAge = side => { let a = 1; if (game && game.players) for (const P of game.players) if (P && (P.side != null ? P.side : 0) === side) a = Math.max(a, P.age || 1); return a; };
+  const ownerRace = (o, def) => raceKey((def && def.race) || (game && game.players && (game.players[o.pl != null ? o.pl : o.side] || {}).race));
+  const unitPool = (u, look = u.key) => {
+    const d = u.def || {}, b = unitBob(d), kind = d.fly ? 'fly' : b >= 0.6 ? 'cav' : b > 0 ? 'inf' : 'still', race = ownerRace(u, d);
+    const pool = pools[kind].get('u:' + look + ':' + race, () => unitGeometry(look, d, race, raceTwin(u.key, d, S.UNITS)));
+    if (d.sea && look === u.key) { // a ship or submarine with a real model of its race (ships.js), as long as the low-poly hull
+      const sm = shipModel(d.age || 1, race, look);
+      if (sm) return pools[kind].get('sm:' + sm.id, () => ({ geo: shipGeometry(sm, hullLength(pool.src)), mat: sm.mat }));
+    }
+    return pool;
+  };
+  // engines drawn as a low-poly carriage with an animated crewman (a pseudo unit in the soldiers' pack) at `at` behind it
+  // (model: the war machine's own model in the buildings' pack, the crewman further back behind it: atM)
+  const CART = { dwf_boltengine: { look: 'dwf_boltengine_cart', model: 'gear:boltengine', crew: 'dwf_boltengine_crew', at: -5.6, atM: -8.2 } };
+  const STRIDE = { inf: 0.62, hinf: 0.58, cav: 0.42, arm: 0.2, veh: 0.25, ship: 0.1, sub: 0.1 }; // walk phase per px moved
+  // the sea's surface, and the height a shot starts or lands at (over the water: its surface, not the sea bed)
+  const surf = (x, y) => Math.max(world.hS(x, y), world.water);
+  // a shore building faces its own way along the lane like any other; its pier reaches out to the sea: mirrored for a base
+  // whose sea lies the other way (model +z faces the sea)
+  const seaFlip = (side, y) => { const sea = world.map && world.map.sea, south = !sea || sea.y > y; return side ? south : !south; };
+  // the sim steps at 30 Hz and the screen draws at its own rate: each unit is drawn gliding from its spot before the last
+  // step to its spot after it, over the time a step takes (one step behind, never ahead of the sim), so a marching line moves
+  // evenly instead of in 30 Hz hops (most visible at 120 Hz and up). stepGap: the real time between steps, smoothed
+  let stepT = -1, stepAt = 0, stepGap = 1 / 30;
+  const drawnAt = o => { const r = o && o.kind !== 'building' && objs.get(o.id); return r && r.kind === 'unit' && r.vx != null ? [r.vx, r.vy] : [o.x, o.y]; };
+  function drawUnits(g, o, dt) {
+    const seen = new Set(), stepped = g.t !== stepT;
+    if (stepped) { if (stepT >= 0 && g.t > stepT) stepGap += (clamp(clock - stepAt, 1 / 250, 0.12) - stepGap) * 0.35; stepT = g.t; stepAt = clock; }
+    const glide = Math.min(1, (clock - stepAt) / stepGap);
+    for (const u of g.units) {
+      if (!u.alive || !o.seeable(u)) continue;
+      seen.add(u.id);
+      let r = objs.get(u.id);
+      if (!r) { r = { o: u, px: u.x, py: u.y, yaw: u.side ? Math.PI : 0, ph: Math.random() * 6, spd: 0, dist: Math.random() * 40, mv: 0, act: 0, fl: 0, hp: u.hp, aux: 0, bank: 0, alt: 0, kind: 'unit' }; objs.set(u.id, r); }
+      r.o = u; r.seen = true;
+      if (r.tx == null || Math.hypot(u.x - r.tx, u.y - r.ty) > 40) { r.ox = r.tx = u.x; r.oy = r.ty = u.y; } // new, or moved too far to glide
+      else if (stepped) { r.ox = r.tx; r.oy = r.ty; r.tx = u.x; r.ty = u.y; }
+      let ux = r.ox + (r.tx - r.ox) * glide, uy = r.oy + (r.ty - r.oy) * glide; r.vx = ux; r.vy = uy; // where it is drawn
+      if (r.kx) { ux += r.kx; uy += r.ky; } // knocked back by a hit, springing back (knock())
+      const d = u.def || {}, dx = u.x - r.px, dy = u.y - r.py, step = Math.hypot(dx, dy), moved = step > 0.02;
+      const simDt = r.gt != null ? g.t - r.gt : 0, shoved = moved && simDt > 0 && step / simDt < (d.speed || 20) * 0.4; r.gt = g.t; // (px per sim second)
+      let want = r.yaw;
+      if (u.plane && u.head != null) want = -u.head;
+      else if (d.sea && u.hx != null) want = Math.atan2(-u.hy, u.hx); // a ship: the sim's own heading (it turns slowly to lay its guns; a nudge from another hull does not turn it)
+      // facing its target while fighting, also when the crowd shoves it a little (a step well under its marching pace),
+      // so a melee line does not keep turning to each nudge
+      else if (u.aim && u.aim.alive && !d.turret && !d.sea && (!moved || shoved)) want = Math.atan2(-(u.aim.y - u.y), u.aim.x - u.x); // (a ship keeps its heading: its guns turn)
+      else if (moved) want = Math.atan2(-dy, dx);
+      const dd = wrap(want - r.yaw), turnRate = dt > 0 ? dd / dt : 0;
+      r.yaw = wrap(r.yaw + (u.plane ? dd : dd * Math.min(1, dt * 7)));
+      // turning on the spot (a new target behind it): the feet step round, a few paces of the walk, instead of the body
+      // spinning on planted feet (r.turnT: how long it still counts as stepping)
+      const turn = u.fly ? 0 : Math.abs(dd * Math.min(1, dt * 7));
+      if (r.mv < 0.3 && dt > 0 && turn / dt > 1.2) { r.turnT = 0.25; r.dist += turn * 3.5; } else if (r.turnT > 0) r.turnT -= dt;
+      if (d.sea && u.gunA != null) r.aux += wrap(wrap(-u.gunA - r.yaw) - r.aux) * Math.min(1, dt * 10); // a ship's turrets: the sim's gun bearing (they traverse slowly, and fire once they bear)
+      else if (u.aim && u.aim.alive) { const w2 = Math.atan2(-(u.aim.y - u.y), u.aim.x - u.x); r.aux += wrap(w2 - r.yaw - r.aux) * Math.min(1, dt * 4); } else r.aux += -r.aux * Math.min(1, dt * 1.5);
+      r.mv += ((moved && !u.fly ? 1 : 0) - r.mv) * Math.min(1, dt * 6);
+      r.ph += step * (STRIDE[u.cls] || 0.5);
+      // the sim moves units in 30 Hz steps: the soldiers' feet follow a smoothed speed, so they stride evenly between steps
+      r.spd += ((dt > 0 ? step / dt : 0) - r.spd) * Math.min(1, dt * 8); r.dist += r.spd * dt;
+      r.act = Math.max(0, r.act - dt * (u.cls === 'arm' || u.cls === 'veh' ? 2.2 : 2.8));
+      // a blow taken: a warm flash, as strong as the share of its health it lost (a bullet on a tank barely shows)
+      const hurt = u.hp < r.hp - 0.5; if (hurt) r.fl = Math.max(r.fl, clamp((r.hp - u.hp) / (u.maxHp || 100) * 2, 0.05, 0.26)); r.hp = u.hp; r.fl = Math.max(0, r.fl - dt * 6);
+      knockStep(r, dt);
+      let y;
+      if (u.fly) {
+        const ga = world.hS(ux, uy);
+        r.alt = Math.max(S.altOf(u) * ALT + (u.plane ? 0 : Math.sin(clock * 2 + u.id) * 1.5), ga + 9);
+        y = r.alt;
+        if (u.plane) r.bank += (clamp(-turnRate * 0.45, -0.8, 0.8) - r.bank) * Math.min(1, dt * 5);
+        else r.bank = Math.sin(clock * 1.3 + u.id) * 0.06;
+      } else if (d.sea) { // afloat: a slow heave and roll (big hulls move less), heeling a little into a turn; a submarine runs awash
+        const k = 1 / Math.sqrt(Math.max(1, (d.r || 10) / 8));
+        y = world.water + Math.sin(clock * 1.5 + u.id * 1.7) * 0.35 * k - (d.sub ? 0.3 : 0);
+        r.bank += (Math.sin(clock * 1.1 + u.id) * 0.045 * k + clamp(turnRate * 0.1, -0.1, 0.1) - r.bank) * Math.min(1, dt * 4);
+      } else y = world.hU(ux, uy);
+      const c = TEAM[u.side] || TEAM[0];
+      // an animated model: a flying unit only gets a flying one (fly: true, a beast on the wing), a walker only a walker
+      let sk = skinFor(u.key, ownerRace(u, d), u.id); if (sk && !sk.fly !== !u.fly) sk = null;
+      const cart = !sk && CART[u.key], crew = cart && skinFor(cart.crew, ownerRace(u, d), u.id);
+      const mm = !sk && !crew && mach && mach.model(u, d);
+      if (sk && u.fly) { // a beast on the wing: its flight loop (wing beats) by the clock, banking into turns like a plane
+        r.skin = sk;
+        drawSkin(r, sk, { moving: u.plane || r.spd > 4, hurt, bank: r.bank }, X(ux), y, Z(uy), unitScale(d), c, 1, r.fl, 0, dt);
+      } else if (sk) {
+        const sc = unitScale(d);
+        r.skin = sk;
+        drawSkin(r, sk, { moving: r.mv > 0.3 || r.turnT > 0, dist: r.dist, spd: r.spd, hurt }, X(ux), y, Z(uy), sc, c, 1, r.fl, 0, dt);
+        discPool(skinDiscR(d, sk)).put(X(ux), y, Z(uy), 0, sc, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5);
+      } else if (crew) { // a low-poly engine pushed by an animated crewman (the carriage alone, the soldier behind it)
+        const gm = cart.model && BLD.ready && BLD.models.get(cart.model), sc = unitScale(d), lx = (gm ? cart.atM : cart.at) * sc;
+        const cp = gm ? pools.still.get('bp:' + cart.model, () => ({ geo: bldGeometry(gm), mat: bldMaterial(gm) })) : unitPool(u, cart.look);
+        r.skin = crew; r.cart = { pool: cp, at: lx };
+        cp.put(X(ux), y, Z(uy), r.yaw, sc, r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, 1e5, r.kp || 0);
+        drawSkin(r, crew, { moving: r.mv > 0.3, dist: r.dist, spd: r.spd, hurt }, X(ux) + lx * Math.cos(r.yaw), y, Z(uy) - lx * Math.sin(r.yaw), sc, c, 1, r.fl, 0, dt);
+      } else if (mm) mach.draw(r, u, d, mm, X(ux), y, Z(uy), unitScale(d), c, dt, o, r.spd * dt); // a real war machine or aircraft
+      else unitPool(u).put(X(ux), y, Z(uy), r.yaw, unitScale(d), r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, 1e5, r.kp || 0);
+      if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) discPool(discR(d)).put(X(ux), y + 0.2, Z(uy), 0, unitScale(d) * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), 0, 0, 0, HOME_GLOW[0], HOME_GLOW[1], HOME_GLOW[2], 0, 0, 0, 0, 1e5); // fighting for its home: a warm ring, pulsing
+      if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(X(ux), y, Z(uy), clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * unitScale(d), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
+      // a ship's wake: foam off the stern and a bow wave, more the faster it goes
+      if (d.sea && o.fxDt > 0 && r.spd > 2) {
+        const L = (d.r || 10) * (d.sub ? 1.3 : 1.15), cs = Math.cos(r.yaw), sn = Math.sin(r.yaw), wy = world.water + 0.25, sz = Math.min(2.4, 0.6 + (d.r || 10) * 0.06);
+        if (Math.random() < o.fxDt * (3 + r.spd * 0.3)) fx.foam(X(ux) - cs * L, wy, Z(uy) + sn * L, sz, 0.6);
+        if (!d.sub && Math.random() < o.fxDt * (2 + r.spd * 0.2)) { const sd = Math.random() < 0.5 ? -1 : 1, b = L * 0.8, w = (d.r || 10) * 0.3; fx.foam(X(ux) + cs * b + sn * w * sd, wy, Z(uy) - sn * b + cs * w * sd, sz * 0.7, 0.5); }
+      }
+      // exhaust and dust
+      if (o.fxDt > 0 && moved && (u.cls === 'arm' || u.cls === 'veh') && Math.random() < o.fxDt * 6) fx.dust(X(ux) - Math.cos(r.yaw) * 8, y + 1, Z(uy) + Math.sin(r.yaw) * 8, 3, 0.35);
+      // hooves kick up a little dust behind a mount at a trot or faster
+      else if (o.fxDt > 0 && sk && sk.mount && r.spd > 25 && Math.random() < o.fxDt * 5) {
+        const b = rnd(4, 9) * unitScale(d), sd = rnd(-2, 2);
+        fx.dust(X(ux) - Math.cos(r.yaw) * b + Math.sin(r.yaw) * sd, y + 2, Z(uy) + Math.sin(r.yaw) * b + Math.cos(r.yaw) * sd, 3, 0.2);
+      }
+      r.px = u.x; r.py = u.y;
+    }
+    // gone: dead ones leave a body or a wreck; the rest just left our sight
+    for (const [id, r] of objs) {
+      if (r.kind !== 'unit' || seen.has(id)) continue;
+      objs.delete(id);
+      if (r.o.alive === false && r.seen) corpse(r);
+    }
+  }
+  // ---------------------------------------------------------------- hits: a shove by the weapon's punch against the weight it lands on
+  // A unit that is hit is pushed back a little and springs back (only where it is drawn; the sim's spot stays): the shot's
+  // punch over the unit's weight, so a rifle bullet jolts a soldier, a cavalry lance shoves him, a shell rocks a tank on its
+  // tracks and a bullet does nothing to it. Machines and the low-poly soldiers also tip with the blow (pitch and roll, rig
+  // channels iE.x and fall); the soldiers' models flinch. A blast shoves everyone round it away from its middle.
+  const PUNCH = { bullet: 1, arrow: 0.7, javelin: 1.6, bolt: 1.8, flak: 1.4, beam: 2, rocket: 8, shell: 11, ball: 9, bomb: 16, plasma: 9, vesper: 12 };
+  const MASS = { inf: 1, hinf: 1.7, cav: 6, veh: 16, arm: 40 };
+  const massOf = u => { const d = u.def || {}, s = unitScale(d) || 1; return (u.fly ? 10 : MASS[u.cls] || 2) * s * s * (d.r >= 15 && u.cls !== 'arm' && u.cls !== 'veh' ? 2.5 : 1); };
+  const share = (dmg, u) => clamp(0.6 + 2 * (dmg || 0) / Math.max(1, u.maxHp || u.hp || 100), 0.6, 2);
+  // k: punch over weight; (dx, dy): which way it is pushed (sim units)
+  function knock(r, k, dx, dy) {
+    if (!(k > 0.04)) return;
+    const u = r.o, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    if (!u.fly) { const v = Math.min(60, k * 22); r.kvx = (r.kvx || 0) + ux * v; r.kvy = (r.kvy || 0) + uy * v; r.kx = r.kx || 1e-6; r.ky = r.ky || 0; }
+    // which way that is for the model: along it (pitch: shoved back = nose up) and across it (roll toward the push)
+    const f = ux * Math.cos(r.yaw) - uy * Math.sin(r.yaw), l = ux * Math.sin(r.yaw) + uy * Math.cos(r.yaw), w = Math.min(k * 4, u.fly ? 3 : 6);
+    r.kpv = (r.kpv || 0) - f * w; r.krv = (r.krv || 0) + l * w / HALF;
+    r.kp = r.kp || 0; r.kr = r.kr || 0;
+  }
+  // the shove springs back (a damped spring: quick for soldiers, slower for heavy hulls)
+  function knockStep(r, dt) {
+    if (r.kx == null || dt <= 0) return;
+    const heavy = r.o.cls === 'arm' || r.o.cls === 'veh', W = heavy ? 10 : 13, Z2 = 2 * 0.55 * W;
+    for (let i = 0, n = dt > 0.034 ? 2 : 1, h = dt / n; i < n; i++) {
+      r.kvx += (-W * W * r.kx - Z2 * r.kvx) * h; r.kvy += (-W * W * r.ky - Z2 * r.kvy) * h; r.kx += r.kvx * h; r.ky += r.kvy * h;
+      r.kpv += (-W * W * r.kp - Z2 * r.kpv) * h; r.krv += (-W * W * r.kr - Z2 * r.krv) * h; r.kp += r.kpv * h; r.kr += r.krv * h;
+    }
+    r.kp = clamp(r.kp, -0.3, 0.3); r.kr = clamp(r.kr, -0.25, 0.25);
+    if (Math.abs(r.kx) + Math.abs(r.ky) + Math.abs(r.kvx) + Math.abs(r.kvy) + Math.abs(r.kp) + Math.abs(r.kpv) + Math.abs(r.kr) + Math.abs(r.krv) < 0.004) r.kx = r.ky = r.kvx = r.kvy = r.kp = r.kpv = r.kr = r.krv = 0;
+  }
+  // a hit event: the sim names the unit hit (id) and where the shot came from (sx, sy); without them, it came from ahead
+  function hitKnock(e) {
+    const r = e.id != null ? objs.get(e.id) : null; if (!r || r.kind !== 'unit') return;
+    const u = r.o, k = (e.melee ? clamp((e.dmg || 20) / 26, 0.6, 3) : (PUNCH[e.proj] || (e.type === 'blast' ? 9 : 1.2))) * share(e.dmg, u) / massOf(u);
+    let dx = Math.cos(r.yaw), dy = -Math.sin(r.yaw); dx = -dx; dy = -dy; // (from the front: pushed back)
+    if (e.sx != null) { dx = u.x - e.sx; dy = u.y - e.sy; }
+    knock(r, k, dx, dy);
+  }
+  // recent blasts: who stood round them is shoved, and who died in them is thrown (by corpse())
+  const booms = [];
+  function blastKnock(e) {
+    const R0 = (e.r || 14) * 1.5;
+    booms.push({ x: e.x, y: e.y, r: e.r || 14, dmg: e.dmg || 100, t: clock, side: e.side }); if (booms.length > 40) booms.shift();
+    for (const [, r] of objs) {
+      const u = r.o; if (r.kind !== 'unit' || !u.alive || u.side === e.side) continue;
+      const dx = u.x - e.x, dy = u.y - e.y, d = Math.hypot(dx, dy), R = R0 + (u.r || 5); if (d > R) continue;
+      const f = 1 - d / R, k = PUNCH.shell * f * share(e.dmg * f, u) / massOf(u);
+      knock(r, k, d > 0.5 ? dx : Math.random() - 0.5, d > 0.5 ? dy : Math.random() - 0.5);
+    }
+  }
+  const boomNear = (x, y) => { let best = null, bd = 1e9; for (let i = booms.length - 1; i >= 0; i--) { const b = booms[i]; if (clock - b.t > 0.4) break; const d = Math.hypot(x - b.x, y - b.y); if (d < b.r * 1.6 + 6 && d < bd) { bd = d; best = b; } } return best; };
+
+  // ---------------------------------------------------------------- deaths
+  // How a unit dies is picked from the blow that killed it (the sim's killType and killProj) and what it was:
+  //   fall    shot or cut down: the soldier's own death (crumple to either side, thrown back), a low-poly one tips over
+  //   thrown  in a blast: flung away from its middle, tumbling, and lands charred
+  //   burn    by fire: falls, and burns for a while (flames, then smoke), blackening
+  //   vapor   by energy weapons (Techgothic): a flash, blackened at once, and sinks away in glowing motes
+  //   wreck   a vehicle: a fuel-and-ammunition blast, the turret may be blown off its ring and land beside the hull, which
+  //           jolts, blackens and burns (flames from the engine deck, a column of black smoke, ammunition cooking off)
+  //   topple  a walker or a giant machine: tips over with a crash of dust, then burns as a wreck
+  //   plane   an aircraft: keeps flying, noses down in a rolling dive trailing fire and smoke, explodes where it hits the
+  //           ground, skids, and burns as a wreck; a helicopter spins down (heli); a balloon or airship sinks burning (sink)
+  // Wrecks stay on the field about a minute (soldiers 12 s), then sink into the ground.
+  const GINFO = new WeakMap(); // per model geometry: does it have a turret (rig codes 4, 5), legs, its size
+  function geoInfo(geo) {
+    let g = geo && GINFO.get(geo); if (g) return g;
+    g = { turret: false, legs: false, pivY: 6, pivX: 0, tR: 4, tH: 3, tD: 3, halfW: 6, len: 12, top: (geo && geo.userData.top) || 10 };
+    const rg = geo && geo.attributes.rig, pos = geo && geo.attributes.position;
+    if (rg && pos) {
+      let z0 = 1e9, z1 = -1e9, x0 = 1e9, x1 = -1e9, tx0 = 1e9, tx1 = -1e9, ty1 = -1e9, tz0 = 1e9, tz1 = -1e9;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), z = pos.getZ(i), ty = Math.round(rg.getW(i)) % 16;
+        if (z < z0) z0 = z; if (z > z1) z1 = z; if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (ty === 4 || ty === 5) { g.turret = true; g.pivY = rg.getY(i); g.pivX = rg.getX(i); if (ty === 4) { const y = pos.getY(i); if (x < tx0) tx0 = x; if (x > tx1) tx1 = x; if (y > ty1) ty1 = y; if (z < tz0) tz0 = z; if (z > tz1) tz1 = z; } }
+        else if (ty === 1 || ty === 9 || ty === 11 || ty === 15) g.legs = true;
+      }
+      g.halfW = Math.max(2, (z1 - z0) / 2); g.len = Math.max(4, x1 - x0); g.tR = tx1 > tx0 ? (tx1 - tx0) / 2 : 4;
+      if (ty1 > -1e9) { g.tH = Math.max(1, ty1 - g.pivY); g.tD = Math.max(1, (tz1 - tz0) / 2); }
+    }
+    if (geo) GINFO.set(geo, g);
+    return g;
+  }
+  const isVeh = u => u.cls === 'arm' || u.cls === 'veh';
+  function deathStyle(u, d, info, living) {
+    const kt = u.killType || 'blast', kp = u.killProj;
+    if (living && u.fly) return 'drop'; // a flying beast and its rider drop out of the sky (drawCorpses)
+    if (living && isVeh(u)) return 'fall'; // a giant or a beast falls and lies there: no wreck, fire or scorch
+    if (u.fly) return u.plane ? 'plane' : /balloon|airship/.test(u.key) || d.look === 'balloon' ? 'sink' : 'heli';
+    if (isVeh(u)) return info && info.legs && !info.turret ? 'topple' : 'wreck';
+    if (kt === 'fire') return 'burn';
+    if (kt === 'energy' || kp === 'beam' || kp === 'plasma' || kp === 'vesper') return 'vapor';
+    if (kt === 'blast' || kp === 'bomb' || (kp === 'shell' && kt !== 'pen') || boomNear(u.x, u.y)) return 'thrown';
+    return 'fall';
+  }
+  function corpse(r) {
+    const u = r.o, d = u.def || {}, veh = isVeh(u), ux = r.vx != null ? r.vx : u.x, uy = r.vy != null ? r.vy : u.y, x = X(ux), z = Z(uy);
+    if (d.sea) { // a ship settles and rolls over as it goes down, burning; a submarine just sinks (drawCorpses: c.sea)
+      if (corpses.length > 260) corpses.shift();
+      const y = world.water;
+      corpses.push({ skin: null, pool: unitPool(u), x, y, z, yaw: r.yaw, s: unitScale(d), t: 0, sea: true, sub: !!d.sub, big: d.r >= 15, life: 16, side: u.side, ph: r.ph,
+        fall: (Math.random() < 0.5 ? -1 : 1), bank: r.bank, sx: ux, sy: uy, ch: 0, style: 'ship' });
+      fx.splash(x, y, z, d.r >= 15 ? 1.8 : 1.1);
+      if (!d.sub) fx.blast(x, y + 3, z, d.r >= 15 ? 1.6 : 1, { chunks: !d.fish, style: 'fuel', cols: ['#3a3a36', '#4d4a42', '#6b5636'] });
+      return;
+    }
+    const y = u.fly ? r.alt : world.hU(ux, uy), pool = r.skin && r.sa ? null : (r.mach || unitPool(u)), info = pool ? geoInfo(pool.src) : null;
+    const style = deathStyle(u, d, info, !!(r.skin && r.sa) && !r.cart);
+    if (corpses.length > 260) corpses.shift();
+    const big = d.r >= 15 || (info && info.len > 34), sc = unitScale(d);
+    const c0 = { skin: r.skin && r.sa ? r.skin : null, sa: r.sa, sm: r.sm, pool, info, style, x, y, z, yaw: r.yaw, s: sc, t: 0, veh, fly: !!u.fly, big,
+      life: veh || u.fly ? (big ? 70 : 55) : style === 'vapor' ? 5 : 12, side: u.side, ph: r.ph, fall: (Math.random() < 0.5 ? -1 : 1), bank: r.bank, sx: ux, sy: uy,
+      roll: 0, pitch: 0, air: 0, vx: 0, vz: 0, vh: 0, ch: 0, burn: 0, key: u.key, plane: !!u.plane };
+    const boom = boomNear(u.x, u.y);
+    // a soldier's death clip (when it plays one): thrown off its feet by a blast, else the usual pick
+    if (c0.skin && c0.sa && !c0.sa.dc && style === 'thrown') { const pre = (c0.skin.style && c0.skin.style.pre) || ''; const cl = (c0.skin.pk && c0.skin.pk.clips) || SKIN.clips; if (cl && cl[pre + 'death2']) c0.sa.dc = pre + 'death2'; } // (the clips of the skin's own Age pack)
+    if (style === 'thrown') { // flung from the blast's middle (or back from where it faced), harder the closer and bigger
+      let dx = boom ? u.x - boom.x : -Math.cos(r.yaw), dy = boom ? u.y - boom.y : Math.sin(r.yaw); const L = Math.hypot(dx, dy) || 1;
+      if (L < 0.5) { const a = Math.random() * TAU; dx = Math.cos(a); dy = Math.sin(a); }
+      const f = boom ? clamp(1.25 - Math.hypot(u.x - boom.x, u.y - boom.y) / (boom.r * 1.6 + 6), 0.35, 1) * clamp(Math.sqrt(boom.dmg / 150), 0.7, 1.8) : 0.6, v = rnd(26, 40) * f / Math.sqrt(massOf(u));
+      c0.vx = dx / Math.hypot(dx, dy) * v; c0.vz = dy / Math.hypot(dx, dy) * v; c0.vh = rnd(24, 38) * f; c0.spin = rnd(5, 9) * (Math.random() < 0.5 ? -1 : 1); c0.ch = 0.3;
+      // which way it lands on its back: away from the blast, as the model faces
+      const fw = (dx * Math.cos(r.yaw) - dy * Math.sin(r.yaw)) / Math.hypot(dx, dy); c0.back = fw <= 0 ? 1 : -1;
+    }
+    let c = c0; // (the one the death's effects play on)
+    if (r.cart && c0.skin) { // a crewed engine: the carriage is wrecked where it stood, its crewman falls behind it
+      c = { ...c0, skin: null, pool: r.cart.pool, info: geoInfo(r.cart.pool.src), style: 'wreck', life: 40 };
+      corpses.push(c, { ...c0, style: 'fall', life: 12, x: x + r.cart.at * Math.cos(r.yaw), z: z - r.cart.at * Math.sin(r.yaw) });
+    } else corpses.push(c0);
+    const ageOf = u.age || d.age || 1, powder = ageOf <= 2, plasma = ageOf >= 5 && (u.killType === 'energy');
+    if (c.style === 'drop' || (c.style === 'fall' && c0.skin && veh)) { // a living thing (a giant, a beast, a golem): it falls and lies there, no blast or scorch; a flyer drops first
+      if (c.style !== 'drop') fx.dust(x, y + 2, z, c0.big ? 6 : 4, c0.big ? 0.5 : 0.35);
+    } else if (c.style === 'wreck' || c.style === 'topple') {
+      const k = big ? 2.6 : u.cls === 'arm' ? 2 : 1.4; // (a fireball about the size of the hull)
+      fx.blast(x, y + Math.max(3, (info ? info.top * 0.55 : 4) * sc), z, k, { style: plasma ? 'plasma' : 'fuel', cols: ['#2e2d2a', '#45423b', '#5e5a50', '#6b5636'] }); // (from the hull's top half: not hidden in it)
+      fx.chunks(x, y + 6, z, big ? 4 : 2, 26, ['#2a2927', '#3c3a35'], { size: 1.6, smoke: true, life: 1.6 });
+      world.mark(u.x, u.y, (d.r || 10) * 1.5, 'scorch');
+      c.burn = rnd(8, 14) * (big ? 1.4 : 1); c.cook = u.cls === 'arm' ? Math.floor(rnd(1, 3.99)) : Math.floor(rnd(0, 2.5)); c.cookT = rnd(0.7, 1.6);
+      // the turret goes up: thrown aside, tumbling, and lands beside the hull (more often off a heavy tank killed by a penetrator)
+      const ki = u.killType;
+      const ci = c.info;
+      if (ci && ci.turret && c.style === 'wreck' && Math.random() < (u.cls === 'arm' ? (ki === 'pen' || ki === 'blast' ? 0.6 : 0.35) : 0.25)) {
+        // where it ends: upside down, on its side or upright, beside the hull; its flight is timed to land so
+        const side = Math.random() < 0.5 ? -1 : 1, q = Math.random(), end = q < 0.45 ? Math.PI : q < 0.85 ? HALF : 0;
+        const rest = -(ci.pivY - (end === Math.PI ? ci.tH : end === HALF ? ci.tD : 0.2)), vh = rnd(55, 80) * (big ? 1.1 : 1);
+        const T = (vh + Math.sqrt(vh * vh - 300 * rest)) / 150, turn = side * (end + (Math.random() < 0.35 ? TAU : 0));
+        c.pop = { t: 0, T, vh, lift: 0, side: 0, to: side * (ci.halfW + ci.tR + ci.tD) * rnd(0.75, 1.05), turn: 0, end: turn, rest, done: false };
+      }
+      if (c.style === 'wreck' && u.cls === 'veh' && !c.pop && boom && boom.dmg >= 300 && Math.random() < 0.5) { c.flip = c.fall * rnd(1.05, 1.9); c.vh = rnd(18, 30); } // a light vehicle rolled over by a big blast
+      c.ch = 0.15;
+    } else if (style === 'plane' || style === 'heli' || style === 'sink') {
+      const sp = Math.max(style === 'plane' ? 70 : 12, r.spd || 0);
+      c.vx = Math.cos(r.yaw) * sp; c.vz = -Math.sin(r.yaw) * sp; c.vh = style === 'plane' ? rnd(-4, 6) : 0; c.spinV = style === 'heli' ? rnd(2.5, 3.5) * c.fall : 0;
+      c.rollV = style === 'plane' ? rnd(1.2, 2.6) * c.fall : 0; c.pitchV = style === 'plane' ? -rnd(0.45, 0.75) : 0; c.air = 1;
+      fx.blast(x, y, z, big ? 1.2 : 0.8, { air: true, style: plasma ? 'plasma' : 'fuel', chunks: false });
+      fx.chunks(x, y, z, big ? 3 : 2, 22, ['#3c3a35', '#5e5a50', '#2a2927'], { size: 1.3, smoke: true, life: 1.4 }); // a wing tip, a panel
+      c.ch = 0.2;
+    } else if (style === 'vapor') {
+      fx.flash(x, y + 6, z, '#bfefff', 12, 0.12); fx.motes(x, y + 4, z, 10, '#9fe8ff', 4); fx.spark(x, y + 6, z, 4, 30, '#bfe6ff'); c.ch = 0.75;
+    } else if (style === 'burn') {
+      c.burn = rnd(2.5, 4); fx.fire(x, y + 4, z, 3, 0.8);
+    } else if (style === 'thrown') {
+      fx.dust(x, y + 2, z, 3, 0.35);
+    } else fx.dust(x, y + 2, z, 2.4, 0.3);
+  }
+  // a wreck burning: flames from its engine deck, smoke rolling up, now and then its ammunition going off
+  function wreckFire(c, dt, x, y, z) {
+    if (c.burn > 0 && dt > 0) {
+      const f = Math.min(1, c.burn / 6), back = (c.info ? c.info.len * 0.25 : 4) * c.s, bx = x - Math.cos(c.yaw) * back, bz = z + Math.sin(c.yaw) * back, top = (c.info ? c.info.top * 0.6 : 6) * c.s;
+      c.burn -= dt;
+      fx.flames(bx + rnd(-2, 2), y + top, bz + rnd(-2, 2), dt * (c.big ? 30 : 18) * f, (c.big ? 1.4 : 1) * (0.6 + 0.4 * f));
+      if (Math.random() < dt * 12) fx.plume(bx, y + top + 3, bz, c.big ? 1.5 : 1.1, 0.65, 1, 6);
+    } else if (c.t < 30 && dt > 0 && Math.random() < dt * 2.2 * (1 - c.t / 30)) fx.plume(x, y + 6, z, c.big ? 1.2 : 0.9, 0.4, 1, 5); // smouldering
+    if (c.cook > 0 && c.t > c.cookT) { // ammunition cooking off
+      c.cook--; c.cookT = c.t + rnd(0.8, 2.4);
+      const ox = rnd(-4, 4), oz = rnd(-4, 4);
+      fx.blast(x + ox, y + 6, z + oz, 0.5, { style: 'fuel', chunks: false, light: true }); fx.spark(x + ox, y + 8, z + oz, 6, 55, '#ffe0a0'); fx.embers(x + ox, y + 8, z + oz, 5, 30);
+    }
+  }
+  const tcOf = c => TEAM[c.side] || TEAM[0];
+  function drawCorpses(dt) {
+    for (let i = corpses.length - 1; i >= 0; i--) {
+      const c = corpses[i]; c.t += dt;
+      if (c.t > c.life) { corpses.splice(i, 1); continue; }
+      const gy = world.hS(c.x + S.W / 2, c.z + S.MID);
+      let y = c.y, fall = 0, ch = c.ch, pitch = 0, yaw = c.yaw, tl = 0, tt = 0, ts = 0;
+      if (c.sea) { // a ship settles and rolls over as it goes down, burning and smoking; a submarine just sinks
+        const u = Math.min(1, c.t / (c.life - 2)), sy = c.y - u * u * (c.big ? 34 : 20), sf = c.fall * Math.min(1, c.t / 7) * (c.sub ? 0.15 : 0.5), sch = Math.min(0.8, c.t * 0.25);
+        if (!c.sub && c.t < 7 && Math.random() < dt * 5) fx.smoke(c.x, Math.max(sy, c.y) + 6, c.z, c.big ? 1.6 : 1, 0.55, 1);
+        if (!c.sub && c.t < 4 && Math.random() < dt * 8) fx.fire(c.x + rnd(-4, 4), c.y + 3, c.z + rnd(-4, 4), 1, 1);
+        if (c.t < c.life - 3 && Math.random() < dt * 7) fx.foam(c.x + rnd(-6, 6), c.y + 0.25, c.z + rnd(-6, 6), c.big ? 2.2 : 1.4, 0.6);
+        const tc = TEAM[c.side] || TEAM[0];
+        c.pool.put(c.x, sy, c.z, c.yaw, c.s, c.ph, 0, 0, tc[0] * 0.7, tc[1] * 0.7, tc[2] * 0.7, 0, 0, sf, sch, 1e5);
+        continue;
+      }
+      if (c.style === 'drop') { // a flying beast drops out of the sky (playing its death), rolling a little, and lands in a cloud of dust
+        if (c.y > gy + 0.5) {
+          c.vh -= 60 * dt; c.y = Math.max(gy, c.y + c.vh * dt); c.x += Math.cos(c.yaw) * 20 * dt; c.z -= Math.sin(c.yaw) * 20 * dt;
+          c.bank = clamp((c.bank || 0) + dt * 1.5 * c.fall, -0.9, 0.9);
+          if (c.y <= gy + 0.5) fx.dust(c.x, c.y + 2, c.z, c.big ? 6 : 4, 0.45);
+        } else c.bank -= c.bank * Math.min(1, dt * 4); // settles flat on the ground
+        y = c.y; ch = 0;
+      } else if (c.style === 'plane' || c.style === 'heli' || c.style === 'sink') {
+        if (c.air) { // still coming down
+          const v = Math.hypot(c.vx, c.vz);
+          if (c.style === 'plane') { // a rolling dive: the nose drops, the speed carries it on, trailing fire and black smoke
+            c.pitch = Math.max(-1.05, c.pitch + c.pitchV * dt); c.roll += c.rollV * dt;
+            c.vh += (Math.sin(c.pitch) * v * 1.6 - c.vh) * Math.min(1, dt * 2.5) - 25 * dt;
+          } else if (c.style === 'heli') { // spinning down out of control
+            c.spinV += c.fall * 3.5 * dt; c.yaw += c.spinV * dt; c.vh -= 45 * dt; c.vx *= 1 - dt * 0.8; c.vz *= 1 - dt * 0.8;
+            c.pitch = Math.sin(c.t * 3.1) * 0.12; c.roll = Math.sin(c.t * 2.3) * 0.12 + c.fall * Math.min(0.25, c.t * 0.12);
+          } else { c.vh = Math.max(-16, c.vh - 6 * dt); c.vx *= 1 - dt * 0.5; c.vz *= 1 - dt * 0.5; c.roll += c.fall * 0.1 * dt; } // a balloon sinks
+          c.x += c.vx * dt; c.z += c.vz * dt; c.y += c.vh * dt;
+          if (dt > 0) { fx.flames(c.x, c.y + 1, c.z, dt * 26, 0.9); if (Math.random() < dt * 22) fx.plume(c.x, c.y + 2, c.z, 0.7, 0.6, 1, 3.5); }
+          if (c.y <= gy + 1.5) { // the crash
+            c.y = gy; c.air = 0; c.hitT = c.t;
+            fx.blast(c.x, gy + 2, c.z, c.big ? 2.4 : c.style === 'sink' ? 1.1 : 1.7, { style: 'fuel', cols: ['#2e2d2a', '#5e5a50', '#6b5636', '#4d4036'] });
+            world.mark(c.x + S.W / 2, c.z + S.MID, c.big ? 26 : 18, 'scorch');
+            if (world.dent && c.style === 'plane') world.dent(c.x + S.W / 2, c.z + S.MID, c.big ? 12 : 8, 1.6);
+            c.burn = rnd(10, 16); c.skid = c.style === 'plane' ? 1 : 0; c.vh = 0;
+            c.restRoll = c.style === 'heli' ? c.fall * rnd(0.9, 1.2) : c.style === 'plane' ? (Math.round(c.roll / Math.PI) * Math.PI + c.fall * rnd(0.2, 0.45)) : c.fall * 0.3;
+            c.pitch0 = c.pitch; c.restPitch = c.style === 'plane' ? rnd(-0.22, -0.1) : 0.04; // (a plane ends nose down in the dirt, one wing dug in)
+          }
+          y = c.y; fall = c.roll / HALF; pitch = c.pitch; yaw = c.yaw; ch = Math.min(0.45, c.t * 0.3); // (under 0.5: the rotor still turns)
+        } else { // down: a plane skids on and stops; then the wreck burns
+          const u = Math.min(1, (c.t - c.hitT) / 0.5);
+          if (c.skid) { c.vx *= Math.max(0, 1 - dt * 2.6); c.vz *= Math.max(0, 1 - dt * 2.6); c.x += c.vx * dt; c.z += c.vz * dt; if (dt > 0 && Math.hypot(c.vx, c.vz) > 8 && Math.random() < dt * 30) fx.dust(c.x, gy + 2, c.z, 4, 0.5); }
+          c.roll += (c.restRoll - c.roll) * Math.min(1, dt * 6); c.pitch = c.pitch0 * (1 - u) + c.restPitch * u;
+          y = world.hS(c.x + S.W / 2, c.z + S.MID) - (c.style === 'plane' ? 1.2 * u : 0); fall = c.roll / HALF; pitch = c.pitch; ch = Math.min(0.9, 0.5 + (c.t - c.hitT) * 0.6);
+          wreckFire(c, dt, c.x, y, c.z);
+        }
+      } else if (c.style === 'wreck' || c.style === 'topple') {
+        // the hull jumps with the blast and settles, then burns; a light one may roll over
+        let lift = 0;
+        if (c.flip != null) { const u = Math.min(1, c.t / 0.9); fall = c.flip * (u < 1 ? 1 - (1 - u) * (1 - u) : 1); lift = Math.max(0, c.vh * c.t - 40 * c.t * c.t); }
+        else if (c.style === 'topple') { const u = Math.min(1, c.t / 1.3); fall = c.fall * 0.92 * u * u; if (u >= 1 && !c.down) { c.down = 1; fx.ring(c.x, gy, c.z, 6, 40 * c.s, 0.7, 0.5); for (let k = 0; k < 10; k++) fx.dust(c.x + rnd(-16, 16) * c.s, gy + 3, c.z + rnd(-16, 16) * c.s, 8, 0.5); fx.addShake(0.4); } }
+        else { lift = c.t < 0.3 ? Math.sin(c.t / 0.3 * Math.PI) * (c.big ? 2.2 : 3) : 0; pitch = c.t < 0.6 ? Math.sin(c.t / 0.6 * Math.PI * 2) * 0.05 * (1 - c.t / 0.6) : 0; }
+        y = c.y + lift; ch = Math.min(0.88, 0.15 + c.t * 1.4);
+        if (c.pop) { // the turret's flight
+          const p = c.pop;
+          if (!p.done) {
+            p.t = Math.min(p.T, p.t + dt); const u = p.t / p.T;
+            p.lift = p.vh * p.t - 75 * p.t * p.t; p.side = p.to * u; p.turn = p.end * u;
+            if (dt > 0 && Math.random() < dt * 25) fx.plume(c.x + Math.sin(c.yaw) * p.side, c.y + c.info.pivY + p.lift, c.z + Math.cos(c.yaw) * p.side, 0.5, 0.5, 1, 2);
+            if (u >= 1) { p.lift = p.rest; p.done = true; const sx = c.x + Math.sin(c.yaw) * p.side, sz = c.z + Math.cos(c.yaw) * p.side; fx.dust(sx, gy + 2, sz, 5, 0.5); fx.chunks(sx, gy + 2, sz, 2, 10, ['#6b5636', '#4d4036']); }
+          }
+          tl = p.lift; tt = p.turn; ts = p.side;
+        }
+        wreckFire(c, dt, c.x, y, c.z);
+      } else if (c.style === 'thrown') { // flung through the air, tumbling, then it lands and lies there
+        if (c.air >= 0 && c.vh !== null) {
+          c.x += c.vx * dt; c.z += c.vz * dt; c.air += c.vh * dt; c.vh -= 110 * dt;
+          if (c.air <= 0 && c.vh < 0) { c.air = 0; c.vh = null; c.vx *= 0.3; c.vz *= 0.3; if (dt > 0) fx.dust(c.x, gy + 1, c.z, 2.5, 0.35); }
+        } else { c.x += c.vx * dt; c.z += c.vz * dt; c.vx *= Math.max(0, 1 - dt * 8); c.vz *= Math.max(0, 1 - dt * 8); }
+        const fl = c.vh !== null ? Math.min(1, c.t * 2.2) : 1;
+        y = gy + Math.max(0, c.air); pitch = c.back * HALF * fl; ch = c.ch;
+        if (c.vh !== null && dt > 0 && Math.random() < dt * 14) fx.smoke(c.x, y + 3, c.z, 0.25, 0.3, 1);
+      } else if (c.style === 'burn' || c.style === 'vapor') {
+        const u = Math.min(1, c.t / 0.45); fall = c.fall * u * u; y = gy;
+        if (c.style === 'burn') { ch = Math.min(0.9, c.t * 0.5); if (c.burn > 0 && dt > 0) { c.burn -= dt; fx.flames(c.x + rnd(-2, 2), gy + 2, c.z + rnd(-2, 2), dt * 14 * Math.min(1, c.burn), 0.55); if (Math.random() < dt * 5) fx.plume(c.x, gy + 5, c.z, 0.5, 0.45, 1, 3); } }
+        else { ch = 0.75; if (c.t > 1.2) y -= (c.t - 1.2) * 2.5; if (dt > 0 && c.t < 3 && Math.random() < dt * 10) fx.motes(c.x, y + 3, c.z, 1, '#9fe8ff', 3); }
+      } else { const u = Math.min(1, c.t / 0.45); fall = c.fall * u * u; y = gy; ch = 0.25; }
+      if (c.t > c.life - 2) y -= (c.t - c.life + 2) * 3; // sinks away
+      const tc = TEAM[c.side] || TEAM[0];
+      if (c.skin) { // the soldier plays its death and lies there, then sinks away
+        drawSkin(c, c.skin, { dead: true, bank: c.style === 'drop' ? c.bank : 0 }, c.x, y, c.z, c.s, tc, 0.7, 0, Math.min(0.95, Math.min(0.3, c.t * 0.05) + (c.style === 'fall' ? 0 : ch * 0.8)), dt);
+        continue;
+      }
+      c.pool.put(c.x, y, c.z, yaw, c.s, c.ph, 0, 0, tc[0] * 0.7, tc[1] * 0.7, tc[2] * 0.7, 0, 0, fall, ch, 1e5, pitch, tl, tt, ts);
+    }
+  }
+
+  // ---------------------------------------------------------------- buildings
+  const rubble = [];
+  const bldDef = b => b.hq ? { cat: 'hq', name: 'HQ' } : (b.def || S.BUILDINGS[b.key] || {});
+  // own: the building's own key (a race building, e.g. windspire), key: the Humanity building it is drawn as (magecollege)
+  // an archer tower's crew: the race's own archer (animated, turning to its target, loosing when the tower fires) standing
+  // on the model's top; until the soldiers' pack is in, the low-poly archer
+  const CREW = { hum: 'archer', elf: 'elf_greenbow', dwf: 'dwf_arbalest', orc: 'orc_javelin' };
+  // where they stand (sim units from the top's middle) and what gun stands with them (a castle: a ballista between two archers)
+  // (by model first: the Elven tower's top is under its wide roof, so its archer stands out on the eaves, [x, z, up], and
+  // walks round them to face its target: orbit)
+  const CREW_AT = { tower: { spots: [[0, 0]], gun: null }, castle: { spots: [[-4.2, 4.4], [-4.2, -4.4]], gun: 'ballista' },
+    'elf:tower': { spots: [[9.6, 0, 4.2]], gun: null, orbit: true } };
+  // models with no team colour of their own get a banner in it (sim units from the middle, height)
+  const BANNERS = { 'hum:quarry': [[16, 14, 13]], 'elf:quarry': [[16, 14, 13]], 'dwf:quarry': [[16, 14, 11]], 'elf:healingspring': [[12.5, 12.5, 12]], 'elf:thorngrove': [[19, -18, 13]],
+    ...Object.fromEntries(['hum', 'elf', 'dwf', 'orc'].map(r => [r + ':trebuchet', [[-17, 9, 14]]])), 'elf:greenbowrange': [[16, -15, 13]] };
+  const bldPool = (key, age, def, race = 'hum', own = key, flip = false) => {
+    if (def && def.sea) { // a shore building: its race's own model (pack a<age>-sea) on the low-poly quay, pier and moored ship;
+      // until that pack is in (or with no model), the low-poly one (naval.js)
+      const sm = bldModel(race, own, key, age);
+      if (sm) return pools.still.get('sbm:' + sm.key + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, quayGeometry(own, age, def, flip), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) }));
+      return pools.still.get('sb:' + own + ':' + age + ':' + race + (flip ? ':f' : ''), () => seaBuildingGeometry(own, age, race, def, flip));
+    }
+    const mdl = bldModel(race, own, key, age);
+    if (mdl) {
+      const cw = CREW_AT[mdl.key] || CREW_AT[key], crew = cw && mdl.d.turret && HAS_TURRET.has(key) ? CREW[race] : null;
+      const p = pools.still.get('bp:' + mdl.key, () => { // a tower keeps its low-poly gun, standing on the model's top
+        const gun = BLD.models.get('gear:ballista'); // (the real ballista on its post, turning as the turret; else the low-poly one)
+        const t = crew && cw.gun === 'ballista' && age === 1 ? (gun ? bldExtra(gun, mdl.d.turret, M.TURRET) : ballistaGeometry(mdl.d.turret))
+          : mdl.d.turret && mdl.d.gun == null && HAS_TURRET.has(key) && (!crew || cw.gun) ? turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret) : BANNERS[mdl.key] ? bannerGeometry(BANNERS[mdl.key]) : null;
+        return { geo: bldGeometry(mdl, t), mat: bldMaterial(mdl) };
+      });
+      if (mdl.d.smoke && !p.smoke) p.smoke = mdl.d.smoke; // chimney mouths (the bake finds them)
+      if (crew && !p.crew) p.crew = { unit: crew, at: mdl.d.turret, spots: cw.spots, orbit: !!cw.orbit, tur: cw.gun ? null : () => pools.still.get('bt:' + mdl.key, () => turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret)) };
+      return p;
+    }
+    return pools.still.get('b:' + key + ':' + age + ':' + race, () => buildingGeometry(key, age, race, def));
+  };
+  const scaffold = pools.still.get('scaffold', () => scaffoldGeometry());
+  function drawBuildings(g, o, dt) {
+    const seen = new Set();
+    for (const b of g.buildings) {
+      if (!b.alive || !o.seeable(b)) continue;
+      seen.add(b.id);
+      const def = bldDef(b), key = b.hq ? null : (def.base || b.key); // a race building is drawn from the Humanity building in its role (def.base), in its race's style
+      let r = objs.get(b.id);
+      if (!r) { r = { o: b, kind: 'bld', act: 0, aux: 0, hp: b.hp, fl: 0 }; objs.set(b.id, r); if (b.cons == null && b.hp >= b.maxHp && !r.quiet) { /* already standing (a new view) */ } }
+      r.o = b; r.seen = true;
+      const pool = bldPool(key, b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), yaw = b.side ? Math.PI : 0, x = X(b.x), z = Z(b.y), c = TEAM[b.side] || TEAM[0];
+      const top = pool.top || 20;
+      r.top = top; // (the overlay hangs this building's bars just over its model: api.top)
+      const t = b.ws && b.ws[0] && b.ws[0].target;
+      if (t && t.alive) { const w2 = Math.atan2(-(t.y - b.y), t.x - b.x); r.aux += wrap(w2 - yaw - r.aux) * Math.min(1, dt * 2.5); }
+      r.act = Math.max(0, r.act - dt * 2.5);
+      if (b.hp < r.hp - 0.5) r.fl = 0.5; r.hp = b.hp; r.fl = Math.max(0, r.fl - dt * 5);
+      const hf = b.hp / b.maxHp, ch = hf < 0.5 ? (0.5 - hf) * 0.9 : 0;
+      const cut = b.cons != null ? Math.max(0.5, top * b.cons) : 1e5;
+      const gy = def.cat === 'wall' ? world.hS(b.x, b.y) * 0 : 0;
+      pool.put(x, gy, z, yaw, 1, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut);
+      // chimney smoke from a standing building (a burning one smokes all over: below)
+      if (pool.smoke && b.cons == null && hf >= 0.6 && o.fxDt > 0) {
+        const cs = Math.cos(yaw), sn = Math.sin(yaw), s = b.hq ? 1.5 : 1;
+        for (const p of pool.smoke) if (Math.random() < o.fxDt * 1.4) fx.chimney(x + p[0] * cs + p[2] * sn, gy + p[1], z - p[0] * sn + p[2] * cs, s, b.age >= 3);
+      }
+      if (pool.crew && b.cons == null) {
+        const cr = pool.crew, sk = SKIN.ready && skinFor(cr.unit, ownerRace(b, def), b.id), a = cr.at, cs = Math.cos(yaw), sn = Math.sin(yaw);
+        if (sk) {
+          if (!r.crew) r.crew = cr.spots.map(() => ({ yaw }));
+          const oc = cr.orbit ? Math.cos(yaw + r.aux) : cs, os = cr.orbit ? Math.sin(yaw + r.aux) : sn;
+          cr.spots.forEach(([dx, dz, dy], i) => {
+            const m = r.crew[i]; m.yaw = yaw + r.aux; m.skin = sk;
+            const px = x + a[0] * cs + a[2] * sn + dx * oc + dz * os, pz = z - a[0] * sn + a[2] * cs - dx * os + dz * oc;
+            drawSkin(m, sk, { moving: false }, px, gy + a[1] + (dy || 0), pz, 1, c, 1, r.fl, ch, dt);
+          });
+        } else if (cr.tur) cr.tur().put(x, gy, z, yaw, 1, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut);
+      }
+      if (b.cons != null) {
+        const sz = b.hq ? 2.2 : def.cat === 'wall' ? 0.8 : 1;
+        scaffold.put(x, 0, z, yaw, sz, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, Math.min(top * b.cons + 9, 1e5));
+        if (o.fxDt > 0 && Math.random() < o.fxDt * 3) { if (b.age <= 2) fx.dust(x + rnd(-10, 10), 2, z + rnd(-10, 10), 3, 0.3); else fx.spark(x + rnd(-8, 8), top * b.cons, z + rnd(-8, 8), 2, 18, '#ffe7a0'); }
+      }
+      // a level or an Age refit under way (upgrade times, GEP 2026-12-21): work sparks (dust in the first two Ages) over it
+      if (b.up && o.fxDt > 0 && Math.random() < o.fxDt * 2.2) { if (b.age <= 2) fx.dust(x + rnd(-10, 10), top * 0.6, z + rnd(-10, 10), 2, 0.25); else fx.spark(x + rnd(-8, 8), top * (0.55 + Math.random() * 0.45), z + rnd(-8, 8), 2, 18, '#ffe7a0'); }
+      // smoke and fire as it gets knocked about
+      if (hf < 0.6 && o.fxDt > 0 && def.cat !== 'wall' && def.cat !== 'mine') {
+        const R = b.hq ? 26 : 11, k = (0.6 - hf) / 0.6;
+        if (Math.random() < o.fxDt * (2 + k * 8)) fx.smoke(x + rnd(-R, R), rnd(8, top * 0.9), z + rnd(-R, R), 1.3 + k, 0.5, k > 0.5);
+        if (hf < 0.3 && Math.random() < o.fxDt * 14) fx.fire(x + rnd(-R, R) * 0.7, rnd(4, top * 0.7), z + rnd(-R, R) * 0.7, 1, 1.2);
+      }
+      // a fresh rubble heap under it is cleared away
+      for (let i = rubble.length - 1; i >= 0; i--) if (Math.abs(rubble[i].sx - b.x) < 8 && Math.abs(rubble[i].sy - b.y) < 8) rubble.splice(i, 1);
+    }
+    // remembered enemy buildings, as last seen (the fog shades them)
+    if (g.fog && g.seen && g.seen[ME]) for (const [id, mm] of g.seen[ME]) {
+      if (seen.has(id)) continue;
+      const def = mm.hq ? { cat: 'hq' } : (mm.def || S.BUILDINGS[mm.key] || {}), c = TEAM[1 - ME];
+      bldPool(mm.hq ? null : (def.base || mm.key), mm.age, def, ownerRace({ side: 1 - ME, pl: mm.pl }, def), mm.hq ? null : mm.key, !!def.sea && seaFlip(1 - ME, mm.y)).put(X(mm.x), 0, Z(mm.y), (1 - ME) ? Math.PI : 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0.3, 1e5);
+    }
+    for (const [id, r] of objs) {
+      if (r.kind !== 'bld' || seen.has(id)) continue;
+      objs.delete(id);
+      if (r.o.alive === false && r.seen) fallDown(r);
+    }
+    for (let i = rubble.length - 1; i >= 0; i--) {
+      const q = rubble[i]; q.t += dt;
+      if (q.fall) { const u = Math.min(1, q.t / 1.1); q.src.put(q.x, -u * u * q.top * 0.5, q.z, q.yaw, 1, 0, 0, 0, q.c[0], q.c[1], q.c[2], 0, q.aux, q.lean * u * u, 0.6, q.top * (1 - u * 0.95), q.tip * u * u); /* (it leans as it goes down) */ if (u >= 1) q.fall = false; if (Math.random() < dt * 30 && u < 1) fx.dust(q.x + rnd(-q.R, q.R), rnd(2, q.top * (1 - u)), q.z + rnd(-q.R, q.R), 6, 0.55); }
+      q.pool.put(q.x, 0, q.z, q.yaw, q.s, 0, 0, 0, 1, 1, 1, 0, 0, 0, Math.max(0, 0.5 - q.t * 0.01), 1e5);
+      if (q.t < 12 && Math.random() < dt * 2) fx.smoke(q.x + rnd(-q.R, q.R) * 0.5, 3, q.z + rnd(-q.R, q.R) * 0.5, 1.2, 0.4, 1);
+      if (q.burn > 0 && dt > 0) { q.burn -= dt; const f = Math.min(1, q.burn / 3); fx.flames(q.x + rnd(-q.R, q.R) * 0.5, 2, q.z + rnd(-q.R, q.R) * 0.5, dt * 16 * f, 0.9 + 0.3 * f); if (Math.random() < dt * 6) fx.plume(q.x + rnd(-q.R, q.R) * 0.4, 5, q.z + rnd(-q.R, q.R) * 0.4, q.R / 12, 0.55, 1, 6); } // the ruin burns a while
+    }
+  }
+  function fallDown(r) {
+    const b = r.o, def = bldDef(b), x = X(b.x), z = Z(b.y), src = bldPool(b.hq ? null : (def.base || b.key), b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), R = b.hq ? 30 : def.cat === 'wall' ? 8 : 14;
+    if (def.cat === 'mine') return;
+    const wall = def.cat === 'wall';
+    rubble.push({ pool: pools.still.get('rubble:' + b.age + (b.hq ? 'b' : ''), () => rubbleGeometry(b.age, !!b.hq)), src, x, z, sx: b.x, sy: b.y, yaw: b.side ? Math.PI : 0, s: b.hq ? 1.6 : wall ? 0.6 : 1, t: 0, fall: true, top: src.top || 20, aux: r.aux, R, c: TEAM[b.side] || TEAM[0],
+      lean: rnd(-0.16, 0.16), tip: rnd(-0.12, 0.12), burn: wall ? 0 : rnd(4, 9) * (b.hq ? 1.6 : 1) });
+    if (rubble.length > 160) rubble.shift();
+    fx.blast(x, 6, z, b.hq ? 4 : wall ? 1 : 2, { cols: ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], style: b.age <= 2 ? 'powder' : 'he' });
+    if (!wall) { // beams, stones and panels thrown out, and a cloud of dust rolling from its foot
+      fx.chunks(x, (src.top || 20) * 0.6, z, b.hq ? 9 : 5, 30, ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], { size: b.hq ? 2.4 : 1.8, smoke: true, life: 2.2 });
+      for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; fx.dust(x + Math.cos(a) * R * 0.8, 3, z + Math.sin(a) * R * 0.8, R * 0.6, 0.6); }
+    }
+    world.mark(b.x, b.y, R * 1.6, 'scorch');
+  }
+
+  // ---------------------------------------------------------------- shots in flight
+  function drawProjs(g, o) {
+    for (const p of g.projs) {
+      if (!p.w) continue;
+      const kind = p.w.proj, t = clamp(1 - p.life / p.max, 0, 1);
+      if (!kind || kind === 'beam') continue;
+      if (g.fog && !o.seeable({ side: p.side, x: p.sx + (p.tx - p.sx) * t, y: p.sy + (p.ty - p.sy) * t, kind: 'proj' })) continue;
+      const d = Math.hypot(p.tx - p.sx, p.ty - p.sy);
+      if (kind === 'torpedo') { // runs just under the surface, a line of foam behind it
+        const qx = p.sx + (p.tx - p.sx) * t, qy = p.sy + (p.ty - p.sy) * t, dx = p.tx - p.sx, dz = p.ty - p.sy;
+        projPool('torpedo').put(X(qx), world.water - 0.5, Z(qy), Math.atan2(dx, dz), 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1e5);
+        if (o.fxDt > 0 && Math.random() < 0.8) fx.foam(X(qx) - dx / (d || 1) * 3, world.water + 0.2, Z(qy) - dz / (d || 1) * 3, 0.9, 0.55);
+        continue;
+      }
+      let arc = 0;
+      if (kind === 'shell' && p.w.minRange) arc = S.shellLob ? S.shellLob(p.w, d).h : d * 0.25;
+      else if (kind === 'shell' || kind === 'ball') arc = d * 0.04;
+      else if (kind === 'arrow') arc = d * 0.16; else if (kind === 'bolt') arc = d * 0.06;
+      const pos = q => { const x = p.sx + (p.tx - p.sx) * q, y = p.sy + (p.ty - p.sy) * q, h0 = (p.a0 || 0) * ALT + surf(p.sx, p.sy) + 5, h1 = (p.a1 || 0) * ALT + surf(p.tx, p.ty) + 4; return [X(x), h0 + (h1 - h0) * q + arc * 4 * q * (1 - q), Z(y)]; };
+      const a = pos(t), b = pos(Math.min(1, t + 0.02));
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
+      const th = Math.acos(clamp(dy / L, -1, 1)), yw = Math.atan2(dx, dz);
+      if (kind === 'bullet') { if (Math.random() < 0.6) fx.tracer(a[0], a[1], a[2], dx / L * 300, dy / L * 300, dz / L * 300, 0.03, '#ffe2a0', 0.9); continue; }
+      const key = kind === 'shell' && !p.w.minRange && (p.att && p.att.age === 1) ? 'ball' : kind === 'arrow' && /javelin/i.test(p.w.name || '') ? 'javelin' : PROJ[kind] ? kind : 'shell';
+      projPool(key).put(a[0], a[1], a[2], yw, kind === 'bomb' ? 1.3 : 1, 0, 0, 0, 1, 1, 1, 0, 0, th / HALF, 0, 1e5);
+      if (o.fxDt > 0 && (kind === 'rocket' || (kind === 'shell' && p.w.minRange && Math.random() < 0.4))) fx.smoke(a[0] - dx / L * 3, a[1] - dy / L * 3, a[2] - dz / L * 3, kind === 'rocket' ? 0.5 : 0.35, 0.45);
+      if (kind === 'plasma' && o.fxDt > 0) fx.fire(a[0], a[1], a[2], 1, 0.5);
+    }
+  }
+  // ICBMs, orbital lances, plasma salvos
+  const strikeMarks = [];
+  function drawStrikes(g, o) {
+    for (const k of g.strikes || []) {
+      if (!k.alive) continue;
+      const f = Math.min(1, k.t / k.flight);
+      if (k.kind === 'icbm' && S.icbmPos) {
+        const p = S.icbmPos(k, f), q = S.icbmPos(k, Math.min(1, f + 0.01)), a = [X(p.x), p.h + f * world.hS(k.tx, k.ty), Z(p.y)], b = [X(q.x), q.h, Z(q.y)];
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
+        projPool('icbm').put(a[0], a[1], a[2], Math.atan2(dx, dz), 1.4, 0, 0, 0, 1, 1, 1, 0, 0, Math.acos(clamp(dy / L, -1, 1)) / HALF, 0, 1e5);
+        if (o.fxDt > 0) { fx.fire(a[0], a[1], a[2], 2, 1.6); fx.smoke(a[0], a[1], a[2], 2, 0.6); }
+        strikeMarks.push([k.tx, k.ty, k.r || 110, '#ff5a3a', (0.45 + 0.35 * Math.sin(clock * (6 + 10 * f))) * Math.min(1, f * 4)]);
+      } else if (k.kind === 'orbital') {
+        const rr = (k.r || 130) * (1.5 - f * 0.5);
+        strikeMarks.push([k.tx, k.ty, rr, '#ff5a3a', 0.5 + 0.4 * Math.sin(clock * 12)]);
+        if (o.fxDt > 0 && Math.random() < 0.5) fx.tracer(X(k.tx) + rnd(-rr, rr) * 0.6, rnd(200, 600), Z(k.ty) + rnd(-rr, rr) * 0.4, 0, -400, 0, 0.5, '#9fd8ff', 2);
+      } else if (k.kind === 'plasma') {
+        strikeMarks.push([k.tx, k.ty, k.r || 120, '#7ad8ff', 0.6]);
+        if (o.fxDt > 0 && Math.random() < 0.6) fx.tracer(X(k.tx) + rnd(-40, 40), 300 * (1 - f) + 20, Z(k.ty) + rnd(-40, 40), 0, -500, 0, 0.3, '#9fe8ff', 3);
+      }
+    }
+  }
+  function lance(x, z, y0 = 0) {
+    const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicNodeMaterial({ color: new THREE.Color('#bfe6ff'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
+    m.position.set(x, (900 + y0) / 2, z); m.scale.set(9, 900 - y0, 9); OV.add(m); beams.push({ m, age: 0, life: 0.7 });
+  }
+  function drawDomes(g, o, dt) {
+    const live = new Set();
+    for (const b of g.buildings) {
+      if (!b.alive || !b.def || !b.def.shield || !o.seeable(b)) continue;
+      live.add(b.id);
+      let d = domes.get(b.id);
+      if (!d) { const m = new THREE.Mesh(domeGeo, domeMat()); const R = b.def.shield.radius; m.position.set(X(b.x), 0, Z(b.y)); m.scale.set(R, R * (S.VEIL_H || 0.75), R); m.renderOrder = 8; OV.add(m); d = { m, flash: 0, R, x: b.x, y: b.y }; domes.set(b.id, d); }
+      d.flash = Math.max(0, d.flash - dt * 2.5);
+      const f = b.shMax ? b.sh / b.shMax : 0, u = d.m.material.userData;
+      d.m.visible = f > 0 || d.flash > 0; u.k.value = 0.25 + 0.75 * f + 2.5 * d.flash;
+      u.c.value.set(d.flash > 0.5 && f <= 0 ? '#ff8a6a' : '#8fd0ff');
+    }
+    for (const [id, d] of domes) if (!live.has(id)) { OV.remove(d.m); d.m.material.dispose(); domes.delete(id); }
+  }
+
+  // ---------------------------------------------------------------- tiles, selection, aims, cover rings
+  let covers = [];
+  function drawOverlays(g, o) {
+    flatN = 0;
+    // my building land (GEP 2026-12-21: no build tiles): the build line on the ground (dashes, none over water), faint while
+    // nothing is being built and clear while placing or with a build menu open; the footprints of what is being placed (gold
+    // where it fits, red where it does not) and a defense's reach round it
+    if (g.mode === 'match' && o.land) {
+      const L = o.land, busy = !!o.place, n = Math.max(1, Math.round((L.y1 - L.y0) / 20));
+      for (let i = 0; i < n; i++) {
+        const y = L.y0 + (i + 0.5) * (L.y1 - L.y0) / n, h = world.hS(L.x, y);
+        if (h < -1) continue;
+        flat(X(L.x), 0.8 + Math.max(0, h), Z(y), 1, dashTex, busy ? '#ffd35c' : '#f3ead6', busy ? 0.9 : 0.35, { sx: 1.6, sz: 6.5 });
+      }
+      if (o.place) {
+        for (const f of o.place.feet || []) {
+          const cx = (f.x0 + f.x1) / 2, cy = (f.y0 + f.y1) / 2;
+          flat(X(cx), 1 + Math.max(0, world.hS(cx, cy)), Z(cy), 1, tileTex, f.ok ? '#ffd35c' : '#ff5a4a', f.spot ? 0.75 : 0.95, { sx: (f.x1 - f.x0) / 2, sz: (f.y1 - f.y0) / 2, depthTest: false });
+        }
+        const rg = o.place.range;
+        if (rg) flat(X(rg.x), 1 + Math.max(0, world.hU(rg.x, rg.y)), Z(rg.y), rg.r, ringTex, '#ffe9a8', 0.35, { depthTest: false, add: true });
+      }
+    }
+    // the selection, its group and the selected weapon's reach
+    const s = o.sel;
+    for (const b of (o.group || [])) if (b && b.alive && b !== s) flat(X(b.x), 1.2, Z(b.y), 22, ringTex, '#ffd35c', 0.7);
+    if (s && s.alive) {
+      const [sx, sy] = drawnAt(s), r = s.hq ? 40 : s.kind === 'building' ? 22 : s.r + 6, gy = s.fly ? (objs.get(s.id) || {}).alt || 0 : s.sea ? world.water : world.hU(sx, sy);
+      flat(X(sx), 1.1 + gy, Z(sy), r, ringTex, '#ffd35c', 0.95, { depthTest: false });
+      if (s.weapons && s.weapons.length && !(s.def && S.coverR && S.coverR(s.def))) flat(X(sx), 1 + (s.fly ? 0 : gy), Z(sy), S.rangeOf(s, s.weapons[0]), ringTex, '#ffe9a8', 0.35, { depthTest: false, add: true });
+    }
+    // strike marks: aimed, aiming, falling
+    const list = (o.aims || []).slice(); if (o.aiming && o.aiming.x != null) list.push(Object.assign({ reticle: true }, o.aiming));
+    for (const a of list) { const pulse = a.reticle ? 0.75 + 0.25 * Math.sin(clock * 5) : 1, fl = a.flash || 0; flat(X(a.x), 1.6 + world.hU(a.x, a.y), Z(a.y), a.r * (1 + 0.25 * fl), aimTex, a.col || '#ffffff', (a.reticle ? 0.95 : a.hot ? 0.8 : 0.45) * pulse, { depthTest: false, add: true, rot: a.reticle ? clock * 0.6 : 0 }); }
+    for (const [x, y, r, c, op] of strikeMarks) flat(X(x), 1.6 + world.hU(x, y), Z(y), r, aimTex, c, op, { depthTest: false, add: true, rot: clock * 0.4 });
+    strikeMarks.length = 0;
+    // the rings missile defense and the Aegis veil guard
+    for (const c of covers) flat(X(c.x), 0.9 + Math.max(0, world.hU(c.x, c.y)), Z(c.y), c.r, coverTexOf(c.kind), c.kind === 'veil' ? '#8fd0ff' : '#7ef0c2', c.ghost ? 0.75 + 0.25 * Math.sin(clock * 5) : c.hot ? 1 : 0.6, { depthTest: false, add: true, rot: c.kind === 'abm' ? -clock * 1.2 : 0 });
+    for (let i = flatN; i < flats.length; i++) flats[i].visible = false;
+  }
+
+  // ---------------------------------------------------------------- events -> effects
+  function onEvent(e, see) {
+    if (!e || !game) return;
+    world.onEvent(e, see);
+    const vis = !see || e.x == null || see(e);
+    if (sfx) sfx.event(e, vis, e.id != null ? (objs.get(e.id) || {}).o || null : null);
+    switch (e.k) {
+      case 'fire': {
+        const r = objs.get(e.id); if (r) { r.act = 1; if (r.crew) startAttack(r.crew[(r.crewN = (r.crewN || 0) + 1) % r.crew.length], true); else startAttack(r, true); } // a tower's archers take turns (a shot: a dragoon fires its pistol)
+        if (!vis) break;
+        const sh = r && r.o, fly = sh && sh.fly, y0 = fly ? r.alt : sh && sh.sea ? world.water + 4 : world.hU(e.x, e.y) + (sh && sh.kind === 'building' ? 14 : 7);
+        const dx = e.tx - e.x, dy = e.ty - e.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uz = dy / L;
+        const mx = X(e.x) + ux * 8, mz = Z(e.y) + uz * 8, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
+        if (e.proj === 'beam' || e.type === 'energy') {
+          const ty = world.hU(e.tx, e.ty) + 6, c = e.type === 'aa' ? '#9fe8ff' : '#ff6a4a';
+          beam(mx, y0, mz, X(e.tx), ty, Z(e.ty), c, e.big ? 3 : 1.8);
+          fx.flash(X(e.tx), ty, Z(e.ty), c, 6, 0.12);
+        } else if (e.proj === 'bullet' || e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'flak') {
+          fx.muzzle(mx, y0, mz, ux, uz, e.big || e.proj === 'shell' ? 2.2 : 1, age <= 2);
+          if (e.proj === 'bullet') { const ty = world.hU(e.tx, e.ty) + 5; const k = 1 / 0.09; fx.tracer(mx, y0, mz, (X(e.tx) - mx) * k, (ty - y0) * k, (Z(e.ty) - mz) * k, 0.09, '#ffe2a0', 0.9); }
+          if (e.proj === 'shell' && (e.big || age >= 2)) fx.addShake(0.08);
+        }
+        break;
+      }
+      case 'swing': { const r = objs.get(e.id); if (r) { r.act = 1; startAttack(r); } break; }
+      case 'torpkill': if (vis && e.x != null) { fx.splash(X(e.x), world.water, Z(e.y), 1.3); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 5, 0.7); fx.flash(X(e.x), world.water + 1, Z(e.y), '#ffe2a0', 4, 0.1); } break; // a support ship stopped a torpedo
+      case 'launch': if (vis && e.x != null) fx.smoke(X(e.x), world.water + 5, Z(e.y), 0.5, 0.35, 1); break; // an aircraft off a carrier's deck
+      case 'hit': {
+        hitKnock(e); // the shove (hits: knock)
+        if (!vis || e.x == null) break;
+        if (e.block === 'shoal') { fx.splash(X(e.x), world.water, Z(e.y), 1); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 6, 0.8); break; } // a torpedo run aground on the shallows
+        if (e.cls === 'ship' || e.cls === 'sub') { // a hit on a hull: at the waterline
+          if (Math.random() < 0.6) { const y = world.water + 2; if (e.type === 'torp') fx.splash(X(e.x), world.water, Z(e.y), 1); else if (e.type === 'pen' || e.type === 'blast' || e.type === 'energy') { fx.spark(X(e.x), y + 1, Z(e.y), 3, 26); fx.smoke(X(e.x), y + 2, Z(e.y), 0.6, 0.4, 1); } else fx.spark(X(e.x), y + 1, Z(e.y), 2, 20, '#ffeec4'); }
+          break;
+        }
+        // a melee blow landing (the swing's impact frame lines up with the hit): steel on armour strikes a few sparks, a blow
+        // on cloth or hide a small puff, at chest height (a rider's higher)
+        if (e.melee) {
+          if (e.a || Math.random() > 0.6) break;
+          const y = world.hU(e.x, e.y) + (e.cls === 'cav' ? 12 : 7.5), x = X(e.x) + rnd(-1.5, 1.5), z = Z(e.y) + rnd(-1.5, 1.5);
+          if (e.deflect || e.cls === 'hinf' || e.cls === 'cav' || e.cls === 'arm' || e.cls === 'veh') { fx.spark(x, y, z, 2, 22, '#ffeec4'); fx.flash(x, y, z, '#fff2d0', 2.2, 0.05); }
+          else fx.dust(x, y, z, 0.7, 0.3);
+          break;
+        }
+        // a shot landing: on the side it came from, at the hull's or the chest's height (an aircraft where it flies)
+        const tr = e.id != null ? objs.get(e.id) : null, tu = tr && tr.o, armour = e.cls === 'arm' || e.cls === 'veh' || e.cls === 'str';
+        const rr = (tu && tu.r) || (armour ? 10 : 4); let ox = 0, oz = 0;
+        if (e.sx != null) { const dx = e.sx - e.x, dy = e.sy - e.y, L = Math.hypot(dx, dy) || 1; ox = dx / L * rr * 0.7; oz = dy / L * rr * 0.7; }
+        const x = X(e.x) + ox, z = Z(e.y) + oz, y = e.a ? (tr && tr.alt) || world.hS(e.x, e.y) + e.a * ALT : world.hU(e.x, e.y) + (armour ? 6 : e.cls === 'cav' ? 10 : 6);
+        const heavy = e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'ball' || e.proj === 'plasma' || e.proj === 'vesper' || (e.proj === 'beam' && e.dmg > 300) || (e.proj === 'bolt' && armour);
+        if (heavy && armour) { // a penetrator on armour: a bright strike, a spray of sparks, a puff of smoke (a glance throws them off)
+          const k = clamp(Math.sqrt((e.dmg || 200) / 400), 0.6, 1.8), c = e.type === 'energy' ? '#bfe6ff' : '#ffe2a8';
+          fx.flash(x, y, z, c, (e.deflect ? 5 : 8) * k, 0.07); fx.spark(x, y, z, e.deflect ? 7 : 5, (e.deflect ? 70 : 45) * k, e.type === 'energy' ? '#bfe6ff' : '#ffd890');
+          if (!e.deflect) { fx.smoke(x, y + 1, z, 0.6 * k, 0.5, 1); if (k > 1.1) fx.light(x, y + 12, z, '#ffb070', 0.8 * k, 50, 0.15); }
+        } else if (heavy) { const k = clamp(Math.sqrt((e.dmg || 200) / 400), 0.5, 1.4); fx.flash(x, y, z, '#ffd8a0', 5 * k, 0.07); fx.dust(x, y, z, 2 * k, 0.45); fx.spark(x, y, z, 3, 30); }
+        else if (armour) { if (Math.random() < 0.45) fx.spark(x, y, z, e.deflect ? 3 : 2, 34, '#ffe6b0'); } // bullets on armour: a spark or two
+        else if (e.a) { if (Math.random() < 0.5) { fx.spark(x, y, z, 2, 28); fx.smoke(x, y, z, 0.3, 0.35, 1); } }
+        else if (Math.random() < 0.35) fx.dust(x, y - 3, z, 0.8, 0.3); // on cloth and leather: a little dust
+        break;
+      }
+      case 'boom': {
+        if (e.x != null && e.type !== 'aa') blastKnock(e); // (who stands round it is shoved; who dies in it is thrown)
+        if (!vis || e.x == null) break;
+        const x = X(e.x), z = Z(e.y), y = surf(e.x, e.y);
+        if (e.type === 'aa') { // a flak burst: a flash and a puff of black smoke in the air, splinters
+          const h = y + 40; fx.flash(x, h, z, '#ffc070', 7, 0.07); for (let i = 0; i < 3; i++) fx.smoke(x + rnd(-3, 3), h + rnd(-2, 2), z + rnd(-3, 3), 0.7, 0.65, 1); fx.spark(x, h, z, 4, 40); break;
+        }
+        if (e.type === 'pierce') { fx.dust(x, y + 1, z, 2, 0.4); break; }
+        const k = clamp((e.r || 14) / 14, 0.6, 4) * clamp(Math.sqrt((e.dmg || 100) / 200), 0.6, 1.6);
+        const tw = world.map ? TR.typeAt(world.map, e.x, e.y) : TR.OPEN, wet = tw === TR.WATER || tw === TR.DEEP || tw === TR.SEA || tw === TR.FORD;
+        if (wet) { fx.splash(x, Math.max(y, world.water), z, Math.min(2.5, k)); break; }
+        // the look by Age and weapon: black powder before World War, blue-white for Techgothic energy, napalm for fire
+        const age = sideAge(e.side), style = e.type === 'energy' || e.proj === 'plasma' || e.proj === 'vesper' ? 'plasma' : age <= 2 ? 'powder' : 'he';
+        fx.blast(x, y, z, k, { burn: e.burn, style: e.burn ? null : style });
+        break;
+      }
+      case 'zap': case 'fork': {
+        if (!vis) break;
+        const pts = e.pts || [[e.x, e.y]];
+        if (pts.length > 1) for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; beam(X(a[0] ?? a.x), world.hU(a[0] ?? a.x, a[1] ?? a.y) + 8, Z(a[1] ?? a.y), X(b[0] ?? b.x), world.hU(b[0] ?? b.x, b[1] ?? b.y) + 8, Z(b[1] ?? b.y), '#a8d8ff', 1.6); }
+        else fx.spark(X(e.x), world.hU(e.x, e.y) + 6, Z(e.y), 6, 30, '#bfe6ff');
+        break;
+      }
+      case 'heal': case 'massheal': if (vis && e.x != null) fx.motes(X(e.x), (e.fleet ? Math.max(world.hU(e.x, e.y), world.water) : world.hU(e.x, e.y)) + 2, Z(e.y), e.k === 'massheal' ? 16 : 5, '#c8ffa8', e.k === 'massheal' ? 10 : 6); break;
+      case 'root': if (vis && e.x != null) { const R = e.r || 40; for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.tracer(X(px), world.hU(px, py) + 0.5, Z(py), 0, rnd(6, 14), 0, rnd(0.5, 0.9), i % 3 ? '#9fd060' : '#e07ab0', 1.1); } world.mark(e.x, e.y, R * 0.9, 'moss'); } break; // an Elf Thorn-weaver's roots burst from the ground
+      case 'emp': if (vis && e.x != null) for (let i = 0; i < 40; i++) { const a = i / 40 * TAU; fx.tracer(X(e.x), world.hU(e.x, e.y) + 6, Z(e.y), Math.cos(a) * 160, 0, Math.sin(a) * 160, 0.5, '#9fd8ff', 2); } break;
+      case 'built': if (vis && e.x != null) for (let i = 0; i < 8; i++) fx.dust(X(e.x) + rnd(-14, 14), 2, Z(e.y) + rnd(-14, 14), 6, 0.45); break;
+      case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } fx.addShake(0.6); } break;
+      case 'treefall': if (vis && e.x != null) fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.4); break;
+      case 'wallbreak': case 'crush': if (vis && e.x != null) { fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.5); fx.chunks(X(e.x), world.hS(e.x, e.y) + 3, Z(e.y), 4, 10, ['#a39c8d', '#8f877a', '#6b4a30']); } break;
+      case 'domehit': { const d = domes.get(e.id); if (d) d.flash = 1; if (e.x != null) { fx.flash(X(e.x), e.h || 40, Z(e.y), e.broke ? '#ffb08a' : '#a8dcff', 40, 0.3); if (e.kind === 'orbital' || e.kind === 'lance') lance(X(e.x), Z(e.y), e.h || 0); } break; }
+      case 'domebreak': case 'wardbreak': { const d = domes.get(e.id); if (d) d.flash = 1; break; }
+      // the Aegis veil at work: a strike caught on its dome (veilhit), a bomb it soaked (shield) and an enemy shot fired from
+      // outside that ended on it (veilshot, GEP 2026-12-21) light the dome up where they met it; a veil that breaks flares red
+      case 'veilhit': {
+        const d = domes.get(e.id); if (d) d.flash = 1;
+        if (!vis || e.x == null) break;
+        const x = X(e.x), y = e.h || 0, z = Z(e.y), c = e.broke ? '#ffb08a' : '#a8dcff';
+        fx.flash(x, y, z, c, e.kind === 'icbm' ? 90 : 55, 0.35); fx.spark(x, y, z, 14, 90, c);
+        if (e.kind === 'orbital') lance(x, z, y);
+        if (e.kind === 'icbm' && e.stop) { fx.blast(x, y, z, 3.2, { flash: '#ffd9a8' }); fx.addShake(0.5); }
+        break;
+      }
+      case 'shield': { // a bomb comes down on the dome over the spot
+        const d = domes.get(e.id); if (d) d.flash = Math.max(d.flash, e.broke ? 1 : 0.6);
+        if (!vis || !d || e.x == null) break;
+        const q = ((e.x - d.x) ** 2 + (e.y - d.y) ** 2) / (d.R * d.R), y = d.R * (S.VEIL_H || 0.75) * Math.sqrt(Math.max(0, 1 - q));
+        fx.flash(X(e.x), y, Z(e.y), e.broke ? '#ffb08a' : '#a8dcff', 34, 0.25); fx.spark(X(e.x), y, Z(e.y), 8, 60, '#bfe6ff');
+        break;
+      }
+      case 'veilshot': {
+        const d = domes.get(e.id); if (d) d.flash = Math.max(d.flash, e.broke ? 1 : e.big ? 0.4 : 0.2);
+        if (!vis || e.x == null) break;
+        const x = X(e.x), z = Z(e.y), y = e.h != null ? e.h : (e.a || 0) * ALT + world.hS(e.x, e.y) + 4, c = e.broke ? '#ffb08a' : '#a8dcff';
+        if (e.spell === 'bolt') beam(x, y + 260, z, x, y, z, '#bfe6ff', 2.4); // a thunderbolt from the sky, stopped on the dome's top
+        else if (e.spell && e.sx != null) beam(X(e.sx), world.hU(e.sx, e.sy) + 8, Z(e.sy), x, y, z, '#a8d8ff', 1.6); // forked lightning
+        fx.flash(x, y, z, c, e.broke ? 60 : e.big ? 24 : 15, e.broke ? 0.45 : 0.25);
+        fx.spark(x, y, z, e.broke ? 24 : e.big ? 7 : 4, e.broke ? 90 : 45, c);
+        break;
+      }
+      case 'lance': case 'orbital': if (e.x != null) { lance(X(e.x), Z(e.y)); fx.blast(X(e.x), world.hS(e.x, e.y), Z(e.y), 3, { flash: '#bfe6ff', style: 'plasma' }); } break;
+    }
+  }
+  function beam(x0, y0, z0, x1, y1, z1, c, size) { // a bright streak between two points (a laser, a lightning stroke)
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz) || 1, e = camera.matrixWorldInverse.elements;
+    const vx = e[0] * dx + e[4] * dy + e[8] * dz, vy = e[1] * dx + e[5] * dy + e[9] * dz; // its length as the camera sees it
+    fx.tracer((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, dx / L * 1e-3, dy / L * 1e-3, dz / L * 1e-3, 0.12, c, size);
+    fx.stretchLast(Math.hypot(vx, vy) / size);
+  }
+  // ---------------------------------------------------------------- the effects' clock
+  // The sim steps 30 times a second, so the sim time a frame brings (fxDt) comes in hops: 1/30 s on one frame and none on the
+  // next at 60 Hz, or one frame in four at 120 Hz. Particles, wrecks and crashes play a smoothed share of it every frame
+  // (the rate the sim runs at, measured), never more than the sim has done, so they move evenly at any refresh rate and stop
+  // with a pause.
+  let fxOwe = 0, fxRate = 0;
+  function fxTime(fdt, dt) {
+    fxOwe += fdt;
+    if (dt > 0) fxRate += (fdt / dt - fxRate) * Math.min(1, dt * 5);
+    const s = Math.min(fxOwe, Math.max(0, dt * fxRate) + Math.max(0, fxOwe - 0.06) * 0.5);
+    fxOwe = Math.max(0, fxOwe - s);
+    return s;
+  }
+  // ---------------------------------------------------------------- frame pacing and the Auto level
+  const perf = { cpu: 0, submit: 0 }; // ms per frame: building the frame (JS) and handing it to the GPU
+  let clock = 0, game = null, frameAvg = 16, slowT = 0, quickT = 0, upWait = 12, lastL = -1, backdropAt = 0, lastFrame = 0;
+  function watchFrames(ms) {
+    if (!ms || !auto) return;
+    frameAvg += (ms - frameAvg) * 0.08;
+    const dt = ms / 1000;
+    if (frameAvg > 38) { slowT += dt; quickT = 0; } else if (frameAvg < 21) { quickT += dt; slowT = 0; } else { slowT = Math.max(0, slowT - dt); quickT = Math.max(0, quickT - dt); }
+    if (slowT > 2 && level > 0) { setLevel(level - 1, true); slowT = 0; frameAvg = 30; upWait = Math.min(120, upWait * 2); }
+    else if (quickT > upWait && level < LEVELS.length - 1) { setLevel(level + 1, true); quickT = 0; frameAvg = 18; }
+  }
+  function setLevel(l, a) {
+    level = clamp(l | 0, 0, LEVELS.length - 1); if (a != null) auto = !!a;
+    // behind the title screen the stage draws at level 0 and keeps the chosen level in lastL for the match: a level picked
+    // there (the Gfx button) goes to lastL, or the match would start at the old one while the button shows the new
+    if (lastL >= 0) lastL = level; else st.setLevel(level);
+    fx.level(LEVELS[level].fx, level >= 4 ? 6 : level >= 3 ? 4 : 0); world.decor(LEVELS[level].decor);
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ level, auto })); } catch (e) { /* private mode */ }
+  }
+  setLevel(level, auto);
+
+  function resize() {
+    const w = host.clientWidth || 800, h = host.clientHeight || Math.round(w * CH / CW);
+    if (Math.abs(CW * h / w - CH) > 0.01) { CH = CW * h / w; if (cam.home) homeView(); }
+    st.resize();
+  }
+
+  // ---------------------------------------------------------------- the api (same shape as view3d.js)
+  const api = {
+    next: true, st, world, fx, sfx,
+    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); for (const [, d] of domes) { OV.remove(d.m); } domes.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; game = null; },
+    onEvent,
+    groundAt(x, y) { return world.hU(x, y); },
+    render(g, o) {
+      if (!g || dead) return;
+      if (g !== game) { api.reset(); game = g; world.build(g); world.setSeen(p => o.seeable ? o.seeable({ side: -1, x: p.x, y: p.y, kind: 'point' }) : true); world.decor(LEVELS[level].decor); if (cam.home) homeView(); }
+      if (o.me != null && o.me !== ME) api.setSide(o.me);
+      if (!skinQ.busy) nextSkinPack(maxAgeOf(g)); // the next Age's soldiers, once someone is close to it
+      const mp = o.mp != null ? o.mp : ME; if (mp !== MEP) { MEP = mp; if (cam.home) homeView(); }
+      const now = performance.now();
+      // behind the title and lobby screens: a cheap frame five times a second
+      if (o.backdrop) { if (now - backdropAt < 200) return; backdropAt = now; if (lastL < 0) { lastL = level; st.setLevel(0); } }
+      else if (lastL >= 0) { st.setLevel(lastL); lastL = -1; }
+      const dt = Math.min(0.1, o.dt || 0); clock += dt;
+      o = Object.assign({}, o, { fxDt: fxTime(o.fxDt || 0, dt) }); // the effects' time, spread evenly over the frames
+      resize();
+      if (!o.backdrop) watchFrames(o.frameMs);
+      shakeV = o.reduceMotion ? 0 : fx.shake * 2;
+      placeCam();
+      updateFog(g);
+      for (const k in pools) pools[k].begin();
+      if (mach) mach.pools.begin();
+      drawUnits(g, o, dt); drawCorpses(o.fxDt || 0); drawBuildings(g, o, dt); drawProjs(g, o); drawStrikes(g, o); drawDomes(g, o, o.fxDt || 0);
+      if (g.mines) { const c = TEAM[ME]; const mp_ = pools.still.get('mine', () => { const k = new Kit(3); k.cyl(2.2, 2, 0.9, 0, 0, 0, P.ironD, 8, F.METAL); k.cyl(0.6, 0.6, 0.5, 0, 0.9, 0, P.brass, 6, F.TEAM); return k.geometry(); }); for (const m of g.mines) if (m.alive !== false && m.side === ME) mp_.put(X(m.x), world.hS(m.x, m.y), Z(m.y), 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5); }
+      for (const k in pools) pools[k].end();
+      if (mach) mach.pools.end();
+      world.update(g, o, o.fxDt != null ? o.fxDt : dt);
+      fx.step(o.fxDt || 0, camera);
+      if (sfx) sfx.frame(g, o, { x: cam.tx + S.W / 2, y: cam.tz + S.MID, dist: cam.dist, h: Math.sin(cam.pitch) * cam.dist, toScreen: ndc, backdrop: !!o.backdrop }, dt);
+      for (let i = beams.length - 1; i >= 0; i--) { const b = beams[i]; b.age += o.fxDt || 0; const k = b.age / b.life; b.m.material.opacity = 0.95 * (1 - k); b.m.scale.x = b.m.scale.z = 9 * (1 + k * 0.6); if (k >= 1) { OV.remove(b.m); b.m.material.dispose(); beams.splice(i, 1); } }
+      drawOverlays(g, o);
+      const t1 = performance.now();
+      st.render();
+      const t2 = performance.now(); perf.cpu += (t1 - now - perf.cpu) * 0.1; perf.submit += (t2 - t1 - perf.submit) * 0.1;
+      lastFrame = now;
+    },
+    toScreen(x, y, h) { _a.set(X(x), h || 0, Z(y)).project(camera); return { x: (_a.x + 1) / 2 * CW, y: (1 - _a.y) / 2 * CH, behind: _a.z > 1 }; },
+    drawn(o) { const [x, y] = drawnAt(o); return { x, y }; }, // where a unit is drawn this frame (it glides between sim steps)
+    pick(sx, sy, h) {
+      let p = pickN(sx / CW, sy / CH, h);
+      if (p && h == null) for (let i = 0; i < 3; i++) { const q = pickN(sx / CW, sy / CH, world.hS(p.x + S.W / 2, p.z + S.MID)); if (!q) break; p = q; }
+      return p ? { x: p.x + S.W / 2, y: p.z + S.MID } : null;
+    },
+    height(o) { return S.altOf(o) * ALT; },
+    top(o) { const r = o && objs.get(o.id); return r && r.kind === 'bld' && r.top ? r.top : null; }, // a building's drawn model height (null: not drawn yet)
+    covers(list) { covers = list || []; },
+    zoom(f, sx, sy) { cam.home = false; const a = pickN(sx / CW, sy / CH); cam.dist /= f; placeCam(); const b = pickN(sx / CW, sy / CH); if (a && b) { cam.tx += a.x - b.x; cam.tz += a.z - b.z; } placeCam(); },
+    dragStart(sx, sy) { return pickN(sx / CW, sy / CH); },
+    dragTo(start, sx, sy) { if (!start) return; cam.home = false; const b = pickN(sx / CW, sy / CH); if (b) { cam.tx += start.x - b.x; cam.tz += start.z - b.z; placeCam(); } },
+    fit() { cam.home = false; cam.ry = 0; cam.pitch = 0.9; cam.dist = fitDist(); cam.tx = 0; cam.tz = ME ? -10 : 10; },
+    home() { cam.home = true; homeView(); },
+    setSide(side) { side = side ? 1 : 0; if (side === ME) return; ME = side; if (cam.home) homeView(); },
+    side() { return ME; },
+    focus(x, width, y) { cam.home = false; cam.dist = width / 2 / Math.tan(hfov()); cam.tx = X(x); cam.tz = y == null ? 0 : Z(y); },
+    zoomLevel() { return fitDist() / cam.dist; },
+    camera(c) { if (c) { cam.dist = c.dist; cam.tx = c.tx; cam.tz = c.tz; cam.home = !!c.home; if (c.ry != null) cam.ry = c.ry; if (c.pitch != null) cam.pitch = c.pitch; } return { dist: cam.dist, tx: cam.tx, tz: cam.tz, home: !!cam.home, ry: cam.ry, pitch: cam.pitch }; },
+    quality(q, a) { if (q != null) setLevel(q >= 2 ? 4 : q >= 1 ? 3 : 2, a); return LEVELS[level].post; },
+    gpu() { return { name: GPU.name, soft: GPU.soft, backend: st.backend }; },
+    gfx(l, a) { if (l != null) setLevel(l, a); return { level, auto, post: LEVELS[level].post, pixelRatio: st.pixelRatio(), avg: +frameAvg.toFixed(1), backend: st.backend }; },
+    dispose() { dead = true; for (const [t, ev, f, c] of L) t.removeEventListener(ev, f, c); try { renderer.dispose(); } catch (e) { /* lost already */ } st.canvas.remove(); },
+    // the soldier packs: their state by Age ('loading', 'ready', 'failed', or null: not asked for yet); loadSkinPacks([2, 3])
+    // asks for those now (tests, boards), still one at a time
+    skinPacks() { const o = {}; for (let n = 1; n <= 5; n++) o[n] = packState(n); return o; },
+    loadSkinPacks(ages = [2, 3, 4, 5]) { for (const n of ages) if (n > 1) skinQ.want.add(n); nextSkinPack(maxAgeOf(game)); return api.skinPacks(); },
+    // tests: what a unit's soldier model plays (clip, its time, the smoothed speed in sim px/s, the mount's clip)
+    // (model: the soldier model's key, pack: the Age of the pack it came from, bank: a flyer's roll)
+    probeUnit(id) { const r = objs.get(id); return r ? { clip: r.sa && r.sa.clip, t: r.sa && +r.sa.t.toFixed(3), spd: +r.spd.toFixed(2), mount: r.sm && r.sm.clip, mt: r.sm && +r.sm.t.toFixed(3), model: r.skin ? r.skin.key : null, pack: r.skin ? r.skin.pk.age : null, bank: +r.bank.toFixed(2), mach: r.mk || null, md: r.md != null ? +r.md.toFixed(1) : null, alt: +(r.alt || 0).toFixed(1), aux: +(r.aux || 0).toFixed(2), act: +(r.act || 0).toFixed(2) } : null; },
+    // tests: the bodies of animated units (a flyer's falls to the ground: y, and the ground under it)
+    probeCorpses() { return corpses.filter(c => c.skin).map(c => ({ model: c.skin.key, pack: c.skin.pk.age, fly: c.fly, clip: c.sa && c.sa.clip, t: +c.t.toFixed(2), sx: Math.round(c.sx), sy: Math.round(c.sy), y: +c.y.toFixed(1), ground: +world.hS(c.sx, c.sy).toFixed(1), bank: +(c.bank || 0).toFixed(2) })); },
+    stats() { const r = st.info(); let draws = 0, inst = 0, tris = 0; for (const k in pools) { const s = pools[k].stats(); draws += s.draws; inst += s.inst; tris += s.tris; } return { backend: st.backend, level, calls: r.calls, tris: r.tris, poolDraws: draws, instances: inst, poolTris: tris, fx: fx.stats(), world: world.stats(), corpses: corpses.length, rubble: rubble.length, cpuMs: +perf.cpu.toFixed(2), submitMs: +perf.submit.toFixed(2) }; },
+    _cam: cam
+  };
+  return api;
+}
+
