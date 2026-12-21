@@ -874,7 +874,7 @@ function mkState(k, P) { // what a card shows: { st: own|lock|full|poor|ok, pric
   if (P.perks.includes(k)) return { st: 'own', price, label: '✓ Yours' };
   if ((d.minAge || 1) > P.age) return { st: 'lock', price, label: `From Age ${d.minAge}` };
   if (d.maxAge && P.age > d.maxAge) return { st: 'lock', price, label: 'No Age left' };
-  if (!S.perkSlots(g, MEP)) return { st: 'full', price, label: `${S.PERKS_PER_AGE} bought in this Age` };
+  if (!S.perkSlots(g, MEP)) return { st: 'full', price, label: `All ${S.PERKS_PER_AGE * P.age} bought` };
   const mm = myMat();
   if (mm < price) return { st: 'poor', price, label: `Need ${nfmt(price - mm)} more` };
   return { st: 'ok', price, label: 'Buy' };
@@ -888,16 +888,16 @@ function marketTick() {
   if (!P || g.winner || g.result || !started) { el.hidden = true; return; }
   if (hqWin === 'units') { shopTick(P); return; }
   if (hqWin === 'heroes') { huTick(P); return; }
-  const used = S.perksBought(P), left = S.perkSlots(g, MEP);
+  const used = S.perksTotal(P), left = S.perkSlots(g, MEP), all = S.PERKS_PER_AGE * P.age; // slots open by this Age (nothing is lost: GEP 2026-12-21)
   const key = ['perks', P.age, P.perks.join(), used, P.race].join('|');
   if (key !== lastMk && !pressing) {
     lastMk = key;
-    const pips = Array.from({ length: S.PERKS_PER_AGE }, (_, i) => `<i class="${i < used ? 'on' : ''}"></i>`).join('');
+    const pips = Array.from({ length: all }, (_, i) => `<i class="${i < used ? 'on' : ''}"></i>`).join('');
     const R = S.RACES && S.RACES[P.race], cheap = R && R.perkK && R.perkK < 1 ? ` ${esc(R.name)} pays ${Math.round((1 - R.perkK) * 100)}% less (Adaptable).` : '';
     const owned = P.perks.length ? `<div class="mkown"><span class="k">Your perks</span>${P.perks.map(k => `<span class="perkchip" title="${esc(S.PERKS[k].text)}">${esc(S.PERKS[k].name)}</span>`).join('')}</div>` : '';
     el.innerHTML = `<div class="slate mk" role="dialog" aria-label="Perk market">${hqHead(P, 'Perk market')}
-      <p>Buy up to ${S.PERKS_PER_AGE} perks in each Age; each one lasts the whole match. A slot not used before your next Age-up is lost. Prices rise with each Age.${cheap}</p>
-      <div class="mkslots"><span class="pips">${pips}</span><b>${left ? `${left} of ${S.PERKS_PER_AGE} left in Age ${P.age}` : `Both perks of Age ${P.age} bought`}</b>${left || P.age >= S.MAX_AGE ? '' : '<span>· the next two come with the next Age</span>'}<span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <p>Each Age opens ${S.PERKS_PER_AGE} more perks to buy; each one lasts the whole match. A slot you leave open is kept for later Ages. Prices rise with each Age.${cheap}</p>
+      <div class="mkslots"><span class="pips">${pips}</span><b>${left ? `${left} of ${all} left by Age ${P.age}` : `All ${all} perks of Age ${P.age} bought`}</b>${left || P.age >= S.MAX_AGE ? '' : '<span>· two more come with the next Age</span>'}<span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
       <div class="mktabs" role="tablist">${S.PERK_TAGS.map(([t, n], i) => `<button class="mkt" data-mktab="${t}" role="tab" title="${esc(n)} · key ${i + 1}">${esc(n)}<span class="n"></span></button>`).join('')}</div>
       <div class="pg mkg">${S.PERK_KEYS.map(k => `<button class="card mkc" data-buyperk="${k}"><b>${esc(S.PERKS[k].name)}</b><small>${esc(mkText(k, P))}</small><span class="mkp"><span class="c"></span><i></i></span></button>`).join('')}</div>
       ${owned}<small class="mute">P opens and closes the market · 1-5 pick a tab · H the unit shop · C hero upgrades · the battle keeps running.</small></div>`;
@@ -1044,7 +1044,7 @@ function hud() {
   marketTick();
   renderBuildBar();
   const P = g.mode === 'match' && g.players[MEP];
-  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from their panels · two new perks and new hero upgrades at your HQ'); lastAge = P.age; renderBuildBar(true); }
+  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from their panels · two more perks and new hero upgrades at your HQ'); lastAge = P.age; renderBuildBar(true); }
 }
 let bannerT = 0;
 function banner(t, sub, note, ms) { const b = $('banner'); b.innerHTML = `${esc(t)}<small>${esc(sub || '')}</small>${note ? `<p>${esc(note)}</p>` : ''}`; b.classList.add('show'); clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('show'), ms || 3200); }
@@ -1398,7 +1398,7 @@ function bDesc(d) {
   if (d.weapons) { const w = d.weapons[0]; return `${d.fort ? 'Fortress, ' + d.hp + ' HP, ' + d.weapons.length + ' weapons. ' : d.arty ? 'Artillery, fires at anything your side can see. Accurate near home: hits 90% in your quarter of the map, 70% out to the middle, 40% past it. ' : ''}${S.TYPES[w.type]}, pen ${w.pen}, range ${w.range}${w.airOnly ? '. Shoots aircraft only.' : w.air ? '. Hits ground and air.' : '. Ground only.'}`; }
   if (d.cat === 'wall') return `Blocks enemy ground units until destroyed. ${d.hp} HP, armor ${d.armor}. Aircraft fly over it.`;
   if (d.mine) return `Hidden. ${S.TYPES[d.mine.type]} blast, pen ${d.mine.pen}. Ignores aircraft.`;
-  if (d.family) { const sp = S.SUPPORT[d.family]; return `${sp.desc} (${sp.upText.replace(/^(Defenses|Ships and submarines): /, '')} per level).${d.coast ? ' Only on a map with a sea.' : ''} Adopt doctrines. Each Age of the building opens ${S.SUP_LV_AGE} more levels and ${S.SUP_DOC_AGE} more doctrines. Two buildings of the same kind do not add up: the best one counts. Different kinds do add up.`; }
+  if (d.family) { const sp = S.SUPPORT[d.family]; return `${sp.desc} (${sp.upText.replace(/^(Defenses|Ships and submarines): /, '')} per level).${d.coast ? ' Only on a map with a sea.' : ''} Adopt doctrines: ${docEach(d.family)}. Each Age of the building also opens ${S.SUP_LV_AGE} more levels. Two buildings of the same kind do not add up: the best one counts. Different kinds do add up.`; }
   if (d.supply) return `+${d.supply} ${d.age <= 2 ? 'Manpower' : 'Energy'}`;
   if (d.income) return `+${d.income} Material/s. At most ${S.MAX_INCOME} Material buildings.`;
   return d.info || '';
@@ -1489,12 +1489,12 @@ function renderMenu() {
       if (d.cat === 'strike') h += orderBlock([b]);
       if (d.faith) h += faithPanel(b, P, mm); // temple: the religion and its tenets
       if (d.family) {
-        // the doctrines on offer, oldest Age first; a side adopts SUP_DOC_AGE per Age of the building, across all its buildings of this kind
+        // the doctrines on offer, oldest Age first; a side may adopt all its building's Age has opened (docCap), across all its buildings of this kind
         const sp = S.SUPPORT[d.family], sc = S.specCost(b), avail = S.specsOf(b).sort((i, j) => (sp.specs[i].minAge || 1) - (sp.specs[j].minAge || 1) || i - j);
         const next = sp.specs.filter(x => x.minAge === b.age + 1).length, held = S.famPicks(g, b), cap = Math.min(S.docCap(b), sp.specs.length), room = S.docRoom(g, b);
         const nm = x => esc(x.names[b.age - 1]), sub = x => `<small>${x.minAge === b.age && b.age > 1 ? '<span class="dnew">NEW</span> ' : ''}<span class="dtag dt-${x.tag.toLowerCase()}">${esc(x.tag)}</span> ${esc(x.text)}</small>`;
-        h += `<div class="mc">Doctrines ${held.length} of ${cap} for Age ${b.age} · ${S.SUP_DOC_AGE} more each Age · each costs more than the last${next ? ` · Age ${b.age + 1} brings ${next} new` : ''}</div>` +
-          (!room && held.length < sp.specs.length ? `<small class="mute">This Age's doctrines are chosen. ${P.age > b.age ? `Upgrade it to Age ${b.age + 1} above` : `Once you reach Age ${b.age + 1}, upgrade it to that Age`} to adopt ${S.SUP_DOC_AGE} more.</small>` : '') + '<div class="docs">' +
+        h += `<div class="mc">Doctrines ${held.length} of ${cap} for Age ${b.age} · each costs more than the last${next ? ` · Age ${b.age + 1} brings ${next} new` : ''}</div>` +
+          (!room && held.length < sp.specs.length ? `<small class="mute">Every doctrine of Age ${b.age} is adopted. ${P.age > b.age ? `Upgrade it to Age ${b.age + 1} above` : `Once you reach Age ${b.age + 1}, upgrade it to that Age`} for its ${next} new ones.</small>` : '') + '<div class="docs">' +
           avail.map(i => { const x = sp.specs[i]; return b.picks.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span>${sub(x)}</div>`
             : held.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span><small>Adopted at your ${esc(g.buildings.find(o => o.alive && o.pl === b.pl && o.def.family === d.family && o.picks.includes(i)).def.name)}</small></div>`
             : `<button class="mi" data-spec="${i}" ${mm < sc || !room ? 'disabled' : ''}><span class="n">${nm(x)} <span class="c">${sc}</span></span>${sub(x)}</button>`; }).join('') + '</div><small class="mute">Two buildings of the same kind do not add up: the best one counts, and a doctrine is adopted once per kind. Different kinds of support building do add up.</small>';
@@ -1517,11 +1517,12 @@ function hqRows(P, mm) {
     + perkRow(P, mm)
     + `<button class="mi hqb${can ? ' hot' : ''}" data-hqwin="heroes"><span class="n">Hero upgrades <span class="c">${can ? can + ' to buy' : have ? have + ' bought' : ''}</span></span><small>Stats, aura buffs and talents for your commander and champion${have ? ` · ${have} bought` : ''}. <span class="kbd">C</span></small></button>`;
 }
-// The HQ's perk market (GEP 2026-12-18): up to two perks bought each Age; the button opens the market (P does too).
+// The HQ's perk market (GEP 2026-12-18): two more perks to buy each Age, a slot left open kept for later (GEP 2026-12-21); the
+// button opens the market (P does too).
 function perkRow(P, mm) {
   const left = S.perkSlots(g, MEP), on = S.PERK_KEYS.filter(k => !S.canBuyPerk(g, MEP, k) || S.canBuyPerk(g, MEP, k) === 'Not enough Material');
   const lo = on.length ? Math.min(...on.map(k => S.perkPrice(g, MEP, k))) : null, poor = left && lo != null && mm < lo;
-  const sub = !left ? `Both perks of Age ${P.age} are bought.${P.age < S.MAX_AGE ? ' Two more come with the next Age.' : ''}` : `${left} of ${S.PERKS_PER_AGE} left to buy in Age ${P.age}; a slot not used before the next Age-up is lost.`;
+  const sub = !left ? `All ${S.PERKS_PER_AGE * P.age} perks of Age ${P.age} are bought.${P.age < S.MAX_AGE ? ' Two more come with the next Age.' : ''}` : `${left} of ${S.PERKS_PER_AGE * P.age} left to buy by Age ${P.age}; a slot left open is kept for later Ages.`;
   return `<button class="mi mkb${left && !poor ? ' hot' : ''}" data-market><span class="n">Perk market <span class="c">${left ? (lo == null ? '' : lo > 0 ? 'from ' + nfmt(lo) : 'Free') : 'done'}</span></span><small>${P.perks.length} owned. ${sub} <span class="kbd">P</span></small></button>`;
 }
 // Selling sits in its own footer, apart from upgrades, and takes a second press to confirm.
@@ -1540,7 +1541,7 @@ function refitRow(b, mm) {
   const nk = S.refitKey(g, b), P = g.players[MEP];
   if (!nk) return '';
   const c = S.refitCost(g, b), nd = S.BUILDINGS[nk], gap = P.age - b.age;
-  return `<button class="mi age" data-refit ${mm < c ? 'disabled' : ''}><span class="n">Upgrade to Age ${nd.age}: ${esc(nd.name)} <span class="c">${c}</span></span><small>${esc(refitWhat(b, nk))}${b.def.cat === 'support' ? `, opens levels up to ${Math.min(S.MAX_LEVEL, S.SUP_LV_AGE * nd.age)}${b.def.family ? ` and ${S.SUP_DOC_AGE * (nd.age - b.age)} more doctrines` : ''}` : ''}. Keeps its level${b.picks && b.picks.length ? ' and doctrines' : ''}. ${workNote(S.refitTime(b, nk))} Until then it fights as an Age ${b.age} building: ${gap > 1 ? gap + ' Ages' : 'an Age'} behind, its attacks do ${Math.round(Math.pow(0.6, gap) * 100)}% damage to Age ${P.age} targets.</small></button>`;
+  return `<button class="mi age" data-refit ${mm < c ? 'disabled' : ''}><span class="n">Upgrade to Age ${nd.age}: ${esc(nd.name)} <span class="c">${c}</span></span><small>${esc(refitWhat(b, nk))}${b.def.cat === 'support' ? `, opens levels up to ${Math.min(S.MAX_LEVEL, S.SUP_LV_AGE * nd.age)}${b.def.family ? ` and ${S.docCap({ def: nd, age: nd.age }) - S.docCap(b)} more doctrines` : ''}` : ''}. Keeps its level${b.picks && b.picks.length ? ' and doctrines' : ''}. ${workNote(S.refitTime(b, nk))} Until then it fights as an Age ${b.age} building: ${gap > 1 ? gap + ' Ages' : 'an Age'} behind, its attacks do ${Math.round(Math.pow(0.6, gap) * 100)}% damage to Age ${P.age} targets.</small></button>`;
 }
 // Upgrade times (GEP 2026-12-21): a level or an Age refit takes a short while; the building works on as it was meanwhile.
 const workSecs = T => Math.max(1, Math.round(T / (1 + (g.players[MEP] ? g.players[MEP].mods.build : 0)))); // faster with the building-speed doctrines and perks, as the sim counts it
@@ -1786,6 +1787,13 @@ const TIP = { btn: null, ctrl: false, x: -1, y: -1, h: '', off: null, pend: null
 const nf = v => { const a = Math.abs(v); return a >= 100 ? Math.round(v).toLocaleString('en-US') : a >= 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v * 100) / 100); };
 const nrg = age => age <= 2 ? 'Manpower' : 'Energy'; // muskets and pikes still march on Manpower
 const sentence = t => { t = String(t || '').trim(); return t && !/[.!?]$/.test(t) ? t + '.' : t; };
+// How a kind of support building opens its doctrines (GEP 2026-12-21: split evenly between the Ages, all of them by Age 5):
+// "3 new doctrines each Age, all 15 by Age 5"; the defense school "4 new doctrines each Age (5 in Age 5), all 21 by Age 5".
+function docEach(fam) {
+  const per = []; for (let a = 1; a <= S.MAX_AGE; a++) per.push(S.docsNew(fam, a));
+  const n = per[0], odd = per.map((v, i) => v !== n ? `${v} in Age ${i + 1}` : '').filter(Boolean);
+  return `${n} new doctrines each Age${odd.length ? ` (${odd.join(', ')})` : ''}, all ${S.SUPPORT[fam].specs.length} by Age ${S.MAX_AGE}`;
+}
 const TYPE_ROLE = { blade: 'Best against unarmored soldiers and riders.', pierce: 'Best against soldiers and riders; armor stops it.', blast: 'Best against soldiers in the open and buildings.',
   pen: 'Best against tanks and vehicles.', energy: 'Hurts every kind of target.', aa: 'Best against aircraft.' };
 // Ranged or melee, and what it can hit (GEP 2026-12-19: "on the simple tooltip make sure to say if it's ranged or not and what
@@ -1875,7 +1883,7 @@ function tipWhat(d) {
   }
   if (d.cat === 'wall') return 'Blocks the lane: enemy ground units must break through it before they reach your base. Aircraft fly over it.';
   if (d.mine) return 'Hidden in the lane, it blows up under the first enemy ground units that cross it. Placed in the lane at once. Aircraft are safe from it.';
-  if (d.family) return `${sentence(S.SUPPORT[d.family].desc)} Upgrades add more, and you can adopt doctrines here; every Age brings new ones. Its upgrades open evenly: each Age allows ${S.SUP_LV_AGE} more levels and ${S.SUP_DOC_AGE} more doctrines.${d.coast ? ' Built on land, on a map with a sea.' : ''}`;
+  if (d.family) return `${sentence(S.SUPPORT[d.family].desc)} Upgrades add more, and you can adopt doctrines here; every Age brings new ones. Its upgrades open evenly: ${S.SUP_LV_AGE} more levels and ${docEach(d.family)}.${d.coast ? ' Built on land, on a map with a sea.' : ''}`;
   if (d.supply) return `Adds ${d.supply} ${nrg(d.age)}. Every building except these, your HQ and walls draws ${nrg(d.age)}; without enough of it units take longer to arrive, strikes and spies come later and shields recharge slower.`;
   if (d.income) return `Produces ${d.income} Material per second. You can have at most ${S.MAX_INCOME} Material buildings.`;
   return sentence(d.info);
@@ -1983,7 +1991,7 @@ function tipMore(k) { // [under the icon, right column]
   if (d.family) {
     const sp = S.SUPPORT[d.family], docs = sp.specs.filter(x => (x.minAge || 1) <= d.age && x.names[d.age - 1]).sort((a, b) => (a.minAge || 1) - (b.minAge || 1)); // oldest Age first (stable)
     h += sec(`Doctrines in Age ${d.age}`, `<div class="tt-docs">${docs.map(x => `<div><span class="dtag dt-${x.tag.toLowerCase()}">${esc(x.tag)}</span> <b>${esc(x.names[d.age - 1])}</b> <small>${esc(x.text)}</small></div>`).join('')}</div>` +
-      `<p class="mute">Adopt ${S.SUP_DOC_AGE} per Age: up to ${Math.min(S.docCap(fake), sp.specs.length)} of this kind with an Age ${d.age} building. The first costs <b class="c">${S.specCost(fake)}</b>, each next one 50% more. The same kind of support building never stacks: the best one counts. Different kinds add up.</p>`);
+      `<p class="mute">${docEach(d.family)}: an Age ${d.age} building can adopt all ${S.docCap(fake)} it has opened. The first costs <b class="c">${S.specCost(fake)}</b>, each next one 50% more. The same kind of support building never stacks: the best one counts. Different kinds add up.</p>`);
   }
   let lh = '';
   if (!mine) { const uc = S.upgradeCost(fake), ut = S.upgradeText(fake); const lc = S.levelCap(fake); if (uc != null) lh += sec(`Upgrades · ${lc < S.MAX_LEVEL ? `level ${lc} in Age ${d.age}` : S.MAX_LEVEL + ' levels'}`, `<p>Level 2 costs <b class="c">${uc}</b>, each level after it 40% more.${lc < S.MAX_LEVEL ? ` Support buildings open ${S.SUP_LV_AGE} levels per Age, up to ${S.MAX_LEVEL} in Age ${S.MAX_AGE}.` : ''}${ut ? ` Next level: ${esc(ut)}.` : ''}</p>`); }
@@ -2545,10 +2553,10 @@ function tmTimers(P) {
       tip: `${eraOf(P.age + 1, P)}: ${cost} Material. ${gap <= 0 ? 'Click your HQ to advance.' : `${Math.ceil(gap)} more; about ${tmClock(gap / Math.max(0.01, inc))} at your income if you spend nothing.`}` }));
   }
   // a perk offer still open while the battle runs (the first one holds the battle and has its own screen)
-  // perks still to buy in this Age (the HQ's perk market; a slot not used before the next Age-up is lost)
+  // perks still to buy (the HQ's perk market: two more each Age, a slot left open is kept)
   const pl = S.perkSlots(g, MEP);
   for (const k of S.HERO_KINDS) { const t = S.heroTraining(g, MEP, k); if (t) out.push(tmRow({ k: `${heroSym(k)} ${S.HERO_NAME[k]}`, v: tmClock(t.left), f: 1 - t.left / t.T, cls: 'age on', open: 'units', tip: `${S.UNITS[t.key].name} is training at your HQ. Click (or press H) to open the unit shop` })); } // heroes training at the HQ (GEP 2026-12-21)
-  if (pl > 0) out.push(tmRow({ k: 'Perks to buy', v: `${pl}<small>/${S.PERKS_PER_AGE}</small>`, f: 1 - pl / S.PERKS_PER_AGE, cls: 'perk', open: 'perks', tip: `You can buy ${pl} more ${pl === 1 ? 'perk' : 'perks'} in Age ${P.age}. Click (or press P) to open the perk market` }));
+  if (pl > 0) out.push(tmRow({ k: 'Perks to buy', v: `${pl}<small>/${S.PERKS_PER_AGE * P.age}</small>`, f: 1 - pl / (S.PERKS_PER_AGE * P.age), cls: 'perk', open: 'perks', tip: `You can buy ${pl} more ${pl === 1 ? 'perk' : 'perks'} (a slot left open is kept for later Ages). Click (or press P) to open the perk market` }));
   return out;
 }
 function tmStats(P) {

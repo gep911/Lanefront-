@@ -663,7 +663,9 @@ Object.assign(BUILDINGS, LINE_WORKS);
 // Buffs never stack across buildings of the same kind: each stat takes that kind's best building (penalties still apply), GEP
 // round 11. Different kinds (armory, drill, treasury, bastion) add up, GEP 2026-12-15.
 // Each Age unlocks extra doctrines (minAge) that fit its technology, so every family offers several playstyles (GEP round 13).
-// Each kind has 15 doctrines and its upgrades open in equal fifths, one per Age (GEP 2026-12-19): see SUP_LV_AGE below.
+// Each kind has 15 doctrines (the defense school 21) and its upgrades open in equal fifths, one per Age (GEP 2026-12-19), every
+// doctrine adoptable by Age 5 (GEP 2026-12-21): see SUP_LV_AGE below. minAge spreads them: 3 new ones each Age (the defense
+// school 4, and 5 in Age 5), each Age's set spread over the unit kinds it fields.
 // No kind of unit is left behind (GEP 2026-12-21 "make sure a specific is not over, or under upgraded"; "increase the options
 // for the rest"): infantry, riders, vehicles and tanks get doctrines of their own as strong as the aircraft ones, one more each
 // Age a kind fights in, and melee units take range bonuses as damage (modsFor). Artillery units take their class's doctrines
@@ -680,16 +682,16 @@ Object.assign(BUILDINGS, LINE_WORKS);
 const SUPPORT = {
   armory: { base: { dmg: 0.10 }, upgrade: { dmg: 0.05 }, desc: '+10% damage for all units', upText: '+5% damage for all units',
     specs: [
-      { names: ['Weaponsmith', 'Rifling works', 'Ballistics lab', 'Munitions lab', 'Lance-wright'], tag: 'Army', fx: { pen: 0.3 }, text: '+30% penetration for all weapons' },
+      { minAge: 4, names: [null, null, null, 'Munitions lab', 'Lance-wright'], tag: 'Army', fx: { pen: 0.3 }, text: '+30% penetration for all weapons' },
       { names: ['Armorer', 'Cuirass makers', 'Armor plating', 'Composite armor', 'Sanctified plate'], tag: 'Army', fx: { armor: 0.25, hp: 0.1 }, text: '+25% armor and +10% HP for new units' },
-      { names: ['Fletcher', 'Lens grinders', 'Optics shop', 'Targeting systems', 'Oracle choir'], tag: 'Army', fx: { range: 0.15 }, text: '+15% range for ranged units (melee units: +15% damage)' },
-      { names: ['Quick loaders', 'Paper cartridges', 'Autoloaders', 'Fire-control computers', 'Litany cadence'], tag: 'Army', fx: { rof: 0.15 }, text: '+15% fire rate for new units' },
-      { names: ['Sappers', 'Petardiers', 'Demolition charges', 'Bunker busters', 'Breach relics'], tag: 'Siege', fx: { siege: 0.3 }, text: 'Units deal +30% damage to buildings' },
+      { minAge: 4, names: [null, null, null, 'Targeting systems', 'Oracle choir'], tag: 'Army', fx: { range: 0.15 }, text: '+15% range for ranged units (melee units: +15% damage)' },
+      { minAge: 2, names: [null, 'Paper cartridges', 'Autoloaders', 'Fire-control computers', 'Litany cadence'], tag: 'Army', fx: { rof: 0.15 }, text: '+15% fire rate for new units' },
+      { minAge: 5, names: [null, null, null, null, 'Breach relics'], tag: 'Siege', fx: { siege: 0.3 }, text: 'Units deal +30% damage to buildings' },
       { minAge: 2, names: [null, 'Envelope makers', 'Aero engines', 'Avionics', 'Seraphic wings'], tag: 'Air', fx: { cls: ['air'], dmg: 0.25, hp: 0.15 }, text: 'Aircraft: +25% damage, +15% HP' },
       { names: ['Barding smiths', 'Remount depot', 'Tank arsenal', 'Armor depot', 'Ossuary forge'], tag: 'Armor', fx: { cls: ['cav', 'veh', 'arm'], dmg: 0.2, armor: 0.2 }, text: 'Cavalry, vehicles and tanks: +20% damage, +20% armor' },
       // Age 2+: guns, engines and shells (Gunpowder names first)
       { minAge: 2, names: [null, 'Gunner\'s quadrants', 'Forward observers', 'Counter-battery radar', 'Seer-guided shells'], tag: 'Artillery', fx: { cls: ['arty'], range: 0.15 }, text: 'Artillery units: +15% range' },
-      { minAge: 2, names: [null, 'Rolling mills', 'Heavy armor works', 'Composite armor lab', 'Hallowed plating'], tag: 'Armor', fx: { cls: ['veh', 'arm'], armor: 0.25, hp: 0.25 }, text: 'Vehicles and tanks: +25% armor, +25% HP' },
+      { minAge: 3, names: [null, null, 'Heavy armor works', 'Composite armor lab', 'Hallowed plating'], tag: 'Armor', fx: { cls: ['veh', 'arm'], armor: 0.25, hp: 0.25 }, text: 'Vehicles and tanks: +25% armor, +25% HP' },
       { minAge: 4, names: [null, null, null, 'Guided munitions', 'Psalm-guided munitions'], tag: 'Artillery', fx: { cls: ['arty'], dmg: 0.1 }, text: 'Artillery units: +10% damage' },
       { minAge: 3, names: [null, null, 'Self-sealing tanks', 'Stealth coatings', 'Shroud veils'], tag: 'Air', fx: { cls: ['air'], hp: 0.25, armor: 0.2 }, text: 'Aircraft: +25% HP, +20% armor' },
       { minAge: 5, names: [null, null, null, null, 'Martyr lances'], tag: 'Infantry', fx: { cls: ['inf', 'hinf'], dmg: 0.3, rof: 0.1 }, text: 'Infantry: +30% damage, +10% fire rate' },
@@ -702,14 +704,14 @@ const SUPPORT = {
     ] },
   drill: { base: { rate: 0.10 }, upgrade: { rate: 0.05 }, desc: '+10% spawn speed', upText: '+5% spawn speed',
     specs: [
-      { names: ['Levy', 'Press gangs', 'Conscription', 'Rapid deployment', 'Mass oath'], tag: 'Army', fx: { rate: 0.25, hp: -0.1 }, text: '+25% spawn speed, -10% HP' },
+      { minAge: 3, names: [null, null, 'Conscription', 'Rapid deployment', 'Mass oath'], tag: 'Army', fx: { rate: 0.25, hp: -0.1 }, text: '+25% spawn speed, -10% HP' },
       { names: ['Veterans', 'Old guard', 'Elite training', 'Special forces', 'Ascended'], tag: 'Army', fx: { hp: 0.15, dmg: 0.05 }, text: '+15% HP and +5% damage for new units' },
       { names: ['Cavalry school', 'Riding academy', 'Armored school', 'Aviation school', 'Engine sanctum'], tag: 'Armor', fx: { cls: ['cav', 'veh', 'arm', 'air'], dmg: 0.2, hp: 0.2 }, text: '+20% damage and HP for cavalry, vehicles, armor and aircraft' },
       { names: ['Shield wall', 'Line drill', 'Infantry school', 'Ranger course', 'Oath of iron'], tag: 'Infantry', fx: { cls: ['inf', 'hinf'], dmg: 0.2, hp: 0.2 }, text: 'Infantry: +20% HP, +20% damage' },
-      { names: ['Forced march', 'Military roads', 'Motor pool', 'Rapid transit', 'Pilgrim roads'], tag: 'Army', fx: { speed: 0.15 }, text: '+15% movement speed for new units' },
-      { names: ['Barber-surgeons', 'Ambulance wagons', 'Field hospital', 'Combat medics', 'Rite of mending'], tag: 'Army', fx: { regen: 0.008 }, text: 'Units heal 0.8% of their HP per second' },
-      { names: ['Master builders', 'Labour gangs', 'Construction corps', 'Prefab works', 'Fabricator rites'], tag: 'Logistics', fx: { build: 0.35 }, text: 'Buildings are built 35% faster' },
-      { names: ['Repair crews', 'Artificers', 'Field engineers', 'Damage control', 'Cog-thrall menders'], tag: 'Logistics', fx: { repair: 0.003 }, text: 'Buildings (not the HQ) repair 0.3% HP per second' },
+      { minAge: 4, names: [null, null, null, 'Rapid transit', 'Pilgrim roads'], tag: 'Army', fx: { speed: 0.15 }, text: '+15% movement speed for new units' },
+      { minAge: 3, names: [null, null, 'Field hospital', 'Combat medics', 'Rite of mending'], tag: 'Army', fx: { regen: 0.008 }, text: 'Units heal 0.8% of their HP per second' },
+      { minAge: 5, names: [null, null, null, null, 'Fabricator rites'], tag: 'Logistics', fx: { build: 0.35 }, text: 'Buildings are built 35% faster' },
+      { minAge: 5, names: [null, null, null, null, 'Cog-thrall menders'], tag: 'Logistics', fx: { repair: 0.003 }, text: 'Buildings (not the HQ) repair 0.3% HP per second' },
       { minAge: 2, names: [null, 'Flying columns', 'Blitz doctrine', 'Maneuver warfare', 'Crusade doctrine'], tag: 'Armor', fx: { cls: ['cav', 'veh', 'arm'], speed: 0.3, dmg: 0.2 }, text: 'Cavalry, vehicles and tanks: +30% speed, +20% damage' },
       { minAge: 2, names: [null, 'Aeronaut school', 'Flight school', 'Top-gun program', 'Seraph novitiate'], tag: 'Air', fx: { cls: ['air'], rof: 0.2, speed: 0.15 }, text: 'Aircraft: +20% fire rate, +15% speed' },
       { minAge: 4, names: [null, null, null, 'Fire mission drills', 'Cannon litanies'], tag: 'Artillery', fx: { cls: ['arty'], rof: 0.1 }, text: 'Artillery units: +10% fire rate' },
@@ -722,13 +724,13 @@ const SUPPORT = {
   treasury: { base: { income: 0.10 }, upgrade: { income: 0.05 }, desc: '+10% Material income', upText: '+5% Material income',
     specs: [
       { names: ['Tax collectors', 'Excise men', 'Revenue service', 'Fiscal analytics', 'Tithe-takers'], tag: 'Economy', fx: { income: 0.2 }, text: '+20% Material income' },
-      { names: ['Granaries', 'Magazines', 'Fuel depots', 'Power grid', 'Reactor shrines'], tag: 'Logistics', fx: { supply: 0.3 }, text: '+30% Manpower/Energy supply' },
-      { names: ['Plunderers', 'Prize courts', 'Salvage teams', 'Battlefield recovery', 'Relic hunters'], tag: 'Economy', fx: { bounty: 0.15 }, text: 'Kills pay 25% of the victim\'s cost instead of 10%' },
-      { names: ['Guild charters', 'Manufactories', 'Mass production', 'Industrial robotics', 'Forge litanies'], tag: 'Economy', fx: { upCost: 0.15 }, text: 'Upgrades cost 15% less' },
+      { minAge: 3, names: [null, null, 'Fuel depots', 'Power grid', 'Reactor shrines'], tag: 'Logistics', fx: { supply: 0.3 }, text: '+30% Manpower/Energy supply' },
+      { minAge: 3, names: [null, null, 'Salvage teams', 'Battlefield recovery', 'Relic hunters'], tag: 'Economy', fx: { bounty: 0.15 }, text: 'Kills pay 25% of the victim\'s cost instead of 10%' },
+      { minAge: 2, names: [null, 'Manufactories', 'Mass production', 'Industrial robotics', 'Forge litanies'], tag: 'Economy', fx: { upCost: 0.15 }, text: 'Upgrades cost 15% less' },
       { names: ['Royal treasury', 'Crown bank', 'War bonds', 'Sovereign fund', 'Holy exchequer'], tag: 'Economy', fx: { ageCost: 0.15 }, text: 'The next Age costs 15% less' },
-      { names: ['Moneylenders', 'Joint-stock banks', 'Savings banks', 'Investment funds', 'Vault of ages'], tag: 'Economy', fx: { interest: 0.004 }, text: 'Banked Material earns 0.4% per second (up to 2/s per Age)' },
+      { minAge: 4, names: [null, null, null, 'Investment funds', 'Vault of ages'], tag: 'Economy', fx: { interest: 0.004 }, text: 'Banked Material earns 0.4% per second (up to 2/s per Age)' },
       { names: ['Merchant road', 'Canal network', 'Rail network', 'Global trade', 'Pilgrim trade'], tag: 'Economy', fx: { trade: 1.5 }, text: '+1.5 Material/s per Age' },
-      { names: ['Scrap dealers', 'Rag-and-bone men', 'Recycling', 'Asset recovery', 'Reclamation rites'], tag: 'Economy', fx: { refund: 0.3 }, text: 'Selling refunds 80% instead of 50%' },
+      { minAge: 5, names: [null, null, null, null, 'Reclamation rites'], tag: 'Economy', fx: { refund: 0.3 }, text: 'Selling refunds 80% instead of 50%' },
       { minAge: 2, names: [null, 'Division of labour', 'Assembly lines', 'Automated factories', 'Fabricator choirs'], tag: 'Logistics', fx: { build: 0.3, upCost: 0.1 }, text: 'Buildings are built 30% faster, upgrades cost 10% less' },
       { minAge: 2, names: [null, 'Victualling board', 'Ration boards', 'Supply chain', 'Penance rations'], tag: 'Logistics', fx: { supply: 0.2, rate: 0.08 }, text: '+20% supply, +8% spawn speed' },
       { minAge: 4, names: [null, null, null, 'Automated mining', 'Deep-core mining'], tag: 'Economy', fx: { income: 0.3 }, text: '+30% Material income' },
@@ -742,12 +744,12 @@ const SUPPORT = {
     specs: [
       { names: ['Stonemasons', 'Rampart builders', 'Reinforced concrete', 'Composite revetments', 'Blessed masonry'], tag: 'Defense', fx: { defHp: 0.3 }, text: 'Defenses and walls: +30% HP' },
       { names: ['Engine-wrights', 'Master gunners', 'Gun-laying school', 'Fire-control network', 'Choir of wrath'], tag: 'Defense', fx: { defDmg: 0.25 }, text: 'Defenses: +25% damage' },
-      { names: ['Watch captains', 'Spyglass watch', 'Rangefinders', 'Radar fire control', 'Starsight wards'], tag: 'Defense', fx: { defRange: 0.15 }, text: 'Defenses and the HQ: +15% range' },
+      { minAge: 2, names: [null, 'Spyglass watch', 'Rangefinders', 'Radar fire control', 'Starsight wards'], tag: 'Defense', fx: { defRange: 0.15 }, text: 'Defenses and the HQ: +15% range' },
       { names: ['Ready quivers', 'Cartridge boxes', 'Ready racks', 'Belt-fed mounts', 'Litany drums'], tag: 'Defense', fx: { defRof: 0.2 }, text: 'Defenses and the HQ: +20% fire rate' },
-      { names: ['Iron banding', 'Gabion crews', 'Sandbag crews', 'Reactive armor', 'Warded stone'], tag: 'Defense', fx: { defArmor: 0.3 }, text: 'Defenses and walls: +30% armor' },
-      { names: ['Wall wardens', 'Garrison masons', 'Pioneer squads', 'Hardpoint crews', 'Mason-thralls'], tag: 'Defense', fx: { repair: 0.004 }, text: 'Buildings (not the HQ) repair 0.4% HP per second' },
+      { minAge: 3, names: [null, null, 'Sandbag crews', 'Reactive armor', 'Warded stone'], tag: 'Defense', fx: { defArmor: 0.3 }, text: 'Defenses and walls: +30% armor' },
+      { minAge: 4, names: [null, null, null, 'Hardpoint crews', 'Mason-thralls'], tag: 'Defense', fx: { repair: 0.004 }, text: 'Buildings (not the HQ) repair 0.4% HP per second' },
       { names: ['Spike crews', 'Powder miners', 'Minelayers', 'Smart fuzes', 'Hex-mines'], tag: 'Defense', fx: { mineDmg: 0.4 }, text: 'Mines: +40% damage' },
-      { names: ['Keep garrison', 'Fort garrison', 'HQ bunkering', 'Hardened command', 'Citadel wards'], tag: 'Defense', fx: { hqHp: 0.25 }, text: 'HQ: +25% HP' },
+      { minAge: 2, names: [null, 'Fort garrison', 'HQ bunkering', 'Hardened command', 'Citadel wards'], tag: 'Defense', fx: { hqHp: 0.25 }, text: 'HQ: +25% HP' },
       { minAge: 2, names: [null, 'Skyward gunnery', 'Flak doctrine', 'Integrated air defense', 'Seraphic wards'], tag: 'Air', fx: { defAir: 0.5 }, text: 'Anti-air defenses: +50% damage against aircraft' },
       { minAge: 2, names: [null, 'Trace italienne', 'Bunker lines', 'Hardened lines', 'Bastion lines'], tag: 'Defense', fx: { defHp: 0.2, defArmor: 0.2 }, text: 'Defenses and walls: +20% HP, +20% armor' },
       { minAge: 4, names: [null, null, null, 'Counter-battery fire', 'Wrath-guided batteries'], tag: 'Artillery', fx: { artyRange: 0.2 }, text: 'Artillery defenses: +20% range' },
@@ -758,8 +760,8 @@ const SUPPORT = {
       // Strikes and shields (GEP 2026-12-21: "add options to upgrade the shields and the strike buildings (all of strikes and the
       // massive cannon building) in the building that also upgrades defensive units"). Strikes: the bomber wing, ICBM silo, orbital
       // lance array and Vesper plasma cannon. Shields: the Aegis veil (the Age 5 HQ's own veil too) and missile defense. These come
-      // on top of the kind's 15 (the strike ones from the Age strikes arrive, the veil ones in Age 5): the side still adopts
-      // SUP_DOC_AGE a building Age, so it chooses between them and the defense doctrines.
+      // on top of the kind's 15 (the strike ones from the Age strikes arrive, the veil ones in Age 5), so the defense school opens
+      // 4 doctrines an Age and 5 in Age 5, all 21 by then.
       { minAge: 3, names: [null, null, 'Bomber command', 'Launch readiness', 'Wrath synod'], tag: 'Strike', fx: { strikeRate: 0.15 }, text: 'Strikes (bomber wings, ICBMs, orbital lances, the plasma cannon): launch 15% sooner' },
       { minAge: 3, names: [null, null, 'Blockbuster bombs', 'Enhanced warheads', 'Sunfire reliquaries'], tag: 'Strike', fx: { strikeDmg: 0.2 }, text: 'Strikes: +20% damage (strategic bombers\' bombs too, and the share an HQ takes)' },
       { minAge: 4, names: [null, null, null, 'Penetration aids', 'Phantom choirs'], tag: 'Strike', fx: { strikeEvade: 0.3 }, text: 'Enemy missile defense intercepts your ICBMs 30% less often; strategic bombers +30% HP' },
@@ -770,18 +772,18 @@ const SUPPORT = {
   // Ships (GEP 2026-12-21: "Add a ship support building (similar to the eco etc)"): the fleet's own kind, built on land on a map
   // with a sea (NAVY_B below). Hulls, guns and speed for ships and submarines, the yards, the fishing boats, the support ships,
   // the sea defenses, sonar, the artillery ships' aim, the carriers' decks and the ships' anti-air. Same rules as the others: one
-  // per player, 2 levels and 3 doctrines per Age of the building, and it adds up with the other kinds (the armory's bonuses
+  // per player, 2 levels and 3 new doctrines per Age of the building, and it adds up with the other kinds (the armory's bonuses
   // reach ships too, as they reach aircraft).
   navy: { base: { cls: ['ship', 'sub'], dmg: 0.10 }, upgrade: { cls: ['ship', 'sub'], dmg: 0.04, hp: 0.04 }, desc: 'Ships and submarines: +10% damage', upText: 'Ships and submarines: +4% damage, +4% HP',
     specs: [
       { names: ['Oak hulls', 'Copper sheathing', 'Armor belts', 'Composite hulls', 'Hallowed keels'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], hp: 0.2, armor: 0.15 }, text: 'Ships and submarines: +20% HP, +15% armor' },
       { names: ['Deck crews', 'Gun drill', 'Rangekeepers', 'Combat data systems', 'Broadside litanies'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], rof: 0.15, range: 0.1 }, text: 'Ships and submarines: +15% fire rate, +10% range' },
-      { names: ['Master oarsmen', 'Clipper rigging', 'Turbine engines', 'Gas turbines', 'Tide engines'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], speed: 0.2 }, text: 'Ships and submarines: +20% speed' },
-      { names: ['Master shipwrights', 'Royal dockyards', 'Emergency shipbuilding', 'Modular shipyards', 'Keel-forge rites'], tag: 'Logistics', fx: { seaRate: 0.25 }, text: 'Sea buildings put out their ships 25% faster' },
+      { minAge: 5, names: [null, null, null, null, 'Tide engines'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], speed: 0.2 }, text: 'Ships and submarines: +20% speed' },
+      { minAge: 3, names: [null, null, 'Emergency shipbuilding', 'Modular shipyards', 'Keel-forge rites'], tag: 'Logistics', fx: { seaRate: 0.25 }, text: 'Sea buildings put out their ships 25% faster' },
       { names: ['Fishmongers\' guild', 'Salting houses', 'Cannery fleets', 'Fish-finding sonar', 'Brine tithes'], tag: 'Economy', fx: { fish: 0.3 }, text: 'Fishing boats bring in 30% more Material' },
-      { names: ['Caulkers', 'Ship carpenters', 'Damage control parties', 'Automated damage control', 'Mending psalms'], tag: 'Fleet', fx: { shipRegen: 0.01 }, text: 'Ships and submarines mend 1% of their HP per second' },
-      { names: ['Fleet chaplains', 'Surgeons\' mates', 'Fleet tenders', 'Underway replenishment', 'Choir of the deep'], tag: 'Fleet', fx: { fleet: 0.3 }, text: 'Support ships: their repairs, wards and spur on nearby ships are 30% stronger' },
-      { names: ['Harbor chains', 'Shore batteries', 'Coastal artillery corps', 'Coastal radar net', 'Tide wardens'], tag: 'Defense', fx: { seaDef: 0.3 }, text: 'Sea defenses: +30% damage' },
+      { minAge: 4, names: [null, null, null, 'Automated damage control', 'Mending psalms'], tag: 'Fleet', fx: { shipRegen: 0.01 }, text: 'Ships and submarines mend 1% of their HP per second' },
+      { minAge: 5, names: [null, null, null, null, 'Choir of the deep'], tag: 'Fleet', fx: { fleet: 0.3 }, text: 'Support ships: their repairs, wards and spur on nearby ships are 30% stronger' },
+      { minAge: 2, names: [null, 'Shore batteries', 'Coastal artillery corps', 'Coastal radar net', 'Tide wardens'], tag: 'Defense', fx: { seaDef: 0.3 }, text: 'Sea defenses: +30% damage' },
       // Age 2+: submarines under the surface, guns that lob shells at the coast
       { minAge: 2, names: [null, 'Masthead lookouts', 'Asdic', 'Towed arrays', 'Abyssal choirs'], tag: 'Submarines', fx: { sonar: 0.4 }, text: 'Lookouts and sonar find submarines 40% further off' },
       { minAge: 2, names: [null, 'Bomb-vessel drill', 'Gunfire spotters', 'Drone spotters', 'Lantern spotters'], tag: 'Artillery', fx: { shipAcc: 0.15 }, text: 'Artillery ships: +15% chance to hit at every range' },
@@ -804,11 +806,14 @@ const MOD_KEYS = ['dmg', 'hp', 'rate', 'pen', 'armor', 'range', 'speed', 'rof', 
 const CLS_KEYS = ['dmg', 'hp', 'armor', 'speed', 'range', 'rof'];
 // Upgrades: up to level 10, each level 40% dearer than the last (GEP round 11).
 const MAX_LEVEL = 10, UP_GROWTH = 1.4, MAX_INCOME = 11; // all Material buildings combined (GEP 2026-12-17: 11, was 7)
-// Support buildings (the four doctrine kinds and the temple line) open their upgrades in equal fifths, one per Age (GEP
+// Support buildings (the doctrine kinds and the temple line) open their upgrades in equal fifths, one per Age (GEP
 // 2026-12-19 "each age has equal upgrades"): each Age of the building allows 2 more levels (an Age 1 building stops at level 2,
-// an Age 5 one reaches 10), and each Age of the building lets the side adopt 3 more doctrines of that kind (3 in Age 1, all 15
-// in Age 5). Doctrines count across all of a side's buildings of one kind, so a second building cannot get round the limit.
-const SUP_LV_AGE = 2, SUP_DOC_AGE = 3;
+// an Age 5 one reaches 10). Its doctrines are split evenly between the Ages too, and a side can adopt every one of them by Age 5
+// (GEP 2026-12-21 "The player should be able to acquire all the upgrades from the upgrade buildings by the age 5. Split all
+// option evenly between ages, do not reduce them"): each Age opens the same number of new doctrines (3 of 15; the defense school
+// 4 of its 21, and 5 in Age 5), and a building of that Age can hold all it has opened (docCap). Doctrines count across all of a
+// side's buildings of one kind, so a second building cannot get round the limit.
+const SUP_LV_AGE = 2;
 function levelCap(b) { return b.def.cat === 'support' ? Math.min(MAX_LEVEL, SUP_LV_AGE * b.age) : MAX_LEVEL; }
 // supply: the Manpower/Energy the HQ gives by itself (GEP 2026-12-21: +10 in every Age, was 8/9/10/12/14, as every building
 // but the energy makers and walls now draws some: see DRAW_FREE)
@@ -1717,7 +1722,7 @@ function specialize(s, side, b, i) {
   if (b.picks.includes(i)) return 'Already adopted';
   const fp = famPicks(s, b);
   if (fp.includes(i)) return 'Already adopted at your ' + s.buildings.find(o => o.alive && o.pl === b.pl && o.def.family === b.def.family && o.picks.includes(i)).def.name;
-  if (fp.length >= docCap(b)) return b.age < MAX_AGE ? 'Age ' + (b.age + 1) + ' allows ' + SUP_DOC_AGE + ' more doctrines' : 'Every doctrine is adopted';
+  if (fp.length >= docCap(b)) return b.age < MAX_AGE ? 'Age ' + (b.age + 1) + ' opens ' + docsNew(b.def.family, b.age + 1) + ' more doctrines' : 'Every doctrine is adopted';
   const c = specCost(b);
   if (P.mat < c) return 'Not enough Material';
   P.mat -= c; b.picks.push(i); b.cost += c; b.paid += c; recalc(s, side);
@@ -1730,7 +1735,10 @@ function famPicks(s, b) {
   for (const o of s.buildings) if (o.alive && o.pl === b.pl && o.def.family === b.def.family) for (const i of o.picks) if (!out.includes(i)) out.push(i);
   return out;
 }
-function docCap(b) { return SUP_DOC_AGE * b.age; } // doctrines of its kind a side may hold through a building of this Age
+// The doctrines of a kind that open in one Age (docsNew), and how many a side may hold through a building of this Age: every
+// one its Age has opened, so all of them in Age 5.
+function docsNew(fam, age) { return SUPPORT[fam].specs.filter(x => (x.minAge || 1) === age).length; }
+function docCap(b) { return SUPPORT[b.def.family].specs.filter(x => (x.minAge || 1) <= b.age).length; }
 function docRoom(s, b) { return Math.max(0, docCap(b) - famPicks(s, b).length); } // how many more it may adopt here
 // Doctrines on offer at this building's Age (adopted ones stay listed, and keep working, after an Age-up)
 function specsOf(b) { return SUPPORT[b.def.family].specs.map((x, i) => i).filter(i => (SUPPORT[b.def.family].specs[i].minAge || 1) <= b.age); }
@@ -2188,9 +2196,10 @@ root.LanefrontFaith = { FAITHS, FAITH_COST, FAITH_LV, faithName, faithOffer, fai
 // academy until Age 4, while an Age is left to research); each one can be bought once and lasts the whole match. Its price is the Age 1 price times PERK_AGE_K, which rises with the Age
 // about as income does (an Age-2 player earns some 2-3 times what an Age-1 player does, an Age-5 one 6-8 times), so a perk
 // costs about the same share of a player's means in every Age, and the strongest ones are a bargain when bought early. Up to
-// PERKS_PER_AGE are bought in each Age: a slot not used before the next Age is gone. Plunder costs nothing and pays its
-// Material at once (a slot traded for Material). On a team the base's perks are the team's: whoever presses Buy pays from their
-// own Material, and the two a team may buy each Age are shared.
+// PERKS_PER_AGE more open with each Age, and nothing is lost (GEP 2026-12-21 "if the player has chosen anything in an age, he
+// doesnt lose it, he can choose more on the next age"): a slot not used in its Age waits, so a player in Age 3 may hold 6 perks
+// however few it bought before. Plunder costs nothing and pays its Material at once (a slot traded for Material). Each player
+// buys its own perks (one base each since PR 117).
 const PERKS_PER_AGE = 2, PERK_AGE_K = [0, 1, 2.5, 4, 6, 8];
 // tag: the market's tab. Most effects are doctrine stats (fx, through recalc and modsFor; cls 'champ' = the HQ's champion
 // commanders); the rest are read where they act (income, supply, defHp, defDmg, siege, regen, plunder, and the commander keys
@@ -2235,9 +2244,11 @@ function perkPrice(s, side, k) {
   const P = s.players[side], d = PERKS[k];
   return d ? Math.round(d.price * PERK_AGE_K[P.age] * ((RACES[raceOf(P)] || {}).perkK || 1)) : 0;
 }
-// Perks this player has bought in its current Age, and how many more it may buy before the next one.
+// Perks this player bought in one Age (its current one by default), in all, and how many more it may buy now: PERKS_PER_AGE
+// for each Age it has reached, less every perk it bought.
 function perksBought(P, age) { return (P.perkBuys && P.perkBuys[age == null ? P.age : age]) || 0; }
-function perkSlots(s, side) { const P = s.players[side]; return s.mode === 'match' ? Math.max(0, PERKS_PER_AGE - perksBought(P)) : 0; }
+function perksTotal(P) { return (P.perkBuys || []).reduce((a, v) => a + (v || 0), 0); }
+function perkSlots(s, side) { const P = s.players[side]; return s.mode === 'match' ? Math.max(0, PERKS_PER_AGE * P.age - perksTotal(P)) : 0; }
 // Why this player cannot buy perk k now (null: it can). Material is checked last, so the reason a perk is out of reach
 // stays the same while Material comes in.
 function canBuyPerk(s, side, k) {
@@ -2247,7 +2258,7 @@ function canBuyPerk(s, side, k) {
   if (P.perks.includes(k)) return 'Already yours';
   if ((d.minAge || 1) > P.age) return 'From Age ' + d.minAge;
   if (d.maxAge && P.age > d.maxAge) return 'No Age left to research';
-  if (!perkSlots(s, side)) return PERKS_PER_AGE + ' perks bought in this Age';
+  if (!perkSlots(s, side)) return 'All ' + PERKS_PER_AGE * P.age + ' perks of Age ' + P.age + ' bought';
   if (P.mat < perkPrice(s, side, k)) return 'Not enough Material';
   return null;
 }
@@ -5310,12 +5321,13 @@ function aiPerkVal(s, side, X, k) {
   }
   return 5;
 }
-// Buys the perk worth the most to it (aiPerkVal, with its level's noise) while it has a slot left in this Age. free: only a perk
+// Buys the perk worth the most to it (aiPerkVal, with its level's noise) while it has a slot left (one it could not use in an
+// earlier Age waits, as a player's does). free: only a perk
 // that costs nothing (Plunder), when it is among the best ones for the slots left (Plunder and War economy fill an Age). 1 bought, -1 the best one is a few seconds of income away (it saves for it), 0 not
 // now. Easy buys one perk an Age. An AI seat that shares its base with people leaves the perks to them.
 function aiBuyPerk(s, side, X, free) {
   const { P, L } = X;
-  const left = (L.perks || PERKS_PER_AGE) - perksBought(P);
+  const left = Math.min(perkSlots(s, side), (L.perks || PERKS_PER_AGE) * P.age - perksTotal(P)); // a slot it could not use waits too
   if (left <= 0 || humanOn(s, side)) return 0;
   const vs = [];
   for (const k of PERK_KEYS) {
@@ -5337,8 +5349,12 @@ function aiDoctrine(s, side, X, b) {
   const me = X.me, tot = Object.values(me.cls).reduce((a, v) => a + v, 0) || 1, sh = c => (me.cls[c] || 0) / tot;
   let list;
   if (b.def.family === 'treasury') list = [0, 10, 14, 12, 6, ageAhead(X) ? 4 : -1, 3, 8, 1, 2, 11, 5, 13, 9, 7];
-  else if (b.def.family === 'armory') list = (X.m.stall > 0.3 ? [4] : []).concat(sh('air') > 0.35 ? [5, 10] : [], sh('cav') + sh('veh') > 0.35 ? [6, 8, 12] : [], sh('inf') > 0.4 ? [11, 14, 13] : [], sh('arty') > 0.2 ? [9, 7] : [], [0, 3, 1, 2, 14, 13, 4]);
-  else if (b.def.family === 'drill') list = [1, sh('inf') > 0.4 ? 3 : 2, 11, 14, 5, sh('cav') + sh('veh') > 0.35 ? 8 : 9, 4, 6, 7, 0, 10, 12, 13];
+  // after its main kinds' doctrines and the ones for every unit, those of any kind it fields at all (since 2026-12-21 each Age
+  // opens three, spread over the kinds, so an Age may hold nothing else for it)
+  else if (b.def.family === 'armory') list = (X.m.stall > 0.3 ? [4] : []).concat(sh('air') > 0.35 ? [5, 10] : [], sh('cav') + sh('veh') > 0.35 ? [6, 8, 12] : [], sh('inf') > 0.4 ? [11, 14, 13] : [], sh('arty') > 0.2 ? [9, 7] : [], [0, 3, 1, 2, 14, 13, 4],
+    sh('inf') > 0.1 ? [11] : [], sh('cav') + sh('veh') > 0.1 ? [6, 8, 12] : [], sh('air') > 0.1 ? [5, 10] : [], sh('arty') > 0.1 ? [9, 7] : []);
+  else if (b.def.family === 'drill') list = [1, sh('inf') > 0.4 ? 3 : 2, 11, 14, 5, sh('cav') + sh('veh') > 0.35 ? 8 : 9, 4, 6, 7, 0, 10, 12, 13,
+    sh('inf') > 0.1 ? 3 : -1, sh('cav') + sh('veh') + sh('air') > 0.1 ? 2 : -1, sh('cav') + sh('veh') > 0.1 ? 8 : -1, sh('air') > 0.1 ? 9 : -1];
   else if (b.def.family === 'navy') { // the fleet: what it has at sea first (fishing, submarines, carriers, artillery ships, anti-air, support ships)
     const has = f => me.myB.some(o => o.def.sea && f(o.def, UNITS[o.def.unit])), subs = s.units.some(u => u.alive && u.sub && u.side !== X.P.side && u.det);
     list = [has(d => d.fishing) ? 4 : -1, 0, 1, has((d, U) => U && U.sub) ? 11 : -1, has((d, U) => U && U.carrier) ? 10 : -1, has((d, U) => U && !d.fishing && isArty(U)) ? 9 : -1,
@@ -6312,13 +6328,13 @@ function placeBuilding(s, side, key, x, y) { const b = mkStructure(s, side, key,
 // Fingerprint of this file's source: online, players must all run exactly the same simulation.
 const FINGERPRINT = (() => { const src = String(lanefrontSim); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + (TR && TR.FINGERPRINT ? '.' + TR.FINGERPRINT : '') + (RC ? '.' + RC.FINGERPRINT : ''); })(); // the terrain rules and the races are part of the simulation
 
-const api = { MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PERKS_PER_AGE, PERK_AGE_K, buyPerk, canBuyPerk, perkPrice, perkSlots, perksBought, grantPerk, perkSum, OVERTIME, siegeMult, placeBuilding, WALL0, WALLS, COLS, ROWS, HQ_X, W, H, TOP, BOT, BASE_W, ALT, MAX_UNITS, UNIT_CAPS, unitCap, armyOf, MAX_SLOTS, MAX_AGE, MAX_LEVEL, AGE_TIME, AGES, AGE_K, MATRIX, CLS, TYPES, UNITS, BUILDINGS, STRUCT, SUPPORT,
+const api = { MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PERKS_PER_AGE, PERK_AGE_K, buyPerk, canBuyPerk, perkPrice, perkSlots, perksBought, perksTotal, grantPerk, perkSum, OVERTIME, siegeMult, placeBuilding, WALL0, WALLS, COLS, ROWS, HQ_X, W, H, TOP, BOT, BASE_W, ALT, MAX_UNITS, UNIT_CAPS, unitCap, armyOf, MAX_SLOTS, MAX_AGE, MAX_LEVEL, AGE_TIME, AGES, AGE_K, MATRIX, CLS, TYPES, UNITS, BUILDINGS, STRUCT, SUPPORT,
   icbmPos, VEIL_H, // the view draws the missile's arc and the Aegis veil's dome from these, so a burst on the dome sits on it
   coverR, coverSpot, // the rings missile defense and the Aegis veil guard: the panel and the view show them
   createGame, step, build, canBuild, muster, musterCost, callCommander, canCommand, commanderOf, commanderCost, HQ_OFFER,
   // the HQ's unit shop and hero upgrades (GEP 2026-12-21)
   aaOf, shopKey, heroOf, heroOffer, heroTime, heroTraining, cancelHero, HERO_KINDS, HERO_NAME, HERO_TIME, HERO_UPS, HERO_UP_KEYS, HERO_RANK_K, heroRanks, heroRankAge, heroUpPrice, canHeroUp, buyHeroUp, heroFx,
-  MAX_INCOME, incomeCount, squadOf, supportFx, SPAWN_LV, sell, ageUp, ageUpCost, AGE_COST, refit, refitCost, refitKey, refitMany, upgrade, upgradeCost, upgradeText, upgradeGroup, groupUpgradeCost, levelCap, SUP_LV_AGE, SUP_DOC_AGE, specialize, specCost, specName, specsOf, famPicks, docCap, docRoom, sellValue, modsFor, attOf, rangeOf,
+  MAX_INCOME, incomeCount, squadOf, supportFx, SPAWN_LV, sell, ageUp, ageUpCost, AGE_COST, refit, refitCost, refitKey, refitMany, upgrade, upgradeCost, upgradeText, upgradeGroup, groupUpgradeCost, levelCap, SUP_LV_AGE, specialize, specCost, specName, specsOf, famPicks, docCap, docsNew, docRoom, sellValue, modsFor, attOf, rangeOf,
   upTime, refitTime, upLeft, spyPeriod, abmStats, satTime, // upgrade times (GEP 2026-12-21), and what the activity bars over buildings read
   spawnUnit, buildTime, damage, hitChance, recalc, counterScore, visible, sightOf, setStrikeAim, aimOf, aimZone, strikeCycle, Terrain: TR,
   // online play: teams, wallets, restore after a snapshot, deterministic math, the AI turn

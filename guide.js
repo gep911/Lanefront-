@@ -229,16 +229,16 @@ function tips(S, g, pl, k, mem) {
     add('navy', 27, 'tip', 'Make your ships better',
       `With ${fleetB} sea buildings putting out ships, ${an(name(navK))} (+10% damage for ships and submarines) pays off: its doctrines also mend hulls, speed up the yards, the fishing and the carriers.`, { build: navK });
 
-  // ---- perks: the HQ's perk market sells up to two each Age, and a slot not used before the next Age-up is lost ----
+  // ---- perks: the HQ's perk market opens two more each Age; a slot left open is kept, but perks cost more in each Age ----
   const slots = S.perkSlots ? S.perkSlots(g, pl) : 0;
   if (slots > 0) {
     const shop = S.PERK_KEYS.filter(x => { const e = S.canBuyPerk(g, pl, x); return !e || e === 'Not enough Material'; }).map(x => ({ k: x, c: S.perkPrice(g, pl, x) }));
     const lo = shop.length ? Math.min(...shop.map(o => o.c)) : Infinity, free = shop.find(o => o.c <= 0);
     if (free && age === 1) add('perkFree', 68, 'tip', `Free perk: ${S.PERKS[free.k].name}`,
-      `${S.PERKS[free.k].name} at your HQ's perk market gives ${num(S.PERKS[free.k].plunder * S.AGE_K[age])} Material now. You can buy ${slots} ${plural(slots, 'perk')} in this Age.`, { market: true });
+      `${S.PERKS[free.k].name} at your HQ's perk market gives ${num(S.PERKS[free.k].plunder * S.AGE_K[age])} Material now. You can buy ${slots} ${plural(slots, 'perk')} now.`, { market: true });
     else if (P.research > 0 && mat >= lo) add('perkLast', 64, 'warn', `${slots} ${plural(slots, 'perk')} left to buy in Age ${age}`,
-      `Age ${age + 1} comes in ${Math.ceil(P.research)} s, and a perk not bought by then is lost. The perk market is in your HQ.`, { market: true });
-    else if (mat >= lo && t > 30) add('perks', 48, 'tip', `${slots} ${plural(slots, 'perk')} to buy in Age ${age}`,
+      `Age ${age + 1} comes in ${Math.ceil(P.research)} s, and perks cost ${+(S.PERK_AGE_K[age + 1] / S.PERK_AGE_K[age]).toFixed(1)} times as much there. A slot you leave open is kept. The perk market is in your HQ.`, { market: true });
+    else if (mat >= lo && t > 30) add('perks', 48, 'tip', `${slots} ${plural(slots, 'perk')} to buy`,
       `Perks last the whole match: more health or damage for every unit, more income, stronger defenses. Buy them at your HQ's perk market, from ${num(lo)} Material.`, { market: true });
   }
 
