@@ -1323,7 +1323,10 @@ export async function createView(host, overlay, S, opt = {}) {
       for (let i = beams.length - 1; i >= 0; i--) { const b = beams[i]; b.age += o.fxDt || 0; const k = b.age / b.life; b.m.material.opacity = 0.95 * (1 - k); b.m.scale.x = b.m.scale.z = 9 * (1 + k * 0.6); if (k >= 1) { OV.remove(b.m); b.m.material.dispose(); beams.splice(i, 1); } }
       drawOverlays(g, o);
       const t1 = performance.now();
-      st.render();
+      try { st.render(); } catch (e) { // (a frame the renderer could not finish: on WebGPU every later one fails too and the view stays black)
+        if (st.backend === 'WebGPU' && opt.onLost) { console.warn('3D view: a WebGPU frame failed', e); dead = true; opt.onLost({ reason: 'frame', message: String(e && e.message || e) }); return; }
+        throw e;
+      }
       const t2 = performance.now(); perf.cpu += (t1 - now - perf.cpu) * 0.1; perf.submit += (t2 - t1 - perf.submit) * 0.1;
       lastFrame = now;
     },

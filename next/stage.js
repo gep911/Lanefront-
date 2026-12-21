@@ -21,6 +21,10 @@ export const SKY = { haze: new THREE.Color('#c3cfca'), sun: new THREE.Color('#ff
 export async function createStage(host, o = {}) {
   const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', forceWebGL: !!o.forceWebGL });
   renderer.onDeviceLost = info => { if (o.onLost) o.onLost(info); }; // (WebGPU: the graphics device went away)
+  // a WebGPU error the renderer did not catch itself (out of graphics memory, a buffer it could not make): one of those can
+  // leave every later frame unfinished, so the whole view goes black (GEP 2026-12-21, as an Iron champion stepped out). Start
+  // again on WebGL 2 then, as when the device is lost (shim.js relaunch)
+  renderer.onError = info => { console.warn('3D view: WebGPU error', info && info.type, info && info.message); if (o.onLost && renderer.backend && renderer.backend.isWebGPUBackend) o.onLost(Object.assign({ reason: 'error' }, info)); };
   await renderer.init();
   const backend = renderer.backend && renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   const cv = renderer.domElement;
