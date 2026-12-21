@@ -199,6 +199,12 @@ export function createFx(scene, noise, mat) {
     // a puff with its own motion and colour (machines.js: engine exhaust, stack smoke, smoke trails, contrails)
     exhaust(x, y, z, vx, vy, vz, life, s0, s1, a, c) { if (Math.random() > K) return; puff.add(x, y, z, vx, vy, vz, life, s0, s1, a, 0, c, c, { drag: 0.5 }); },
     stretchLast(k) { if (glow.last != null) glow.str[glow.last] = Math.max(1.01, k); },
+    // one glow of its own (the Vesper cannon's charge, bolts and bursts, view.js): o = { x, y, z, vx, vy, vz, life, s0, s1, a0,
+    // a1, c0, c1 (linear rgb), drag, grav, gy, str, spin, delay }; thin: thinned out on the lower levels like the rest
+    emit(o, thin = true) {
+      if (thin && Math.random() > K) return;
+      glow.add(o.x, o.y, o.z, o.vx || 0, o.vy || 0, o.vz || 0, o.life, o.s0, o.s1 != null ? o.s1 : o.s0, o.a0 != null ? o.a0 : 1, o.a1 || 0, o.c0, o.c1, o);
+    },
     tracer(x, y, z, vx, vy, vz, life, c = '#ffe09a', size = 1.1) { glow.add(x, y, z, vx, vy, vz, life, size, size, 0.95, 0.8, col(c), col(c), { drag: 0, str: 7, spin: 0 }); },
     // debris: n chunks thrown at speed, colours from cols; o.size scales them, o.life how long they lie
     chunks(x, y, z, n, speed, cols, o = {}) {

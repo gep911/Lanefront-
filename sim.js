@@ -19,8 +19,13 @@ const LANE_H = 576, LANE_MID = 288;
 // coast (GEP 2026-12-19, sea buildings): the lane with a strait along its south edge (sea: the map has shore tiles and ships). The
 // land is the lane's own, tile for tile (the same seed draws the same lane); the sea adds COAST_H below it.
 const COAST_H = 240;
-const MAPS = { lane: { W: 2400, H: LANE_H, np: 2 }, coast: { W: 2400, H: LANE_H + COAST_H, land: LANE_H, np: 2, sea: true }, island: { W: 2400, H: 1344, np: 4, sea: true, dy: 1344 - LANE_H } }; // np: players (bases); every seat has its own unit cap (unitCap)
-let W = 2400, H = LANE_H, TOP = 36, BOT = 540, MID = (TOP + BOT) / 2, BASE_DY = 0, HAS_SEA = false; // 11 build rows wide (GEP 2026-12-16: two more at the top and bottom, a wider lane)
+// Room behind each base (GEP 2026-12-21: "Add 4 more building columns behind the base"): every base reaches BACK further back,
+// four more columns of the lock grid (CELL_W 44) behind its HQ. The map grows by BACK at both ends and everything set from a map
+// end (the HQ, the wall line, the base's edge BASE_W, the build line) moves back with it, so the field between the two build
+// lines is as long as before. A distance from the HQ stays what it was (written BASE_W - BACK where it came from BASE_W).
+const BACK = 4 * 44, MAP_W = 2400 + 2 * BACK; // 176; 2752
+const MAPS = { lane: { W: MAP_W, H: LANE_H, np: 2 }, coast: { W: MAP_W, H: LANE_H + COAST_H, land: LANE_H, np: 2, sea: true }, island: { W: MAP_W, H: 1344, np: 4, sea: true, dy: 1344 - LANE_H } }; // np: players (bases); every seat has its own unit cap (unitCap)
+let W = MAP_W, H = LANE_H, TOP = 36, BOT = 540, MID = (TOP + BOT) / 2, BASE_DY = 0, HAS_SEA = false; // 11 build rows wide (GEP 2026-12-16: two more at the top and bottom, a wider lane)
 function useMap(kind) {
   kind = MAPS[kind] ? kind : 'lane';
   const m = MAPS[kind];
@@ -36,7 +41,7 @@ function useMap(kind) {
 // AGE_TIME: research seconds to the next Age.
 const AGGRO = 190, AGE_TIME = [0, 45, 55, 70, 90], AGE_COST = [0, 6000, 15000, 30000, 50000], MAX_AGE = 5;
 const SEAS = 8; // sea buildings the test room's red base fields at most (one per column of the old shore row)
-const COLS = 8, ROWS = 11, MAX_SLOTS = COLS * ROWS, WALL0 = 100, WALLS = 11, WALL_LINES = 2, MAX_MINES = 10, BASE_W = 440, ALT = 30, REARM = 6, BOMB_COMMIT = 320;
+const COLS = 8, ROWS = 11, MAX_SLOTS = COLS * ROWS, WALL0 = 100, WALLS = 11, WALL_LINES = 2, MAX_MINES = 10, BASE_W = 440 + BACK, ALT = 30, REARM = 6, BOMB_COMMIT = 320;
 // Army cap: living units, by the size of the match (GEP 2026-12-18): 150 a team in 1v1, 200 in 2v2, 350 in 3v3, 400 in 4v4.
 // Both teams get the total of the bigger team, so an uneven match still has even armies. MAX_UNITS is the 1v1 cap.
 // Every player has a cap of their own (GEP 2026-12-19: "make sure the unit cap is not shared between players, otherwise a
@@ -61,7 +66,7 @@ function unitCap(s, pl, k) {
   return s.cap || MAX_UNITS;
 }
 function armyOf(s, pl, k) { k = k || 0; let n = 0; for (const u of s.units) if (u.alive && u.pl === pl && (u.k || 0) === k) n++; return n; }
-const HQ_X = 196, WALL_X = 438, WALL_GAP = 32, SPEED_K = 0.6, HP_K = 3, DMG_K = 3, CD_K = 2, HQ_CELLS = [35, 43, 51]; // HQ fills column 3, rows 4-6 (the middle of 11)
+const HQ_X = 196 + BACK, WALL_X = 438 + BACK, WALL_GAP = 32, SPEED_K = 0.6, HP_K = 3, DMG_K = 3, CD_K = 2, HQ_CELLS = [35, 43, 51]; // HQ fills column 3, rows 4-6 (the middle of 11)
 
 // ---------- deterministic math (online play) ----------
 // Online, every browser runs the same battle in lockstep, so the simulation must come out bit for bit the same in Chrome,
@@ -1104,7 +1109,7 @@ function restoreRand(s) { s.rand = randOf(s); return s; }
 // cells wide and stands flush with the shore (quayY). A spot off the grid is still allowed (Alt in the panel: lockSpot is the
 // panel's and the AI's helper, not a rule).
 const CELL_W = 44, CELL_H = 40, GRID_X0 = (HQ_X - CELL_W) % CELL_W; // 20: two grid lines run along the HQ's sides
-const BUILD_X = GRID_X0 + 11 * CELL_W, BUILD_EDGE = 6, QUAY_BACK = 16, QUAY_OUT = 42, WALL_HY = 23; // 504: 11 columns of land
+const BUILD_X = GRID_X0 + 15 * CELL_W, BUILD_EDGE = 6, QUAY_BACK = 16, QUAY_OUT = 42, WALL_HY = 23; // 680: 15 columns of land (7 behind the HQ, 6 in front)
 const FOOT = { hq: [CELL_W, CELL_H], bld: [CELL_W / 2, CELL_H / 2], wall: [CELL_W / 4, WALL_HY], line: [CELL_W / 4, WALL_HY], sea: [CELL_W / 2, 0] };
 const footKind = d => !d || d.cat === 'hq' ? 'hq' : d.sea ? 'sea' : d.cat === 'wall' ? (d.line ? 'line' : 'wall') : 'bld';
 // Building sizes (GEP 2026-12-21 10:00 UTC: "Make the more expensive buildings larger, taking 2 (side by side) and 4 (square
@@ -1202,7 +1207,7 @@ function spotErr(s, pl, d, x, y, extra) {
 function shoreY(s, pl) {
   const P = s && s.players[pl];
   if (!HAS_SEA || !P) return null;
-  const mid = LANE_MID + P.base * BASE_DY, dir = seaDir(s, mid), x = P.side ? W - 200 : 200;
+  const mid = LANE_MID + P.base * BASE_DY, dir = seaDir(s, mid), x = P.side ? W - HQ_X : HQ_X;
   for (let y = mid; Math.abs(y - mid) < LANE_H; y += dir * 2) if (groundOf(s, x, y) === 1) return y - dir * QUAY_OUT;
   return null;
 }
@@ -1281,7 +1286,7 @@ function spotOf(at, P) {
   return at && typeof at === 'object' && Number.isFinite(+at.x) && Number.isFinite(+at.y) ? { x: Math.round(+at.x), y: Math.round(+at.y) } : null;
 }
 // The old build grid's spots, by number (tests, tools and the test room still name them): the 8 x 11 grid round the HQ, rows 46
-// apart as before; columns 0-2 behind the HQ on the lock grid's first three columns, 3 the HQ's, 4-7 in front as far from the
+// apart as before; columns 0-2 on the three lock grid columns right behind the HQ, 3 the HQ's, 4-7 in front as far from the
 // inner wall line as they always were (52 apart: off the lock grid; the test room snaps them on to it, snapLock); and the two
 // wall lines at the front of the last column (inner, outer), rows 46 apart.
 function wallLine(i) { return i >= WALL0 ? ((i - WALL0) / WALLS) | 0 : 0; } // 0 inner, 1 outer
@@ -1289,7 +1294,7 @@ function gridPos(side, i, k) { // k: which of the side's bases (the island map h
   let x, y;
   const inner = BUILD_X - CELL_W * 3 / 4, c = i % COLS;
   if (i >= WALL0) { x = inner + wallLine(i) * CELL_W / 2; y = WALL_Y0 + WALL_HY + (i - WALL0) % WALLS * 2 * WALL_HY; }
-  else { x = c < 3 ? GRID_X0 + CELL_W / 2 + c * CELL_W : c === 3 ? HQ_X : inner - (WALL_X - 40 - 52 * c); y = 58 + ((i / COLS) | 0) * 46; }
+  else { x = c < 3 ? HQ_X - CELL_W * (3.5 - c) : c === 3 ? HQ_X : inner - (WALL_X - BACK - 40 - 52 * c); y = 58 + ((i / COLS) | 0) * 46; }
   return { x: side === 0 ? x : W - x, y: y + (k ? k * BASE_DY : 0) };
 }
 const gridFree = i => i >= 0 && i < MAX_SLOTS && !HQ_CELLS.includes(i); // a grid spot the HQ does not cover
@@ -4542,7 +4547,7 @@ function launchShips(s, b, n, by) { // by: the seat whose ships they are (unitCa
 function fishSpot(s, u) {
   const map = s.map, sgn = map && map.sea ? (map.sea.y > u.homeY ? 1 : -1) : 1;
   for (let k = 0; k < 16; k++) {
-    const fx = BASE_W * 0.4 + s.rand() * (W / 2 - BASE_W * 0.4 - 220) * 0.5, x = u.side === 0 ? fx : W - fx, y = u.homeY + sgn * (24 + s.rand() * 150);
+    const near = HQ_X - 20, fx = near + s.rand() * (W / 2 - 220 - near) * 0.5, x = u.side === 0 ? fx : W - fx, y = u.homeY + sgn * (24 + s.rand() * 150);
     if (TR && TR.seaOk(map, x, y) && TR.seaOk(map, x, y - 22) && TR.seaOk(map, x, y + 22)) { u.fishX = x; u.fishY = y; return; }
   }
   u.fishX = u.homeX + (u.side === 0 ? 140 : -140); u.fishY = u.homeY + sgn * 40;
@@ -5152,7 +5157,7 @@ function aiMem(s, side) {
 // What it sees of the enemy army this turn: the value of each unit type in sight. Memory keeps the most seen at once, fading by
 // half in about 70 s, so an attack that has been beaten still shapes its picks for a while. Enemies inside its base count apart.
 // The AI works for one player (pl: on the lane, the side); tm is that player's side, for what it sees and who it fights.
-const atHome = (u, hq) => Math.abs(u.x - hq.x) < BASE_W + 160 && Math.abs(u.y - hq.y) < 380; // near this base (on the lane: the whole width)
+const atHome = (u, hq) => Math.abs(u.x - hq.x) < BASE_W - BACK + 160 && Math.abs(u.y - hq.y) < 380; // near this base (on the lane: the whole width)
 function aiWatch(s, side, m, hq) {
   const dt = Math.max(0, s.t - m.t), f = 1 / (1 + dt / 100), now = {}, tm = s.players[side].side;
   let near = 0, nearAir = 0;
@@ -5723,7 +5728,7 @@ function aiNavy(s, side, X) {
   let war = 0, arty = 0, subs = 0, near = 0;
   for (const u of s.units) if (u.alive && u.sea && u.side !== tm && visible(s, tm, u)) {
     if (u.sub) subs += u.cost; else if (u.def.fish || u.def.fleet) continue; else if (isArty(u.def)) arty += u.cost; else war += u.cost;
-    if ((tm === 0 ? u.x : W - u.x) < 700 && !u.def.fish) near += u.cost;
+    if ((tm === 0 ? u.x : W - u.x) < BASE_W + 260 && !u.def.fish) near += u.cost; // (in front of its base: 700 before BACK)
   }
   for (const [, b] of s.seen[tm]) if (b.def && b.def.sea && b.def.unit) { const l = seaLine(b.def); if (l === 'war') war += 200; else if (l === 'arty') arty += 200; else if (l === 'sub') subs += 150; }
   const spare = k => k && P.mat >= BUILDINGS[k].cost * (diff === 'easy' ? 1.6 : 1.3) && !canBuild(s, side, k);
@@ -6151,7 +6156,7 @@ function testThink(s, pl) {
   const lost = (T.ids || []).filter(i => !ids.has(i)).length;
   T.ids = mine.map(b => b.id);
   let inside = 0;
-  for (const u of s.units) if (u.alive && u.side !== P.side && Math.abs(u.x - hq.x) < BASE_W + 40 && !u.def.scout) inside += u.cost;
+  for (const u of s.units) if (u.alive && u.side !== P.side && Math.abs(u.x - hq.x) < BASE_W - BACK + 40 && !u.def.scout) inside += u.cost;
   if (inside > 0) T.quiet = 0; else T.quiet = (T.quiet || 0) + TEST_GAP;
   if (lost > 0 || s.t - (hq.hitT || -99) < 1.5) T.esc = Math.min(40, (T.esc || 1) * TEST_ESC);
   else if (!inside) T.esc = Math.max(1, (T.esc || 1) * 0.995);
@@ -6327,7 +6332,7 @@ for (const [k, f] of Object.entries({ W: () => W, H: () => H, TOP: () => TOP, BO
 Object.assign(api, { useMap, MAPS, LANE_H, LANE_MID, plOf, hqOf, sideHQ, teamOf, goalHQ, watchOf, homeMid });
 Object.assign(api, { SEAS, NAVAL_UNITS, NAVAL_BUILDINGS, COAST_H, setWing, wingsOf, wingSize, wingUnit, WING_R, SHIP_ACC, seaLine }); // the sea (GEP 2026-12-19)
 // building land (GEP 2026-12-21: no build tiles): where a player may build, footprints, the AI's spots
-Object.assign(api, { BUILD_X, WALL_HY, FOOT, CELL_W, CELL_H, GRID_X0, footKind, footHalf, footRect, cellsOf, landBand, spotErr, autoSpot, nearSpot, lockSpot, snapLock, lockCells, quayY, roomFor, buildRule, gridPos, NO_ROOM, groundOf, shoreY });
+Object.assign(api, { BACK, BUILD_X, WALL_HY, FOOT, CELL_W, CELL_H, GRID_X0, footKind, footHalf, footRect, cellsOf, landBand, spotErr, autoSpot, nearSpot, lockSpot, snapLock, lockCells, quayY, roomFor, buildRule, gridPos, NO_ROOM, groundOf, shoreY });
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
 Object.assign(api, { plasmaPos, strikeTarget }); // the Vesper plasma cannon: the view flies its bolts along the sim's own arc and lays the gun on the coming target
 Object.assign(api, { canHit, lineBlock, eyeOf, bodyOf, arcOf, needsLine, LOS_GIVEUP, NOSHOT_T }); // line of sight

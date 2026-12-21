@@ -121,6 +121,7 @@ export async function createView(host, overlay, S, opt = {}) {
     bomb: () => { const k = new Kit(5); k.cyl(1.3, 1.3, 4, 0, -2, 0, P.oliveD, 8, F.METAL); k.cone(1.3, 2, 0, 2, 0, P.oliveD, 8, F.METAL); for (const a of [0, HALF]) k.box(3.2, 1.4, 0.2, 0, -2.6, 0, P.iron, 0, { ry: a }); return k.geometry(); },
     rocket: () => { const k = new Kit(6); k.cyl(0.6, 0.6, 5, 0, -2.5, 0, P.grey, 6, F.METAL); k.cone(0.6, 1.4, 0, 2.5, 0, P.red, 6); for (const a of [0, HALF]) k.box(2, 1.2, 0.15, 0, -2.6, 0, P.iron, 0, { ry: a }); k.cone(0.55, 2, 0, -3.2, 0, P.amber, 6, F.GLOW, { rx: Math.PI }); return k.geometry(); },
     plasma: () => { const k = new Kit(7); k.ball(2.2, 0, 0, 0, P.cyan, 1, F.GLOW); k.ball(1.3, 0, -2.4, 0, '#bff3ff', 0, F.GLOW); return k.geometry(); },
+    vesper: () => { const k = new Kit(12); k.ball(3, 0, 0, 0, '#eef9ff', 1, F.GLOW, null, 1.9); k.ball(3.8, 0, -4.5, 0, '#7cc4ff', 1, F.GLOW, null, 2.3); k.ball(2.4, 0, -10, 0, '#9a8cff', 0, F.GLOW, null, 2.2); return k.geometry(); }, // a Vesper bolt: a white-hot head, a blue sheath and a violet tail
     torpedo: () => { const k = new Kit(11); k.cyl(0.55, 0.55, 5.6, 0, -2.8, 0, '#4d5457', 8, F.METAL); k.dome(0.55, 0.9, 0, 2.8, 0, P.brass, 8, F.METAL); for (const a of [0, HALF]) k.box(1.6, 0.9, 0.12, 0, -3.1, 0, P.ironD, 0, { ry: a }); return k.geometry(); },
     flak: () => { const k = new Kit(8); k.cyl(0.6, 0.6, 2.2, 0, -1.1, 0, P.brass, 5, F.METAL); return k.geometry(); },
     icbm: () => { const k = new Kit(9); k.cyl(3, 3, 26, 0, -13, 0, P.panel, 10, F.METAL); k.cone(3, 7, 0, 13, 0, P.red, 10); for (const a of [0, HALF]) k.box(9, 6, 0.4, 0, -13, 0, P.grey, 0, { ry: a }); k.cone(2.8, 6, 0, -15, 0, P.amber, 8, F.GLOW, { rx: Math.PI }); return k.geometry(); }
@@ -207,9 +208,25 @@ export async function createView(host, overlay, S, opt = {}) {
   const _n = new THREE.Vector3(), ndc = (x, y, h) => { _n.set(X(x), h || 0, Z(y)).project(camera); return { x: _n.x, y: _n.y, behind: _n.z > 1 }; }; // where a sim spot is on screen (-1..1): sounds pan by it
   function pickN(nx, ny, h) { ray.setFromCamera({ x: nx * 2 - 1, y: -(ny * 2 - 1) }, camera); plane.constant = -(h || 0); return ray.ray.intersectPlane(plane, _hit) ? _hit.clone() : null; }
   // the start (and Base) view: as close over the own base as lets its whole depth show between the top bar and the build bar
-  // (every build tile can be tapped from it); the HQ toward the near side, the base's front ahead
+  // (every build tile can be tapped from it), centred across on the building land, from its back edge out to the build line
+  // (2026-12-21: four more columns behind the HQ; on a 16:9 screen all fifteen columns show)
   const _p = new THREE.Vector3();
   const projY = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 - _p.y) / 2; };
+  const projX = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 + _p.x) / 2; };
+  // the panels over the right of the view (timers and enemy army at the top, the guide above the build bar), as shares of the
+  // view: [{ l: left edge, t: top, b: bottom }]
+  function panelsR(ids = ['timers', 'foes', 'guide']) {
+    const out = [];
+    try {
+      const cr = host.getBoundingClientRect(); if (!(cr.width > 0 && cr.height > 0)) return out;
+      for (const id of ids) {
+        const e = document.getElementById(id); if (!e || e.hidden) continue; // (fixed boxes: no offsetParent to test)
+        const r = e.getBoundingClientRect(), l = (r.left - cr.left) / cr.width - 0.01; if (!(r.height > 0 && r.width > 0) || l < 0.5) continue;
+        out.push({ l, t: (r.top - cr.top) / cr.height - 0.01, b: (r.bottom - cr.top) / cr.height + 0.01 });
+      }
+    } catch (e) { /* no page */ }
+    return out;
+  }
   // the share of the view's height left free between the top bar and the build bar (the island HUD has a second row)
   function hudBand() {
     let top = 0.14, bot = 0.79;
@@ -224,7 +241,7 @@ export async function createView(host, overlay, S, opt = {}) {
     return [top, bot];
   }
   function homeView() {
-    const LH = S.LANE_H || S.H, x = ME ? S.W - 300 : 300; let y0 = (MEP >> 1) * (S.BASE_DY || 0), y1 = y0 + LH;
+    const LH = S.LANE_H || S.H, hx = S.BUILD_X ? (S.GRID_X0 + S.BUILD_X) / 2 : 300, x = ME ? S.W - hx : hx; let y0 = (MEP >> 1) * (S.BASE_DY || 0), y1 = y0 + LH;
     // a coast: the shore is the base's too, with its quays, piers and moored ships (GEP 2026-12-20: sea buildings sat under the build bar)
     const sy = world.map && world.map.sea && S.shoreY && game ? S.shoreY(game, MEP) : null; if (sy != null) { if (sy > (y0 + y1) / 2) y1 = Math.max(y1, sy + 108); else y0 = Math.min(y0, sy - 108); }
     const [TOP, BOT] = hudBand(), want = (TOP + BOT) / 2;
@@ -243,6 +260,14 @@ export async function createView(host, overlay, S, opt = {}) {
     let lo = 360, hi = 1500;
     if (aim(lo)) hi = lo; else for (let i = 0; i < 12; i++) { const d = (lo + hi) / 2; if (aim(d)) hi = d; else lo = d; }
     aim(hi);
+    // across: in a narrower window the land's front edge can slip under the panels on the right. Slide the view so the base
+    // moves left while its back edge stays on screen, then pull back a little if that is not enough
+    const pn = S.BUILD_X ? panelsR() : []; if (!pn.length) return;
+    const fx = ME ? S.W - S.BUILD_X : S.BUILD_X, bx = ME ? S.W - S.GRID_X0 : S.GRID_X0, dir = ME ? -1 : 1;
+    const under = () => { for (let y = y0 + 12; y <= y1 - 12; y += 23) { const sy = projY(fx, y), sx = projX(fx, y); for (const q of pn) if (sy > q.t && sy < q.b && sx > q.l) return true; } return false; };
+    const backIn = () => Math.min(projX(bx, y0 + 12), projX(bx, y1 - 12)) >= 0.01;
+    for (let i = 0; i < 20 && under(); i++) { cam.tx += dir * 8; placeCam(); if (!backIn()) { cam.tx -= dir * 8; placeCam(); break; } }
+    for (let i = 0; i < 12 && under(); i++) aim(cam.dist * 1.03);
   }
 
   // right-drag turns the view (and tilts it); a right click without a drag stays a right click
@@ -758,6 +783,7 @@ export async function createView(host, overlay, S, opt = {}) {
         const cs = Math.cos(yaw), sn = Math.sin(yaw), s = b.hq ? 1.5 : bs;
         for (const p of pool.smoke) if (Math.random() < o.fxDt * 1.4) fx.chimney(x + (p[0] * cs + p[2] * sn) * bs, gy + p[1] * bs, z + (-p[0] * sn + p[2] * cs) * bs, s, b.age >= 3);
       }
+      if (def.strike && def.strike.kind === 'plasma') vesperCannon(r, b, pool, x, gy, z, yaw, bs, g, o); // the Vesper cannon's muzzle and charge
       if (pool.crew && b.cons == null) {
         const cr = pool.crew, sk = SKIN.ready && skinFor(cr.unit, ownerRace(b, def), b.id), a = cr.at, cs = Math.cos(yaw), sn = Math.sin(yaw);
         if (sk) {
@@ -871,6 +897,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // ICBMs, orbital lances, plasma salvos
   const strikeMarks = [];
   function drawStrikes(g, o) {
+    frameN++;
     for (const k of g.strikes || []) {
       if (!k.alive) continue;
       const f = Math.min(1, k.t / k.flight);
@@ -884,11 +911,140 @@ export async function createView(host, overlay, S, opt = {}) {
         const rr = (k.r || 130) * (1.5 - f * 0.5);
         strikeMarks.push([k.tx, k.ty, rr, '#ff5a3a', 0.5 + 0.4 * Math.sin(clock * 12)]);
         if (o.fxDt > 0 && Math.random() < 0.5) fx.tracer(X(k.tx) + rnd(-rr, rr) * 0.6, rnd(200, 600), Z(k.ty) + rnd(-rr, rr) * 0.4, 0, -400, 0, 0.5, '#9fd8ff', 2);
-      } else if (k.kind === 'plasma') {
-        strikeMarks.push([k.tx, k.ty, k.r || 120, '#7ad8ff', 0.6]);
-        if (o.fxDt > 0 && Math.random() < 0.6) fx.tracer(X(k.tx) + rnd(-40, 40), 300 * (1 - f) + 20, Z(k.ty) + rnd(-40, 40), 0, -500, 0, 0.3, '#9fe8ff', 3);
-      }
+      } else if (k.kind === 'plasma') vesperSalvo(k, o);
     }
+    for (const [id, v] of vBolts) if (v.frame !== frameN) vBolts.delete(id); // (landed, or caught on a veil)
+  }
+  // ---------------------------------------------------------------- the Vesper plasma cannon (Age 5 strike)
+  // The sim throws the salvo (sim.js launchSalvo/stepSalvo): 3 bolts on a towering arc (S.plasmaPos), seen by both sides like
+  // every strike. Drawn here: the charge gathering in the cannon's mouth through the last seconds before a salvo, the flare of
+  // each shot, every bolt in the air (a white-hot head in a blue halo, a wake of plasma along its arc and a faint trace of it,
+  // gliding between sim steps, leaving from the mouth as drawn and bending into the sim's arc), the ring the salvo can hit,
+  // a mark and a glow on the ground where each bolt is coming down, its burst, and the splash when an Aegis veil holds it.
+  const V_HOT = [0.85, 0.95, 1], V_PL = [0.42, 0.82, 1.6], V_PL2 = [0.5, 0.32, 1.25], V_SMOKE = [0.5, 0.56, 0.66];
+  const vBolts = new Map(), vFrom = new Map(); // 'salvo id:n' -> the bolt as drawn; 'salvo id:n' -> the mouth it left from (world)
+  let frameN = 0;
+  // the mouth of a cannon model's barrel (model units): every cannon model points its barrel at +x (the enemy) and up, so the
+  // front-most, highest vertices of its top 40% (worked out once per model)
+  function muzzleOf(pool) {
+    if (pool.muzzle) return pool.muzzle;
+    const p = pool.src && pool.src.attributes && pool.src.attributes.position;
+    if (!p) return (pool.muzzle = [10, (pool.top || 20) * 0.9, 0]);
+    let top = 0; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+    const c = []; for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y > top * 0.6) c.push([p.getX(i) + y, i]); }
+    c.sort((a, b) => b[0] - a[0]);
+    const n = Math.min(24, c.length); let sx = 0, sy = 0, sz = 0;
+    for (let j = 0; j < n; j++) { const i = c[j][1]; sx += p.getX(i); sy += p.getY(i); sz += p.getZ(i); }
+    return (pool.muzzle = n ? [sx / n, sy / n, sz / n] : [10, top, 0]);
+  }
+  function vesperCannon(r, b, pool, x, gy, z, yaw, bs, g, o) {
+    const m = muzzleOf(pool), cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const mx = x + (m[0] * cs + m[2] * sn) * bs, my = gy + m[1] * bs, mz = z + (-m[0] * sn + m[2] * cs) * bs;
+    r.vm = [mx, my, mz];
+    if (b.cons != null || !(o.fxDt > 0)) return;
+    const P = g.players && g.players[b.pl != null ? b.pl : b.side];
+    const firing = (g.strikes || []).some(k => k.alive && k.kind === 'plasma' && k.src === b.id && k.shots > 0);
+    const left = (S.strikeCycle(b) - (b.timer || 0)) / Math.max(0.05, (P && P.ratio) || 1); // seconds to the next salvo
+    if (!firing && !(left < 4)) return;
+    // the charge: motes drawn into the mouth from round it, more and faster as it fills, and a glow in it that swells
+    const c = firing ? 1 : clamp(1 - left / 4, 0, 1), dt = o.fxDt;
+    for (let n = dt * (10 + 36 * c); n > 0; n--) {
+      if (n < 1 && Math.random() > n) break;
+      const a = rnd(0, TAU), rr = rnd(6, 13) * bs * 0.6, ox = Math.cos(a) * rr, oy = rnd(-rr, rr) * 0.6, oz = Math.sin(a) * rr, life = rnd(0.25, 0.45);
+      fx.emit({ x: mx + ox, y: my + oy, z: mz + oz, vx: -ox / life, vy: -oy / life, vz: -oz / life, life, s0: rnd(2, 4), s1: 0.6, c0: V_HOT, c1: V_PL, a0: 1, a1: 0.2, drag: 0, spin: 0 });
+    }
+    fx.emit({ x: mx, y: my, z: mz, life: 0.06, s0: 5 + 12 * c, s1: 4 + 10 * c, c0: c > 0.7 ? V_HOT : V_PL, a0: 0.4 + 0.5 * c, a1: 0, spin: 0 }, false);
+    if (Math.random() < dt * 4) fx.light(mx, my + 8, mz, '#8fd6ff', 1 + 2 * c, 90 + 80 * c, 0.25);
+  }
+  // where bolt q of salvo k is drawn at f (world): the sim's arc, its heights over the ground it comes down on
+  function boltAt(k, q, f) { const p = S.plasmaPos(k, q, f); return [X(p.x), p.h + f * surf(q.x, q.y), Z(p.y)]; }
+  function vesperSalvo(k, o) {
+    strikeMarks.push([k.tx, k.ty, k.r || 195, '#b694ff', 0.42 + 0.22 * Math.sin(clock * 5)]);
+    if (!S.plasmaPos) return;
+    const glide = Math.min(1, (clock - stepAt) / stepGap) / 30, sp = (k.w && k.w.splash) || 70, live = o.fxDt > 0;
+    for (const q of k.bolts || []) {
+      if (!q.alive) continue;
+      const id = k.id + ':' + q.n;
+      let v = vBolts.get(id); if (!v) vBolts.set(id, v = { last: null, from: vFrom.get(id) || null });
+      v.frame = frameN;
+      const f = clamp((q.t + glide) / q.flight, 0, 1), a = boltAt(k, q, f), b = boltAt(k, q, Math.min(1, f + 0.01));
+      if (v.from && f < 0.2) { // leaves from the mouth as drawn, bending into the sim's arc
+        const p0 = boltAt(k, q, 0), w = (1 - f / 0.2) ** 2, w2 = (1 - Math.min(1, (f + 0.01) / 0.2)) ** 2;
+        for (let i = 0; i < 3; i++) { a[i] += (v.from[i] - p0[i]) * w; b[i] += (v.from[i] - p0[i]) * w2; }
+      }
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
+      projPool('vesper').put(a[0], a[1], a[2], Math.atan2(dx, dz), 1.5, 0, 0, 0, 1, 1, 1, 0, 0, Math.acos(clamp(dy / L, -1, 1)) / HALF, 0, 1e5);
+      // the spot it is coming down on: a ring that shows once it turns over its apex and tightens as it falls, and a pool of
+      // its light on the ground growing under it
+      const fall = clamp((f - 0.45) / 0.55, 0, 1);
+      if (fall > 0) strikeMarks.push([q.x, q.y, sp * (1.6 - 0.6 * fall), '#8fd6ff', fall * (0.4 + 0.3 * Math.sin(clock * (8 + 14 * fall))), ringTex]);
+      if (!live) { v.last = a; continue; } // (paused: the glows hold as they are)
+      if (fall > 0.5 && Math.random() < o.fxDt * 18) fx.groundGlow(X(q.x), surf(q.x, q.y), Z(q.y), sp * 0.7 * fall, '#8fd6ff', 0.14, 0.3 * fall);
+      // its light: a wide blue halo and a white-hot heart (never thinned out: the bolt must show on every level)
+      fx.emit({ x: a[0], y: a[1], z: a[2], life: 0.07, s0: 34, s1: 26, c0: V_PL, a0: 0.5, a1: 0, spin: 0 }, false);
+      fx.emit({ x: a[0], y: a[1], z: a[2], life: 0.05, s0: 13, s1: 10, c0: V_HOT, a0: 0.9, a1: 0, spin: 0 }, false);
+      // the wake: plasma shed along its path since the last frame, a bright tail and a faint trace of the arc that lingers
+      // (streaks laid end to end along the path, one a frame: an unbroken line however far it went since the last one)
+      const l0 = v.last || a, d = Math.hypot(a[0] - l0[0], a[1] - l0[1], a[2] - l0[2]), n = Math.min(4, Math.ceil(d / 16));
+      for (let i = 0; i < n; i++) {
+        const s = (i + Math.random()) / n;
+        fx.emit({ x: l0[0] + (a[0] - l0[0]) * s, y: l0[1] + (a[1] - l0[1]) * s, z: l0[2] + (a[2] - l0[2]) * s, vx: rnd(-6, 6), vy: rnd(-6, 6), vz: rnd(-6, 6), drag: 1.5, life: rnd(0.4, 0.8), s0: rnd(10, 16), s1: 1.5, c0: V_PL, c1: V_PL2, a0: 0.6, a1: 0 });
+      }
+      if (d > 0.5) {
+        const e = camera.matrixWorldInverse.elements, ux = (a[0] - l0[0]) / d, uy = (a[1] - l0[1]) / d, uz = (a[2] - l0[2]) / d;
+        const seen = Math.hypot(e[0] * ux + e[4] * uy + e[8] * uz, e[1] * ux + e[5] * uy + e[9] * uz) * d; // its length as the camera sees it
+        const mx = (a[0] + l0[0]) / 2, my = (a[1] + l0[1]) / 2, mz = (a[2] + l0[2]) / 2;
+        fx.emit({ x: mx, y: my, z: mz, vx: ux * 1e-3, vy: uy * 1e-3, vz: uz * 1e-3, drag: 0, life: 0.45, s0: 6, s1: 6, c0: V_HOT, c1: V_PL, a0: 0.85, a1: 0, spin: 0, str: 1.01 + seen * 1.3 / 6 }, false);
+        fx.emit({ x: mx, y: my, z: mz, vx: ux * 1e-3, vy: uy * 1e-3, vz: uz * 1e-3, drag: 0, life: rnd(1.6, 2.2), s0: 6, s1: 14, c0: V_PL, c1: V_PL2, a0: 0.32, a1: 0, spin: 0, str: 1.01 + seen * 1.4 / 6 }, false);
+      }
+      v.last = a;
+    }
+  }
+  // a shot of the salvo: the bolt will leave from the mouth as drawn; a blinding flare there, a spray of plasma along the
+  // way it goes, gun smoke and steam, the ground shakes
+  function vesperShot(e, vis) {
+    const r = objs.get(e.src), m = r && r.vm; if (!m) return;
+    vFrom.set(e.id + ':' + e.n, m.slice()); if (vFrom.size > 24) vFrom.delete(vFrom.keys().next().value);
+    if (!vis) return;
+    const k = (game.strikes || []).find(s => s.id === e.id), q = k && k.bolts && k.bolts[e.n];
+    let ux = 0.6, uy = 0.8, uz = 0;
+    if (q && S.plasmaPos) { const a = boltAt(k, q, 0), b = boltAt(k, q, 0.03), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1; ux = (b[0] - a[0]) / L; uy = (b[1] - a[1]) / L; uz = (b[2] - a[2]) / L; }
+    fx.emit({ x: m[0] + ux * 3, y: m[1] + uy * 3, z: m[2] + uz * 3, life: 0.18, s0: 30, s1: 56, c0: V_HOT, a0: 1, a1: 0, spin: 0 }, false);
+    fx.emit({ x: m[0], y: m[1], z: m[2], life: 0.35, s0: 60, s1: 90, c0: V_PL, a0: 0.45, a1: 0, spin: 0 }, false);
+    for (let i = 0; i < 26; i++) { const sp = rnd(60, 260), j = 0.35; fx.emit({ x: m[0], y: m[1], z: m[2], vx: (ux + rnd(-j, j)) * sp, vy: (uy + rnd(-j, j)) * sp, vz: (uz + rnd(-j, j)) * sp, drag: 2.6, life: rnd(0.3, 0.7), s0: rnd(6, 14), s1: 1, c0: V_PL, c1: V_PL2, a0: 1, a1: 0 }); }
+    for (let i = 0; i < 6; i++) { const sp = rnd(10, 40); fx.exhaust(m[0] + ux * 4, m[1] + uy * 4, m[2] + uz * 4, ux * sp + rnd(-6, 6), uy * sp + rnd(0, 8), uz * sp + rnd(-6, 6), rnd(1.4, 2.6), 6, 20, 0.32, V_SMOKE); }
+    if (r.o) for (let i = 0; i < 4; i++) fx.steam(X(r.o.x) + rnd(-14, 14), m[1] * 0.45, Z(r.o.y) + rnd(-14, 14), 1.1, 0.4); // the power cells vent
+    fx.light(m[0], m[1] + 10, m[2], '#9fdcff', 5, 300, 0.4); fx.addShake(0.5);
+  }
+  // a bolt comes down: a blue-white burst (not a fire: no soot, no napalm), a pillar of light where it struck, a ring of light
+  // racing out over the ground, molten droplets; on water, a column of spray and steam
+  function vesperBurst(e, x, y, z, k, wet) {
+    const r = e.r || 70;
+    if (wet) { fx.splash(x, y, z, Math.min(3, k)); for (let i = 0; i < 6; i++) fx.steam(x + rnd(-r, r) * 0.4, y, z + rnd(-r, r) * 0.4, 2.2, 0.5); }
+    else fx.blast(x, y, z, k, { style: 'plasma', flash: '#bfe6ff', light: true });
+    // the flash: a dome of white-hot light swelling over the spot, and the pillar: a column of light standing up out of it
+    // and thinning as it rises (streaks along the up axis: one unbroken column)
+    fx.emit({ x, y: y + r * 0.3, z, life: 0.32, s0: r * 1.1, s1: r * 1.7, c0: V_HOT, c1: V_PL, a0: 0.95, a1: 0, spin: 0 }, false);
+    const e2 = camera.matrixWorldInverse.elements, up = Math.hypot(e2[4], e2[5]) || 1; // (how long a stretch of the up axis looks)
+    for (const [w0, w1, h, life, c0, c1, a0] of [[r * 0.6, r * 0.25, 300, 0.75, V_PL, V_PL2, 0.5], [r * 0.26, r * 0.08, 340, 0.55, V_HOT, V_PL, 0.95]]) {
+      fx.emit({ x, y: y + h * 0.42, z, vy: 1e-3, drag: 0, life, s0: w0, s1: w1, c0, c1, a0, a1: 0, spin: 0, str: 1.01 + h * up / w0 }, false);
+    }
+    fx.ring(x, y, z, r * 0.3, r * 2.3, 0.6, 0.55, '#9fdcff', true);
+    const gy = y + 0.4;
+    for (let i = 0; i < 30; i++) { const a = rnd(0, TAU), s = rnd(40, 150); fx.emit({ x: x + Math.cos(a) * r * 0.3, y: y + 10, z: z + Math.sin(a) * r * 0.3, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: rnd(90, 230), grav: 300, gy, drag: 0.2, life: rnd(0.8, 1.5), s0: rnd(2, 3.6), s1: 1, c0: [1, 1, 1], c1: V_PL, a0: 1, a1: 0.3, str: 1.6 }); }
+    fx.light(x, y + 50, z, '#9fdcff', 8, 560, 1.1);
+  }
+  // an Aegis veil holds a bolt: it bursts against the dome, plasma running out over the veil (n: the dome's normal there)
+  function vesperSplash(e, x, y, z) {
+    const vh = S.VEIL_H || 0.75;
+    let nx = e.gx != null ? e.x - e.gx : 0, ny = y / (vh * vh), nz = e.gy != null ? e.y - e.gy : 0; const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    let tx = nz, ty = 0, tz = -nx; const tl = Math.hypot(tx, tz); if (tl < 1e-4) { tx = 1; tz = 0; } else { tx /= tl; tz /= tl; } // (up x n)
+    const bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx; // (n x t)
+    const along = (s, out) => { const a = rnd(0, TAU), c = Math.cos(a) * s, d = Math.sin(a) * s; return { vx: tx * c + bx * d + nx * out, vy: ty * c + by * d + ny * out, vz: tz * c + bz * d + nz * out }; };
+    fx.emit({ x, y, z, life: 0.24, s0: 60, s1: 110, c0: V_HOT, a0: 1, a1: 0, spin: 0 }, false);
+    for (let i = 0; i < 40; i++) fx.emit(Object.assign({ x, y, z, drag: 2.2, life: rnd(0.5, 1.1), s0: rnd(10, 20), s1: 3, c0: V_PL, c1: V_PL2, a0: 1, a1: 0 }, along(rnd(40, 180), rnd(6, 40))));
+    for (let i = 0; i < 16; i++) fx.emit(Object.assign({ x, y, z, grav: 160, gy: 0.5, drag: 0.5, life: rnd(0.9, 1.6), s0: rnd(2, 3.5), s1: 0.8, c0: [1, 1, 1], c1: V_PL, a0: 1, a1: 0.2, str: 1.6 }, along(rnd(20, 90), rnd(10, 50))));
+    fx.light(x, y, z, '#9fdcff', 6, 480, 0.9); fx.addShake(0.8);
   }
   function lance(x, z, y0 = 0) {
     const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicNodeMaterial({ color: new THREE.Color('#bfe6ff'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
@@ -949,7 +1105,7 @@ export async function createView(host, overlay, S, opt = {}) {
     // strike marks: aimed, aiming, falling
     const list = (o.aims || []).slice(); if (o.aiming && o.aiming.x != null) list.push(Object.assign({ reticle: true }, o.aiming));
     for (const a of list) { const pulse = a.reticle ? 0.75 + 0.25 * Math.sin(clock * 5) : 1, fl = a.flash || 0; flat(X(a.x), 1.6 + world.hU(a.x, a.y), Z(a.y), a.r * (1 + 0.25 * fl), aimTex, a.col || '#ffffff', (a.reticle ? 0.95 : a.hot ? 0.8 : 0.45) * pulse, { depthTest: false, add: true, rot: a.reticle ? clock * 0.6 : 0 }); }
-    for (const [x, y, r, c, op] of strikeMarks) flat(X(x), 1.6 + world.hU(x, y), Z(y), r, aimTex, c, op, { depthTest: false, add: true, rot: clock * 0.4 });
+    for (const [x, y, r, c, op, tex] of strikeMarks) flat(X(x), 1.6 + world.hU(x, y), Z(y), r, tex || aimTex, c, op, { depthTest: false, add: true, rot: clock * 0.4 });
     strikeMarks.length = 0;
     // the rings missile defense and the Aegis veil guard
     for (const c of covers) flat(X(c.x), 0.9 + Math.max(0, world.hU(c.x, c.y)), Z(c.y), c.r, coverTexOf(c.kind), c.kind === 'veil' ? '#8fd0ff' : '#7ef0c2', c.ghost ? 0.75 + 0.25 * Math.sin(clock * 5) : c.hot ? 1 : 0.6, { depthTest: false, add: true, rot: c.kind === 'abm' ? -clock * 1.2 : 0 });
@@ -1026,10 +1182,12 @@ export async function createView(host, overlay, S, opt = {}) {
         if (e.type === 'pierce') { fx.dust(x, y + 1, z, 2, 0.4); break; }
         const k = clamp((e.r || 14) / 14, 0.6, 4) * clamp(Math.sqrt((e.dmg || 100) / 200), 0.6, 1.6);
         const tw = world.map ? TR.typeAt(world.map, e.x, e.y) : TR.OPEN, wet = tw === TR.WATER || tw === TR.DEEP || tw === TR.SEA || tw === TR.FORD;
+        if (e.proj === 'vesper') { vesperBurst(e, x, wet ? Math.max(y, world.water) : y, z, k, wet); break; } // a Vesper bolt (seen by both sides, like every strike)
         if (wet) { fx.splash(x, Math.max(y, world.water), z, Math.min(2.5, k)); break; }
-        // the look by Age and weapon: black powder before World War, blue-white for Techgothic energy, napalm for fire
-        const age = sideAge(e.side), style = e.type === 'energy' || e.proj === 'plasma' || e.proj === 'vesper' ? 'plasma' : age <= 2 ? 'powder' : 'he';
-        fx.blast(x, y, z, k, { burn: e.burn, style: e.burn ? null : style });
+        // the look by Age and weapon: black powder before World War, blue-white for Techgothic energy, napalm for fire (a plasma
+        // gun that sets cover alight still bursts blue-white)
+        const age = sideAge(e.side), pl = e.proj === 'plasma', style = e.type === 'energy' || pl ? 'plasma' : age <= 2 ? 'powder' : 'he', fire = e.burn && !pl;
+        fx.blast(x, y, z, k, { burn: fire, style: fire ? null : style });
         break;
       }
       case 'zap': case 'fork': {
@@ -1057,8 +1215,10 @@ export async function createView(host, overlay, S, opt = {}) {
         fx.flash(x, y, z, c, e.kind === 'icbm' ? 90 : 55, 0.35); fx.spark(x, y, z, 14, 90, c);
         if (e.kind === 'orbital') lance(x, z, y);
         if (e.kind === 'icbm' && e.stop) { fx.blast(x, y, z, 3.2, { flash: '#ffd9a8' }); fx.addShake(0.5); }
+        if (e.kind === 'plasma') vesperSplash(e, x, y, z);
         break;
       }
+      case 'plasmafire': vesperShot(e, vis); break; // a shot of the Vesper cannon's salvo
       case 'shield': { // a bomb comes down on the dome over the spot
         const d = domes.get(e.id); if (d) d.flash = Math.max(d.flash, e.broke ? 1 : 0.6);
         if (!vis || !d || e.x == null) break;
@@ -1100,7 +1260,7 @@ export async function createView(host, overlay, S, opt = {}) {
   }
   // ---------------------------------------------------------------- frame pacing and the Auto level
   const perf = { cpu: 0, submit: 0 }; // ms per frame: building the frame (JS) and handing it to the GPU
-  let clock = 0, game = null, frameAvg = 16, slowT = 0, quickT = 0, upWait = 12, lastL = -1, backdropAt = 0, lastFrame = 0;
+  let clock = 0, game = null, frameAvg = 16, slowT = 0, quickT = 0, upWait = 12, lastL = -1, backdropAt = 0, lastFrame = 0, panelAt = 0, panelKey = '';
   function watchFrames(ms) {
     if (!ms || !auto) return;
     frameAvg += (ms - frameAvg) * 0.08;
@@ -1128,7 +1288,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // ---------------------------------------------------------------- the api (same shape as view3d.js)
   const api = {
     next: true, st, world, fx, sfx,
-    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); for (const [, d] of domes) { OV.remove(d.m); } domes.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; game = null; },
+    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); for (const [, d] of domes) { OV.remove(d.m); } domes.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
     onEvent,
     groundAt(x, y) { return world.hU(x, y); },
     render(g, o) {
@@ -1141,6 +1301,9 @@ export async function createView(host, overlay, S, opt = {}) {
       // behind the title and lobby screens: a cheap frame five times a second
       if (o.backdrop) { if (now - backdropAt < 200) return; backdropAt = now; if (lastL < 0) { lastL = level; st.setLevel(0); } }
       else if (lastL >= 0) { st.setLevel(lastL); lastL = -1; }
+      // the Base view keeps the land clear of the panels on the right as they open, close or fold (homeView: a narrower window),
+      // but not as the enemy army list or the guide's tips change length, which would nudge the view in the middle of a fight
+      if (cam.home && !o.backdrop && now - panelAt > 500) { panelAt = now; const k = panelsR(['timers', 'guide']).map(q => q.l.toFixed(2)).join() + '|' + panelsR(['timers']).map(q => q.b.toFixed(2)); if (k !== panelKey) { panelKey = k; homeView(); } }
       const dt = Math.min(0.1, o.dt || 0); clock += dt;
       o = Object.assign({}, o, { fxDt: fxTime(o.fxDt || 0, dt) }); // the effects' time, spread evenly over the frames
       resize();

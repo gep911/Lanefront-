@@ -2772,6 +2772,7 @@ const STRIKE_WARN = { // short enough for the one-line alert: what was seen, and
   bombers: ['bomber wing', 'get flak or fighters'],
   icbm: ['ICBM silo', 'get missile defense'],
   orbital: ['orbital lances', 'get an Aegis veil'],
+  plasma: ['Vesper plasma cannon', 'get an Aegis veil'],
 };
 let swGame = null, swTold = new Set();
 function strikeWatch() {

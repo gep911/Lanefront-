@@ -532,7 +532,7 @@ export function createWorld(st, ctx) {
       t.strokeStyle = L.line; t.lineWidth = 1; if (!L.round) for (let gy = y0; gy < y0 + hh; gy += s) { t.beginPath(); t.moveTo(F.x(x0), F.y(gy)); t.lineTo(F.x(x1), F.y(gy)); t.stroke(); }
     }
     if (L.paint) { t.strokeStyle = L.paint; t.lineWidth = 2; t.setLineDash([12, 8]); for (const y of [y0 + hh * 0.33, y0 + hh * 0.67]) { t.beginPath(); t.moveTo(F.x(x0 + 10), F.y(y)); t.lineTo(F.x(x1 - 10), F.y(y)); t.stroke(); } t.setLineDash([]); }
-    if (L.inlay) { t.strokeStyle = L.inlay; t.lineWidth = 2; const cx = side ? S.W - 196 : 196, cy = oy + LH / 2; for (const r of [60, 110, 170]) { t.beginPath(); t.arc(F.x(cx), F.y(cy), r * PX, 0, 7); t.stroke(); } for (let a = 0; a < 8; a++) { t.beginPath(); t.moveTo(F.x(cx + Math.cos(a * 0.785) * 60), F.y(cy + Math.sin(a * 0.785) * 60)); t.lineTo(F.x(cx + Math.cos(a * 0.785) * 220), F.y(cy + Math.sin(a * 0.785) * 220)); t.stroke(); } }
+    if (L.inlay) { t.strokeStyle = L.inlay; t.lineWidth = 2; const cx = side ? S.W - S.HQ_X : S.HQ_X, cy = oy + LH / 2; for (const r of [60, 110, 170]) { t.beginPath(); t.arc(F.x(cx), F.y(cy), r * PX, 0, 7); t.stroke(); } for (let a = 0; a < 8; a++) { t.beginPath(); t.moveTo(F.x(cx + Math.cos(a * 0.785) * 60), F.y(cy + Math.sin(a * 0.785) * 60)); t.lineTo(F.x(cx + Math.cos(a * 0.785) * 220), F.y(cy + Math.sin(a * 0.785) * 220)); t.stroke(); } }
     t.restore();
     t.strokeStyle = side ? 'rgba(214,72,56,.7)' : 'rgba(62,122,214,.7)'; t.lineWidth = 3; t.strokeRect(F.x(x0 + 6), F.y(y0), (YW - 12) * PX, hh * PX);
   }
@@ -550,7 +550,7 @@ export function createWorld(st, ctx) {
     for (const r of [1, 7]) { const y = oy + 81 + r * 46; t.fillStyle = 'rgba(176,156,118,0.42)'; t.fillRect(F.x(x0 + 8), F.y(y - 3.2), (YW - 16) * PX, 6.4 * PX); t.fillStyle = 'rgba(96,78,52,0.35)'; for (const d of [-2.2, 2.2]) t.fillRect(F.x(x0 + 8), F.y(y + d - 0.6), (YW - 16) * PX, 1.2 * PX); }
     t.filter = 'none';
     // the cobbled road: from in front of the HQ out to the wall line, in the gap above the middle row
-    const ry = oy + 81 + 4 * 46, xa = XS(226), xb = XS(YW - 4), lo = Math.min(xa, xb), w = 9;
+    const ry = oy + 81 + 4 * 46, xa = XS(S.HQ_X + 30), xb = XS(YW - 4), lo = Math.min(xa, xb), w = 9;
     t.fillStyle = 'rgba(120,104,80,0.9)'; t.fillRect(F.x(lo), F.y(ry - w / 2 - 1), Math.abs(xb - xa) * PX, (w + 2) * PX);
     for (let x = lo; x < lo + Math.abs(xb - xa); x += 2.6) for (let y = ry - w / 2 + 1.2, row = 0; y < ry + w / 2 - 0.6; y += 2.3, row++) { const v = (R() - 0.5) * 34; t.fillStyle = `rgb(${158 + v | 0},${146 + v | 0},${124 + v | 0})`; ell(x + (row % 2) * 1.3 + (R() - 0.5) * 0.5, y, 1.05 + R() * 0.25, 0.9, R()); }
     for (const d of [-1, 1]) { t.fillStyle = 'rgba(92,80,62,0.9)'; for (let x = lo; x < lo + Math.abs(xb - xa); x += 3.4) ell(x, ry + d * (w / 2 + 0.6), 1.6, 1.1, R()); } // kerb stones
@@ -1038,27 +1038,33 @@ export function createWorld(st, ctx) {
     drawCrops();
     // each land's own yard props beside its houses (a totem, a sledge and a brazier, a flowering bush, a hay cart): view only
     if (BIO.ready && map.lands) {
-      const yp = {};
+      const yp = {}, inFarm = (x, y) => map.farms.some(f => { const c = Math.cos(f.rot), s = Math.sin(f.rot), dx = x - f.x, dy = y - f.y; return Math.abs(dx * c + dy * s) < f.w / 2 + 3 && Math.abs(-dx * s + dy * c) < f.d / 2 + 3; });
       for (const hh of map.houses) {
         const land = landOf(map, hh.x, hh.y), R = rng(hh.id * 7919 + 3), n = 1 + (R() < 0.5 ? 1 : 0);
         for (let j = 0; j < n; j++) {
           const bk = bioOf(land, BIO_YARD[land], R()); if (!bk) continue;
-          const a = R() * 6.283, d = Math.max(hh.w, hh.d) / 2 + 5 + R() * 5, x = hh.x + Math.cos(a) * d, y = hh.y + Math.sin(a) * d;
-          if (TR.typeAt(map, x, y) !== TR.OPEN) continue;
-          const p = yp[bk] || (yp[bk] = new Pool(grp, bioGeometry(bioModel(bk)), BIO.mat, { cap: 32 })); if (!p.n) p.begin();
-          p.put(X(x), hS(x, y) - 0.1, Z(y), R() * 6.283, 0.9 + R() * 0.25, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+          const bm = bioModel(bk), sc = 0.9 + R() * 0.25, r = Math.hypot(bm.d.size[0], bm.d.size[1]) / 2 * sc; // (props are at human scale: a hay cart is 20 long)
+          const a = R() * 6.283, d = Math.max(hh.w, hh.d) / 2 + r + 2 + R() * 5, x = hh.x + Math.cos(a) * d, y = hh.y + Math.sin(a) * d, rot = R() * 6.283;
+          let clear = TR.typeAt(map, x, y) === TR.OPEN; // (its whole footprint on open ground, not across a road's edge, a field or the next house)
+          for (let q = 0; q < 4 && clear; q++) clear = TR.typeAt(map, x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85) === TR.OPEN && !inFarm(x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85);
+          if (!clear) continue;
+          const p = yp[bk] || (yp[bk] = new Pool(grp, bioGeometry(bm), BIO.mat, { cap: 32 })); if (!p.n) p.begin();
+          p.put(X(x), hS(x, y) - 0.1, Z(y), rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
         }
       }
       // hedgerows along one or both long sides of the crop fields in Humanity's farmland
       const hm = bioModel('hum:hedge');
       if (hm) for (const f of map.farms) {
         if (landOf(map, f.x, f.y) !== 'human') continue;
-        const R = rng(((f.x * 13 + f.y * 7) | 0) + 11), c = Math.cos(f.rot), sn = Math.sin(f.rot), L = hm.d.size[0], n = Math.max(1, Math.round(f.w / L)), sc = f.w / n / L;
+        // segments 0.85-1.1 of the model's length (at human scale a segment is ~43 long, as long as a small field), overlapping
+        // where the field is not a whole number of them, the row exactly as long as the field; a field shorter than a segment gets one smaller one
+        const R = rng(((f.x * 13 + f.y * 7) | 0) + 11), c = Math.cos(f.rot), sn = Math.sin(f.rot), L = hm.d.size[0];
+        const n = Math.max(1, Math.ceil(f.w / (1.1 * L))), sc = f.w / n / L < 0.85 ? Math.min(0.85, f.w / L) : f.w / n / L, seg = L * sc;
         for (const side of [-1, 1]) {
           if (R() < 0.45) continue;
-          const ly = side * (f.d / 2 + 2.5);
+          const ly = side * (f.d / 2 + 1.5 + hm.d.size[1] * sc / 2); // (clear of the field's own fence or wall)
           for (let j = 0; j < n; j++) {
-            const lx = -f.w / 2 + (j + 0.5) * f.w / n, x = f.x + lx * c - ly * sn, y = f.y + lx * sn + ly * c;
+            const lx = n === 1 ? 0 : -f.w / 2 + seg / 2 + j * (f.w - seg) / (n - 1), x = f.x + lx * c - ly * sn, y = f.y + lx * sn + ly * c;
             if (TR.typeAt(map, x, y) !== TR.OPEN) continue;
             const p = yp['hum:hedge'] || (yp['hum:hedge'] = new Pool(grp, bioGeometry(hm), BIO.mat, { cap: 64 })); if (!p.n) p.begin();
             p.put(X(x), hS(x, y) - 0.2, Z(y), -f.rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);

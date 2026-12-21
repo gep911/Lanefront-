@@ -185,7 +185,7 @@ function tips(S, g, pl, k, mem) {
   }
 
   // ---- threats: enemies in the base with no defenses, aircraft with no anti-air, strike buildings with no counter ----
-  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_W + 160;
+  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_W - (S.BACK || 0) + 160; // (from the HQ: as before the room behind the base)
   const nearV = seenFoes.filter(u => nearHq(u) && !u.def.scout && !u.def.support && !aaW(u.def)).reduce((a, u) => a + u.cost, 0);
   const homeV = g.units.filter(u => u.alive && own(u) && nearHq(u) && !u.def.scout && !u.def.support).reduce((a, u) => a + u.cost, 0);
   const guns = mine.filter(b => b.def.cat === 'defense' && b.def.weapons && !aaW(b.def));

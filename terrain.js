@@ -1017,7 +1017,7 @@ function steer(s, u, tx, ty, march, tgt) {
 // and kept as map.ship and map.subm (the same grid where there are no shallows): the distance to anything they cannot enter
 // (sdf), a cost per cell that keeps them off the shore, and one march field per side toward the far end of the sea, where the
 // enemy's sea tiles are.
-const SEA_GOAL = 330; // px from the enemy's edge of the map: the sea in front of its harbor (its sea tiles run from 40 to 404)
+const SEA_GOAL = 210; // px short of where the field begins (map.x0) on the enemy's side: the sea in front of its harbor
 function seaGrid(map, m) {
   const { nx, ny, N } = map, sp = SPEED[m], cl = CLEAR[m], blocked = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const cx = i % nx, cy = (i / nx) | 0; blocked[i] = !sp[map.type[i]] || cx === 0 || cy === 0 || cx === nx - 1 || cy === ny - 1 ? 1 : 0; }
@@ -1069,7 +1069,7 @@ const SEA_FRONT = 3; // columns
 function seaField(map, side, m) {
   const sh = seaOf(map, m || SHIP); if (sh.F[side]) return sh.F[side];
   const { nx, ny, N } = map, cost = sh.cost, F = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), heap = new Heap(4096);
-  const ga = side === 0 ? Math.floor((map.W - SEA_GOAL) / CELL) : 0, gb = side === 0 ? nx - 1 : Math.ceil(SEA_GOAL / CELL);
+  const g = map.x0 - SEA_GOAL, ga = side === 0 ? Math.floor((map.W - g) / CELL) : 0, gb = side === 0 ? nx - 1 : Math.ceil(g / CELL);
   for (let cy = 0; cy < ny; cy++) for (let cx = ga; cx <= gb; cx++) { const i = cy * nx + cx; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
   seaRun(map, cost, F, next, heap);
   const seen = new Uint8Array(N), stack = [], part = [];
