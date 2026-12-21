@@ -8,7 +8,7 @@ const RC = (typeof module !== 'undefined' && module.exports ? require('./races.j
 const RACES = RC ? RC.RACES : { human: { name: 'Humanity', adj: 'Human', traits: [] } }, RACE_KEYS = RC ? RC.RACE_KEYS : ['human'];
 
 // ---------- maps ----------
-// lane: one long lane, a base at each end (teammates share their side's base). island (GEP 2026-12-17, the 2v2 map): every
+// lane: one long lane, a base at each end (1v1). island (GEP 2026-12-17, the 2v2 map; every team of two plays there): every
 // player has a base of their own, two per side one above the other, with a sea between the teammates; a channel of deep water
 // runs down the middle of the map, and in the middle of it an island ringed by shallows that every unit can wade, with
 // mountains above and below. Every unit heads for the middle, then the army splits in half between the two enemy bases.
@@ -41,18 +41,18 @@ const COLS = 8, ROWS = 11, MAX_SLOTS = COLS * ROWS, WALL0 = 100, WALLS = 11, WAL
 // Both teams get the total of the bigger team, so an uneven match still has even armies. MAX_UNITS is the 1v1 cap.
 // Every player has a cap of their own (GEP 2026-12-19: "make sure the unit cap is not shared between players, otherwise a
 // stronger player might be able to essentially choke out his opponent"): a player is a seat (s.cmdrs: a person or an AI),
-// their team's total is split evenly between the team's seats (c.cap: 100 each in 2v2 and 4v4, 117/117/116 in 3v3, a lone
-// player against two keeps all 200), and only that seat's own units count against it. So nobody, enemy or ally, can fill the
-// field and stall someone else's buildings. A unit belongs to its player (u.pl) and, on a base that two or more seats share,
-// to the seat that built the building it came from (b.by) or that called it (P.cur): u.k, absent for seat 0.
+// their team's total is split evenly between the team's seats (c.cap: 100 each in 2v2, a lone player against two keeps all
+// 200), and only that seat's own units count against it. So nobody, enemy or ally, can fill the field and stall someone
+// else's buildings. A unit belongs to its player (u.pl). Since 2026-12-21 every seat has a base of its own (setupTeams), so
+// the seat on a base (k, u.k) is always 0; seatIx/curSeat/ownSeat keep their shape for the callers.
 const UNIT_CAPS = [150, 200, 350, 400], MAX_UNITS = UNIT_CAPS[0], SEATS_MAX = 8; // SEATS_MAX: seats one base can have (seatIx)
 function capFor(players) { return UNIT_CAPS[Math.max(1, Math.min(UNIT_CAPS.length, players | 0)) - 1]; }
 function shareCaps(s) { // createGame: each seat's share of its team's total
   if (s.cmdrs) for (const side of [0, 1]) { const mine = s.cmdrs.filter(c => c.side === side), n = mine.length; mine.forEach((c, j) => { c.cap = Math.floor(s.cap / n) + (j < s.cap % n ? 1 : 0); }); }
 }
 const seatIx = (pl, k) => pl * SEATS_MAX + (k || 0); // a key for counting units by seat (livingBySeat)
-const curSeat = P => (P && P.purse && P.cur != null ? P.cur : 0); // the seat acting for player P right now (inside asCmd), else 0
-const ownSeat = (P, b) => !P.purse || (b.by || 0) === curSeat(P); // a unit building whose units count against the acting seat's cap
+const curSeat = P => 0; // the seat acting for player P: always its one seat
+const ownSeat = (P, b) => true; // a unit building whose units count against the acting seat's cap: all of the player's
 // pl: the player (on the lane, the side); k: their seat on it (0 unless a base has several). A base with no seat of its own
 // (a solo lane match has no s.cmdrs) has the team's whole total.
 function unitCap(s, pl, k) {
@@ -310,7 +310,7 @@ const UNITS = {
               { name: 'Thunderbolt', type: 'energy', dmg: 186, pen: 600, range: 185, cd: 2.8, spell: 'bolt', sky: true, burn: true },
               { name: 'EMP burst', type: 'energy', dmg: 0, pen: 0, range: 190, cd: 8, spell: 'emp', radius: 60, stun: 3.5, air: true }],
     blurb: 'A storm-hermit sealed in a lightning-rod reliquary: forked lightning, thunderbolts and EMP bursts that send aircraft home to rearm, and when the fighting starts it raises a ward that shields itself and every ally close by.' },
-  // Commanders (GEP round 11): bought at the HQ, one alive per side. A warlord buffs everything near it; a champion is one huge fighter.
+  // Commanders (GEP round 11): bought at the HQ's unit shop and trained there (GEP 2026-12-21: one of each kind alive per player). A warlord buffs everything near it; a champion is one huge fighter.
   marshal: { name: 'Banner marshal', age: 1, cls: 'cav', commander: 'aura', hp: 520, armor: 6, speed: 46, r: 9, cost: 700, look: 'marshal', scale: 1.2,
     aura: { r: 150, dmg: 0.25, dr: 0.2, regen: 0.01 },
     weapons: [{ name: 'Warlord blade', type: 'blade', dmg: 22, pen: 8, range: 16, cd: 1.2, melee: true }], blurb: 'Rides behind the line under a great banner: units near him deal +25% damage, take 20% less and heal 1%/s.' },
@@ -349,10 +349,60 @@ const UNITS = {
               { name: 'Canticle gatling', type: 'pierce', dmg: 40, pen: 500, range: 280, cd: 0.06, proj: 'bullet' }],
     blurb: 'A cathedral that walks. The Crucible cannon on its right arm hurls a burning plasma bolt that cracks the heaviest plate and sets its surroundings alight; the Canticle gatling on its left arm scythes down infantry and light vehicles. It cannot shoot at aircraft: Seraph gunships and Requiem bombers bring it down.' },
 };
-// What the HQ offers each Age: its basic infantry (bought one at a time) and two commanders (one alive at a time).
+// What the HQ offers each Age: its basic infantry (bought one at a time) and two commanders (a warlord and a champion: one of each alive at a time, trained at the HQ first).
 const HQ_OFFER = { 1: { inf: 'spearman', cmd: ['marshal', 'champion'] }, 2: { inf: 'musketeer', cmd: ['general', 'ironclad'] },
   3: { inf: 'rifleman', cmd: ['fieldmarshal', 'landbreaker'] }, 4: { inf: 'mechinf', cmd: ['cmdtrack', 'goliath'] }, 5: { inf: 'warden', cmd: ['hierarch', 'colossus'] } };
 const MUSTER_K = 1.3; // HQ recruits cost 30% more than the spawner price (spawners produce them for free)
+// The HQ's unit shop (GEP 2026-12-21): "the unit shop, where you can buy the basic unit of the age, champion, commander but
+// also add the ground anti-air unit ... add a build time for the champion and commander, the rest of the units bought from the
+// HQ spawn instantly". Recruits and anti-air guns march out at once (at the recruit markup); a commander or champion trains at
+// the HQ for HERO_TIME seconds first. One of each kind can be in the field (or training) at a time.
+const HERO_KINDS = ['aura', 'champion']; // the warlord (commander) and the giant fighter (champion)
+const HERO_NAME = { aura: 'Commander', champion: 'Champion' };
+const HERO_TIME = { aura: [0, 20, 25, 30, 35, 40], champion: [0, 30, 38, 45, 52, 60] }; // training seconds by the hero's Age
+// Hero upgrades (GEP 2026-12-21): "an upgrade window with commander/champion upgrades, I want to see a variety, from more stats,
+// like damage, armor penetration, attack speed, health, etc, but also buff to the auras, try to be creative". Bought at the HQ for
+// one kind of hero; they last the whole match and reach the one in the field at once and every later one, in every Age.
+// Ranked upgrades (ranks) open one rank per Age (rank r from Age r + from - 1); a rank costs price x HERO_RANK_K of the Age it
+// opens in, so it costs the same whenever it is bought. Talents (one rank) open in their minAge. fx: stats of the hero itself
+// (through modsFor); aura: stats added to a commander's aura (r is a share of its radius; rof, spd, pen are new aura stats);
+// the other keys are read where they act (fitCommander puts them on the unit).
+const HERO_RANK_K = [0, 1, 2.5, 4, 6, 8];
+const HERO_UPS = {
+  // Commander (the warlord): its aura first, then the warlord itself
+  a_radius: { hero: 'aura', name: 'Tall standards', text: 'Aura reaches 10% farther', ranks: 5, aura: { r: 0.1 }, price: 150 },
+  a_dmg:    { hero: 'aura', name: 'War cry', text: 'Aura: +5% damage', ranks: 5, aura: { dmg: 0.05 }, price: 220 },
+  a_dr:     { hero: 'aura', name: 'Steadfast ranks', text: 'Aura: units take 3% less damage', ranks: 5, aura: { dr: 0.03 }, price: 200 },
+  a_regen:  { hero: 'aura', name: 'Field surgeons', text: 'Aura: units heal 0.3% of their health per second', ranks: 5, aura: { regen: 0.003 }, price: 180 },
+  a_rof:    { hero: 'aura', name: 'Drum cadence', text: 'Aura: +5% attack speed', ranks: 5, aura: { rof: 0.05 }, price: 200 },
+  a_pen:    { hero: 'aura', name: 'Weak-point drill', text: 'Aura: +8% armor penetration', ranks: 5, aura: { pen: 0.08 }, price: 180 },
+  a_spd:    { hero: 'aura', name: 'Route march', text: 'Aura: units move 6% faster', ranks: 3, aura: { spd: 0.06 }, price: 140 },
+  a_guard:  { hero: 'aura', name: 'Household guard', text: 'The commander itself: +15% health and +10% armor', ranks: 5, fx: { hp: 0.15, armor: 0.1 }, price: 150 },
+  a_rally:  { hero: 'aura', name: 'Rallying horn', text: 'Every 20 s in a fight, everyone in the aura heals 12% of their health at once', minAge: 1, rally: 0.12, price: 400 },
+  a_calm:   { hero: 'aura', name: 'Iron resolve', text: 'Units in the aura shake off stuns, roots and EMP twice as fast', minAge: 2, calm: 0.5, price: 350 },
+  a_dread:  { hero: 'aura', name: 'Dread banner', text: 'Enemies inside the aura deal 15% less damage', minAge: 3, dread: 0.15, price: 450 },
+  a_last:   { hero: 'aura', name: 'Last orders', text: 'When the commander falls, its aura stays on everyone near it for 15 s at double strength', minAge: 4, last: 15, price: 400 },
+  a_exalt:  { hero: 'aura', name: 'Exalted presence', text: 'Every effect of the aura 25% stronger', minAge: 5, exalt: 0.25, price: 500 },
+  // Champion (the giant fighter): its stats first, then its talents
+  c_hp:     { hero: 'champion', name: 'Tempered plate', text: '+12% health', ranks: 5, fx: { hp: 0.12 }, price: 200 },
+  c_dmg:    { hero: 'champion', name: 'Heavier blows', text: '+10% damage', ranks: 5, fx: { dmg: 0.1 }, price: 220 },
+  c_pen:    { hero: 'champion', name: 'Armor-piercing', text: '+15% armor penetration', ranks: 5, fx: { pen: 0.15 }, price: 180 },
+  c_rof:    { hero: 'champion', name: 'Battle tempo', text: '+8% attack speed', ranks: 5, fx: { rof: 0.08 }, price: 200 },
+  c_armor:  { hero: 'champion', name: 'Layered armor', text: '+12% armor (takes less damage)', ranks: 5, fx: { armor: 0.12 }, price: 180 },
+  c_range:  { hero: 'champion', name: 'Far reach', text: '+8% weapon range (its guns, not its blades)', ranks: 4, from: 2, fx: { range: 0.08 }, price: 160 },
+  c_speed:  { hero: 'champion', name: 'Long stride', text: 'Moves 8% faster', ranks: 3, fx: { speed: 0.08 }, price: 140 },
+  c_siege:  { hero: 'champion', name: 'Wall-breaker', text: '+50% damage to buildings and walls', minAge: 1, siege: 0.5, price: 300 },
+  c_thorns: { hero: 'champion', name: 'Spiked hull', text: 'Melee attackers take back 40% of the damage they deal it', minAge: 1, thorns: 0.4, price: 250 },
+  c_leech:  { hero: 'champion', name: 'Bloodthirst', text: 'Heals by 10% of the damage it deals', minAge: 2, leech: 0.1, price: 350 },
+  c_bulwark:{ hero: 'champion', name: 'Bulwark', text: 'Allies within 100 of it take 15% less damage', minAge: 2, bulwark: { r: 100, dr: 0.15 }, price: 350 },
+  c_stand:  { hero: 'champion', name: 'Last stand', text: 'Below 35% health: +40% damage and +30% attack speed', minAge: 3, stand: 0.35, price: 350 },
+  c_unstop: { hero: 'champion', name: 'Unstoppable', text: 'Never stunned, rooted or knocked out by EMP', minAge: 3, unstop: true, price: 300 },
+  c_wide:   { hero: 'champion', name: 'Wide arc', text: 'Splash and cleave reach 50% farther', minAge: 3, wide: 0.5, price: 300 },
+  c_undying:{ hero: 'champion', name: 'Undying', text: 'Once in its life a killing blow leaves it standing at 35% health', minAge: 4, undying: 0.35, price: 450 },
+  c_terror: { hero: 'champion', name: 'Terror', text: 'Enemies within 130 of it deal 15% less damage', minAge: 4, terror: { r: 130, k: 0.15 }, price: 400 },
+  c_legend: { hero: 'champion', name: 'Living legend', text: '+20% health, damage and attack speed', minAge: 5, fx: { hp: 0.2, dmg: 0.2, rof: 0.2 }, price: 500 }
+};
+const HERO_UP_KEYS = Object.keys(HERO_UPS);
 
 // Buildings. `next` is the building it becomes at the next Age.
 const BUILDINGS = {
@@ -1041,17 +1091,59 @@ function restoreRand(s) { s.rand = randOf(s); return s; }
 // the water."
 // A player's building land runs from their own end of the map out to the build line, BUILD_X from that end, across the rows of
 // their base (landBand: the lane between its edges; on the coast down to the water; on the island map their own half of the
-// side). A building goes anywhere on it where its footprint stays on dry ground and clear of every other building (FOOT: half
-// its width across the lane, half its depth along it; a wall is a segment one old wall tile long, so segments laid 46 apart
-// close a line). A sea building stands on the shore: dry ground under the back of its quay, the front of the quay partly out
-// on the water. Units walk through buildings: only an enemy wall stops a unit (the wall pass in step).
-const BUILD_X = 490, BUILD_EDGE = 6, QUAY_BACK = 16, QUAY_OUT = 42, WALL_HY = 23;
-const FOOT = { hq: [34, 40], bld: [22, 20], wall: [12, WALL_HY], line: [15, WALL_HY], sea: [23, 0] };
+// side). A building goes anywhere on it where its footprint stays on dry ground and clear of every other building (footHalf:
+// half its width across the lane, half its depth along it). A sea building stands on the shore: dry ground under the back of
+// its quay, the front of the quay partly out on the water. Units walk through buildings: only an enemy wall stops a unit (the
+// wall pass in step).
+// The lock grid (GEP 2026-12-21 09:59 UTC: "make the buildings lock with each other ... show ... a grid of where those locks
+// are ... to help players build efficiently without wasting space"). Cells CELL_W across the lane by CELL_H along it, in lines
+// GRID_X0 + n CELL_W from a player's own end of the map and n CELL_H from the middle of their HQ, which fills 2 x 2 cells; the
+// last column ends on the build line. Every building is whole cells (cellsOf), so buildings set on the grid stand flush against
+// each other, the HQ and the build line. A wall or line work is half a cell thick (two lines of them fill a column) and one wall
+// segment long (WALL_HY: segments 46 apart, in rows from the top of the base, close the lane as before); a quay is one or two
+// cells wide and stands flush with the shore (quayY). A spot off the grid is still allowed (Alt in the panel: lockSpot is the
+// panel's and the AI's helper, not a rule).
+const CELL_W = 44, CELL_H = 40, GRID_X0 = (HQ_X - CELL_W) % CELL_W; // 20: two grid lines run along the HQ's sides
+const BUILD_X = GRID_X0 + 11 * CELL_W, BUILD_EDGE = 6, QUAY_BACK = 16, QUAY_OUT = 42, WALL_HY = 23; // 504: 11 columns of land
+const FOOT = { hq: [CELL_W, CELL_H], bld: [CELL_W / 2, CELL_H / 2], wall: [CELL_W / 4, WALL_HY], line: [CELL_W / 4, WALL_HY], sea: [CELL_W / 2, 0] };
 const footKind = d => !d || d.cat === 'hq' ? 'hq' : d.sea ? 'sea' : d.cat === 'wall' ? (d.line ? 'line' : 'wall') : 'bld';
+// Building sizes (GEP 2026-12-21 10:00 UTC: "Make the more expensive buildings larger, taking 2 (side by side) and 4 (square
+// blocks)"): 1 a cell, 2 two cells side by side (along the lane), 4 a block of 2 x 2. A line of buildings keeps its size through
+// the Ages (the next-Age version a building is refitted into stands on the same ground), so the size goes by how dear the whole
+// line is: each version's price over its Age's plainest building (AGE_PLAIN), averaged; SIZE_2 and up two cells, SIZE_4 and up
+// four. So the Barracks line is one cell, the archery line (to rocket batteries) two, the Stables line (cavalry, then tanks) and
+// the Castle line a block, strikes a block. Race buildings take the size of the Humanity building in their role (def.base).
+// Walls, line works, mines and the HQ are not sized this way. A quay is two cells wide for 2 and 4 (the shore sets its depth).
+const AGE_PLAIN = [0, 150, 190, 250, 450, 1000], SIZE_2 = 1.9, SIZE_4 = 3;
+const BLD_R = [0, 16, 22, 22, 30]; // a building's body radius (what reaches it, what it shields) by its cells
+let CELLS = null;
+function cellsOf(d) {
+  if (!d || !d.cat || d.cat === 'hq' || d.cat === 'wall' || d.cat === 'mine') return 1;
+  if (d.cells) return d.cells;
+  if (!CELLS) { // every line of buildings (linked by next, joined where two lines meet), once
+    const key = new Map(Object.entries(BUILDINGS).map(([k, b]) => [b, k])), up = {}, find = k => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; };
+    for (const k in BUILDINGS) up[k] = k;
+    for (const k in BUILDINGS) if (BUILDINGS[k].next && BUILDINGS[BUILDINGS[k].next]) up[find(k)] = find(BUILDINGS[k].next);
+    const sum = {}, n = {};
+    for (const k in BUILDINGS) { const b = BUILDINGS[k], r = find(k); sum[r] = (sum[r] || 0) + b.cost / (AGE_PLAIN[b.age] || AGE_PLAIN[1]); n[r] = (n[r] || 0) + 1; }
+    CELLS = new Map();
+    for (const k in BUILDINGS) { const r = find(k), m = sum[r] / n[r]; CELLS.set(k, m >= SIZE_4 ? 4 : m >= SIZE_2 ? 2 : 1); }
+    CELLS.key = key;
+  }
+  const k = CELLS.key.get(d), base = d.base && BUILDINGS[d.base];
+  return base && base !== d ? cellsOf(base) : CELLS.get(k) || 1;
+}
+// half the width (across the lane) and half the depth (along it) of the ground a building covers
+function footHalf(d) {
+  const k = footKind(d), f = FOOT[k];
+  if (k !== 'bld' && k !== 'sea') return f;
+  const n = cellsOf(d);
+  return [n > 1 ? f[0] * 2 : f[0], n > 2 ? f[1] * 2 : f[1]];
+}
 const seaDir = (s, y) => s && s.map && s.map.sea ? (s.map.sea.y > y ? 1 : -1) : 1; // which way the water lies from a point: +1 south
 // The ground a building covers: { x0, x1, y0, y1 }. A sea building's reaches QUAY_OUT toward the water and QUAY_BACK inland.
 function footRect(s, d, x, y) {
-  const k = footKind(d), f = FOOT[k];
+  const k = footKind(d), f = footHalf(d);
   if (k === 'sea') { const dir = seaDir(s, y); return { x0: x - f[0], x1: x + f[0], y0: y - (dir > 0 ? QUAY_BACK : QUAY_OUT), y1: y + (dir > 0 ? QUAY_OUT : QUAY_BACK) }; }
   return { x0: x - f[0], x1: x + f[0], y0: y - f[1], y1: y + f[1] };
 }
@@ -1074,13 +1166,9 @@ function anyPt(R, f) { // f at points over the rectangle, 8 px apart or closer, 
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) if (f(R.x0 + 1 + (R.x1 - R.x0 - 2) * i / nx, R.y0 + 1 + (R.y1 - R.y0 - 2) * j / ny)) return true;
   return false;
 }
-// Why this building cannot stand here for this player (null: it can). extra: more footprints to keep clear of (the AI sizing
-// up its room, a row of walls laid in one go).
-function spotErr(s, pl, d, x, y, extra) {
-  const P = s.players[pl];
-  if (!P || !d) return 'Not a place to build';
-  if (!(Number.isFinite(x) && Number.isFinite(y))) return 'Not a place to build';
-  const R = footRect(s, d, x, y), a = P.side ? W - R.x1 : R.x0, b = P.side ? W - R.x0 : R.x1; // from this player's own end of the map
+// Why the ground itself will not take this building here (null: it will): past the line, off the base, wet or rough.
+function groundErr(s, P, d, R, y) {
+  const a = P.side ? W - R.x1 : R.x0, b = P.side ? W - R.x0 : R.x1; // from this player's own end of the map
   if (b > BUILD_X) return 'Past your build line';
   if (a < BUILD_EDGE) return 'Too close to the edge of the map';
   const [y0, y1] = landBand(P);
@@ -1095,6 +1183,16 @@ function spotErr(s, pl, d, x, y, extra) {
     let wet = false;
     if (anyPt(R, (px, py) => { const g = groundOf(s, px, py); if (g === 1) wet = true; return g !== 0; })) return wet ? 'Only sea buildings stand in the water' : 'Rough ground';
   }
+  return null;
+}
+// Why this building cannot stand here for this player (null: it can). extra: more footprints to keep clear of (the AI sizing
+// up its room, a row of walls laid in one go).
+function spotErr(s, pl, d, x, y, extra) {
+  const P = s.players[pl];
+  if (!P || !d) return 'Not a place to build';
+  if (!(Number.isFinite(x) && Number.isFinite(y))) return 'Not a place to build';
+  const R = footRect(s, d, x, y), e = groundErr(s, P, d, R, y);
+  if (e) return e;
   for (const o of s.buildings) if (o.alive && rectsMeet(R, footRect(s, o.def, o.x, o.y))) return 'Too close to ' + (o.hq ? 'the HQ' : o.pl === pl ? 'your ' + o.def.name : o.def.name);
   if (extra) for (const r of extra) if (rectsMeet(R, r)) return 'Too close to another building';
   return null;
@@ -1108,51 +1206,130 @@ function shoreY(s, pl) {
   for (let y = mid; Math.abs(y - mid) < LANE_H; y += dir * 2) if (groundOf(s, x, y) === 1) return y - dir * QUAY_OUT;
   return null;
 }
+// The y where a quay of this size at x stands flush with the shore: the furthest inland that its front still touches the water
+// (null: the shore there takes none). Kept per map (the shore never moves).
+const QUAYS = new WeakMap();
+function quayY(s, P, d, x) {
+  if (!HAS_SEA || !s.map) return null;
+  let m = QUAYS.get(s.map); if (!m) QUAYS.set(s.map, m = new Map());
+  const f = footHalf(d), k = x + ',' + f[0] + ',' + P.base;
+  if (m.has(k)) return m.get(k);
+  const sy = shoreY(s, P.id), mid = LANE_MID + P.base * BASE_DY, dir = seaDir(s, mid);
+  let out = null;
+  if (sy != null) for (let y = sy - dir * 60; Math.abs(y - sy) <= 60; y += dir) if (!groundErr(s, P, d, footRect(s, d, x, y), y)) { out = y; break; }
+  m.set(k, out);
+  return out;
+}
+// The grid's spot (a building's middle) nearest (x, y) for this building, whether it fits or not: { x, y }.
+function gridY0(P) { return LANE_MID + (P ? P.base * BASE_DY : 0); } // a grid line through the middle of the player's HQ
+const WALL_Y0 = TOP - 1; // wall rows: 46 apart from the top of the base (as the old wall tiles)
+function snapLock(s, P, d, x, y) {
+  const k = footKind(d), [hx, hy] = footHalf(d), half = k === 'wall' || k === 'line', gx = half ? CELL_W / 2 : CELL_W;
+  const xo = P.side ? W - x : x, i = Math.round((xo - GRID_X0 - hx) / gx), cx = GRID_X0 + hx + i * gx, X = P.side ? W - cx : cx;
+  if (k === 'sea') { const q = quayY(s, P, d, X); return { x: X, y: q != null ? q : Math.round(y) }; }
+  const y0 = half ? WALL_Y0 + P.base * BASE_DY : gridY0(P), gy = half ? 2 * WALL_HY : CELL_H;
+  return { x: X, y: y0 + hy + Math.round((y - y0 - hy) / gy) * gy };
+}
+// The spot where this building locks on nearest (x, y), within r (default: about its own size): a spot of the grid, or one
+// flush against a building already standing (a side, its ends lined up). null: none that fits near. The panel's ghost and a
+// click snap to it; the AI's layout is the grid itself (aiSpots).
+function lockSpot(s, pl, key, x, y, r) {
+  const d = typeof key === 'string' ? BUILDINGS[key] : key, P = s.players[pl];
+  if (!d || !P || !Number.isFinite(x) || !Number.isFinite(y) || d.cat === 'mine') return null;
+  const k = footKind(d), [hx, hy] = footHalf(d), half = k === 'wall' || k === 'line', gx = half ? CELL_W / 2 : CELL_W, gy = half ? 2 * WALL_HY : CELL_H;
+  const lim = r != null ? r : Math.max(hx, hy) * 2 + 24;
+  let best = null, bd = lim * lim;
+  const at = (cx, cy, pref) => {
+    const dd = (cx - x) * (cx - x) + (cy - y) * (cy - y) - pref;
+    if (dd < bd && !spotErr(s, pl, d, cx, cy)) { bd = dd; best = { x: cx, y: cy }; }
+  };
+  const c = snapLock(s, P, d, x, y), sx = P.side ? -1 : 1;
+  for (let di = -2; di <= 2; di++) {
+    const X = c.x + sx * di * gx;
+    if (k === 'sea') { const q = quayY(s, P, d, X); if (q != null) at(X, q, 40); continue; }
+    for (let dj = -2; dj <= 2; dj++) at(X, c.y + dj * gy, 40);
+  }
+  for (const o of s.buildings) { // flush against a building near (one set off the grid, or a quay along the shore)
+    if (!o.alive || Math.abs(o.x - x) > lim + 60 || Math.abs(o.y - y) > lim + 60) continue;
+    const R = footRect(s, o.def, o.x, o.y);
+    if (k === 'sea') { if (o.def.sea) for (const X of [R.x0 - hx, R.x1 + hx]) { const q = quayY(s, P, d, X); if (q != null) at(X, q, 0); } continue; }
+    for (const [cx, cy] of [[R.x1 + hx, R.y0 + hy], [R.x1 + hx, R.y1 - hy], [R.x0 - hx, R.y0 + hy], [R.x0 - hx, R.y1 - hy],
+      [R.x0 + hx, R.y0 - hy], [R.x1 - hx, R.y0 - hy], [R.x0 + hx, R.y1 + hy], [R.x1 - hx, R.y1 + hy]]) at(cx, cy, 0);
+  }
+  return best;
+}
+// The free cells of a player's land (each { x, y }, a cell's middle): the grid the panel shows while a building is being placed.
+// sea: the quay spots along the shore instead (for this sea building).
+function lockCells(s, pl, key) {
+  const P = s.players[pl], d = typeof key === 'string' ? BUILDINGS[key] : key, out = [];
+  if (!P) return out;
+  if (d && d.sea) {
+    for (let xo = GRID_X0 + footHalf(d)[0]; xo + footHalf(d)[0] <= BUILD_X; xo += CELL_W) { const X = P.side ? W - xo : xo, q = quayY(s, P, d, X); if (q != null && !spotErr(s, pl, d, X, q)) out.push({ x: X, y: q }); }
+    return out;
+  }
+  const [y0, y1] = landBand(P), m = gridY0(P), one = { cat: 'support' };
+  for (let xo = GRID_X0 + CELL_W / 2; xo < BUILD_X; xo += CELL_W) for (let y = m - CELL_H * Math.floor((m - y0) / CELL_H) + CELL_H / 2; y + CELL_H / 2 <= y1; y += CELL_H) {
+    const X = P.side ? W - xo : xo;
+    if (!spotErr(s, pl, one, X, y)) out.push({ x: X, y });
+  }
+  return out;
+}
 // A build order's spot, as whole numbers (online games send it as is; every browser rounds it the same way), or null. Tests and
 // tools may also name a spot of the old build grid by its number (gridPos: 0-87 the grid, WALL0.. the two wall lines).
 function spotOf(at, P) {
   if (typeof at === 'number') return P && Number.isInteger(at) && (gridFree(at) || (at >= WALL0 && at < WALL0 + 2 * WALLS)) ? gridPos(P.side, at, P.base) : null;
   return at && typeof at === 'object' && Number.isFinite(+at.x) && Number.isFinite(+at.y) ? { x: Math.round(+at.x), y: Math.round(+at.y) } : null;
 }
-// The AI's layout (it has no hand to place with). Its spots: the old build grid first (an 8 x 11 grid round the HQ, columns
-// 0-2 behind it and 4-7 in front, rows 46 apart; two wall lines at the front, at WALL_X and WALL_GAP further out; a shore row
-// along the water), in the order it always built (rows from the middle out; defenses from the front, the rest from the back;
-// walls on the inner line, then the outer; sea buildings from the HQ out), then a finer lattice over the rest of its land in
-// the same order, so a base that a player has built over by hand (a shared team base) still finds room.
+// The old build grid's spots, by number (tests, tools and the test room still name them): the 8 x 11 grid round the HQ, rows 46
+// apart as before; columns 0-2 behind the HQ on the lock grid's first three columns, 3 the HQ's, 4-7 in front as far from the
+// inner wall line as they always were (52 apart: off the lock grid; the test room snaps them on to it, snapLock); and the two
+// wall lines at the front of the last column (inner, outer), rows 46 apart.
 function wallLine(i) { return i >= WALL0 ? ((i - WALL0) / WALLS) | 0 : 0; } // 0 inner, 1 outer
 function gridPos(side, i, k) { // k: which of the side's bases (the island map has two, the lower one BASE_DY further down)
   let x, y;
-  if (i >= WALL0) { x = WALL_X + wallLine(i) * WALL_GAP; y = 58 + (i - WALL0) % WALLS * 46; }
-  else { x = 40 + (i % COLS) * 52; y = 58 + ((i / COLS) | 0) * 46; }
+  const inner = BUILD_X - CELL_W * 3 / 4, c = i % COLS;
+  if (i >= WALL0) { x = inner + wallLine(i) * CELL_W / 2; y = WALL_Y0 + WALL_HY + (i - WALL0) % WALLS * 2 * WALL_HY; }
+  else { x = c < 3 ? GRID_X0 + CELL_W / 2 + c * CELL_W : c === 3 ? HQ_X : inner - (WALL_X - 40 - 52 * c); y = 58 + ((i / COLS) | 0) * 46; }
   return { x: side === 0 ? x : W - x, y: y + (k ? k * BASE_DY : 0) };
 }
 const gridFree = i => i >= 0 && i < MAX_SLOTS && !HQ_CELLS.includes(i); // a grid spot the HQ does not cover
-const SPOTS = new Map(); // the AI's spots by map size, side, base and kind (a pure function of those: the same on every machine)
+// The AI's layout (it has no hand to place with): the lock grid, in the order it always built. Defenses from the front (the last
+// column kept for its walls), the rest from the back, a column at a time, rows from the middle out; walls on the inner line, then
+// the outer, at the front of the last column; quays along the shore from the HQ out. After the grid (out.nLock spots) a finer
+// lattice over the rest of its land in the same order, so a base that a player has built over off the grid still finds room.
+const SPOTS = new Map(); // the AI's spots by map size, side, base, kind and size (a pure function of those: the same on every machine)
 function aiSpots(P, d) {
-  const k = footKind(d), kind = k === 'sea' ? 'sea' : k === 'wall' || k === 'line' ? 'wall' : d && d.cat === 'defense' && !d.arty ? 'front' : 'back';
-  const key = [W, H, BASE_DY, HAS_SEA ? 1 : 0, P.side, P.base, kind].join();
+  const k = footKind(d), n = cellsOf(d), kind = k === 'sea' ? 'sea' : k === 'wall' || k === 'line' ? 'wall' : d && d.cat === 'defense' && !d.arty ? 'front' : 'back';
+  const key = [W, H, BASE_DY, HAS_SEA ? 1 : 0, P.side, P.base, kind, n].join();
   let out = SPOTS.get(key);
   if (out) return out;
   out = [];
-  const X = x => P.side === 0 ? x : W - x, [y0, y1] = landBand(P), mid = LANE_MID + P.base * BASE_DY;
-  const rowsOf = (a, b, step) => { const r = []; for (let y = a; y <= b; y += step) r.push(y); return r.sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid) || p - q); };
-  if (kind === 'sea') { // along the shore from the HQ out: down each column toward the water, the first spot that fits wins
-    const dir = P.base ? -1 : 1, from = dir > 0 ? LANE_H - TOP - 40 : P.base * BASE_DY + TOP + 40, to = dir > 0 ? y1 : y0;
-    const cols = [...Array(SEAS).keys()].sort((a, b) => Math.abs(a - 3.5) - Math.abs(b - 3.5) || a - b).map(i => 40 + i * 52);
-    for (let x = 40 + 26; x <= BUILD_X - 23; x += 52) cols.push(x);
-    cols.push(BUILD_X - 34);
-    for (const x of cols) for (let y = from; dir > 0 ? y <= to : y >= to; y += dir * 3) out.push({ x: X(x), y });
+  const X = x => P.side === 0 ? x : W - x, [y0, y1] = landBand(P), mid = gridY0(P), [hx, hy] = footHalf(d);
+  const yEnd = Math.min(y1, BOT + 2 + P.base * BASE_DY);
+  const midOut = list => list.sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid) || p - q);
+  if (kind === 'sea') { // columns from the HQ out (autoSpot finds each one's quay)
+    const cols = [];
+    for (let x = GRID_X0 + hx; x + hx <= BUILD_X; x += CELL_W) cols.push(x);
+    cols.sort((a, b) => Math.abs(a - HQ_X) - Math.abs(b - HQ_X) || a - b);
+    for (const x of cols) out.push({ x: X(x), y: null });
+    out.nLock = out.length;
   } else if (kind === 'wall') {
     for (let l = 0; l < WALL_LINES; l++) for (const r of ROW_ORDER) out.push(gridPos(P.side, WALL0 + l * WALLS + r, P.base));
-    const rows = rowsOf(y0 + WALL_HY, Math.min(y1, BOT + 2 + P.base * BASE_DY) - WALL_HY, 23);
-    for (let x = BUILD_X - 15; x >= BUILD_X - 160; x -= 16) for (const y of rows) out.push({ x: X(x), y });
+    out.nLock = out.length;
+    const rows = midOut(Array.from({ length: Math.floor((yEnd - y0) / WALL_HY) }, (_, j) => y0 + WALL_HY + j * WALL_HY).filter(y => y + WALL_HY <= yEnd));
+    for (let x = BUILD_X - CELL_W * 5 / 4; x >= BUILD_X - 7 * CELL_W / 2; x -= CELL_W / 2) for (const y of rows) out.push({ x: X(x), y });
   } else {
-    const front = kind === 'front';
-    for (let c = 0; c < COLS; c++) for (const r of ROW_ORDER) { const i = r * COLS + (front ? COLS - 1 - c : c); if (gridFree(i)) out.push(gridPos(P.side, i, P.base)); }
-    const rows = rowsOf(y0 + 22, Math.min(y1, BOT + 2 + P.base * BASE_DY) - 22, 23), xs = [];
-    for (let x = BUILD_EDGE + 22; x <= BUILD_X - 22; x += 13) xs.push(x);
+    const front = kind === 'front', xs = [], ys = [];
+    for (let x = GRID_X0 + hx; x + hx <= BUILD_X - CELL_W; x += CELL_W) xs.push(x); // (the last column: the AI's walls)
     if (front) xs.reverse();
-    for (const x of xs) for (const y of rows) out.push({ x: X(x), y });
+    for (let y = mid - CELL_H * Math.floor((mid - y0) / CELL_H) + hy; y + hy <= yEnd; y += CELL_H) if (y - hy >= y0) ys.push(y);
+    midOut(ys);
+    for (const x of xs) for (const y of ys) out.push({ x: X(x), y });
+    out.nLock = out.length;
+    const rows = midOut(Array.from({ length: Math.ceil((yEnd - y0) / 23) }, (_, j) => y0 + hy + j * 23).filter(y => y + hy <= yEnd)), fx = [];
+    for (let x = BUILD_EDGE + hx; x <= BUILD_X - hx; x += 13) fx.push(x);
+    if (front) fx.reverse();
+    for (const x of fx) for (const y of rows) out.push({ x: X(x), y });
   }
   SPOTS.set(key, out);
   return out;
@@ -1163,7 +1340,10 @@ function autoSpot(s, pl, key, extra) {
   const d = typeof key === 'string' ? BUILDINGS[key] : key, P = s.players[pl];
   if (!d || !P || (d.sea && !HAS_SEA)) return null;
   if (coverR(d) && !extra) return coverSpot(s, pl, d).p;
-  for (const p of aiSpots(P, d)) if (!spotErr(s, pl, d, p.x, p.y, extra)) return p;
+  for (const p of aiSpots(P, d)) {
+    const y = p.y != null ? p.y : quayY(s, P, d, p.x);
+    if (y != null && !spotErr(s, pl, d, p.x, y, extra)) return p.y != null ? p : { x: p.x, y };
+  }
   return null;
 }
 // How many more plain buildings still fit on this player's land, counting up to n (the AI's sense of a full base).
@@ -1173,7 +1353,8 @@ function roomFor(s, pl, n) {
   while (extra.length < n) { const p = autoSpot(s, pl, ROOM_D, extra); if (!p) break; extra.push(footRect(s, ROOM_D, p.x, p.y)); }
   return extra.length;
 }
-// The spot nearest (x, y), within r, where this building fits: a click a little off still builds (the view's ghost snaps to it).
+// The spot nearest (x, y), within r, where this building fits, off the grid (Alt in the panel): a click a little off still
+// builds (the view's ghost snaps to it).
 function nearSpot(s, pl, key, x, y, r) {
   const d = typeof key === 'string' ? BUILDINGS[key] : key;
   if (!d) return null;
@@ -1215,7 +1396,7 @@ function goalHQ(s, u) {
 const AGE_AT = { easy: [0, 420, 840, 1260, 1680], normal: [0, 300, 600, 900, 1200], hard: [0, 150, 320, 480, 640] }, AI_GAP = { easy: 8, normal: 5, hard: 2.5 };
 function createGame(opts) {
   opts = opts || {};
-  const diff = opts.difficulty || 'normal', mapKind = useMap((opts.mode || 'match') === 'match' ? opts.map : 'lane'), np = MAPS[mapKind].np;
+  const diff = opts.difficulty || 'normal', mapKind = useMap(mapFor((opts.mode || 'match') === 'match' ? opts.map : 'lane', opts.cmdrs)), np = MAPS[mapKind].np;
   const s = {
     t: 0, mode: opts.mode || 'match', mapKind, difficulty: diff, rs: (opts.seed || 7) >>> 0, rand: null, fog: opts.mode !== 'sandbox',
     units: [], buildings: [], mines: [], projs: [], strikes: [], texts: [], fx: [], events: [], nextId: 1, winner: null, result: null,
@@ -1248,68 +1429,39 @@ function createGame(opts) {
   if (s.test) { hqOf(s, 1).immortal = true; testMidWall(s, 1); s.ai.next = TEST_GAP; } // the test room: its HQ cannot fall, the middle wall from the start
   return s;
 }
-// ---------- teams (online and custom matches): several commanders share one side's base ----------
-// s.cmdrs lists every seat: { id, side, pl (the player, i.e. the base, it commands), k (its seat on that player), name, ai, diff,
-// pid }. On the lane every commander of a side commands that side's one base; on the island map the first two of a side get a
-// base each (a missing one is filled by an AI, so every base has a commander), and any more share them in turn.
-// A player with two or more commanders keeps a wallet per commander in P.purse, and P.mat is the total between orders: asCmd
-// swaps one wallet into P.mat while that commander's order (or AI turn) runs, so every rule that spends P.mat spends that
-// commander's own Material. Income, bounties and interest split evenly; a refund goes to whoever sold; Age-ups are funded
-// together (P.fund); only the builder sells a building.
+// ---------- teams (online and custom matches): every commander has a base of their own ----------
+// GEP 2026-12-21: "in 2v2 each player can be on his own age and the resources are not shared". Nobody shares a base, an Age or
+// Material with a teammate any more (until then teammates on the lane shared one base, with a wallet each and a shared Age
+// fund). s.cmdrs lists every seat: { id, side, pl (the player, i.e. the base, it commands), k (always 0: one seat a base; kept
+// for older callers), name, ai, diff, pid }. The j-th commander of a side takes that side's j-th base (on the island the 1st
+// the north base, the 2nd the south one), and a base nobody takes gets an AI, so every base has a commander.
+// A team bigger than a map's bases a side plays on the smallest map with room for it (mapFor).
+const teamSeats = cmdrs => cmdrs ? Math.max(1, ...[0, 1].map(side => cmdrs.filter(c => (c.side ? 1 : 0) === side).length)) : 1; // the bigger team's seats
+function mapFor(kind, cmdrs) {
+  const n = teamSeats(cmdrs), fits = k => MAPS[k].np / 2 >= n;
+  if (!MAPS[kind]) kind = 'lane';
+  if (fits(kind)) return kind;
+  const k = Object.keys(MAPS).filter(fits).sort((a, b) => MAPS[a].np - MAPS[b].np)[0];
+  if (!k) throw new Error(`A team of ${n} needs ${n} bases a side, and no map has that many`);
+  return k;
+}
 function setupTeams(s, list) {
   s.cmdrs = list.map((c, i) => ({ id: i, side: c.side ? 1 : 0, pl: 0, k: 0, name: String(c.name || (c.ai ? 'AI' : 'Player ' + (i + 1))).slice(0, 16), ai: !!c.ai,
     diff: AGE_AT[c.diff] ? c.diff : s.difficulty, pid: c.pid || null, race: RACES[c.race] || c.race === 'random' ? c.race : null, next: 3 + i * 0.6 }));
   const nb = s.players.length / 2; // bases per side
   if (nb > 1) for (const side of [0, 1]) for (let b = s.cmdrs.filter(c => c.side === side).length; b < nb; b++) // an empty base gets an AI
     s.cmdrs.push({ id: s.cmdrs.length, side, pl: 0, k: 0, name: 'AI', ai: true, diff: s.difficulty, pid: null, next: 3 + s.cmdrs.length * 0.6 });
-  for (const side of [0, 1]) s.cmdrs.filter(c => c.side === side).forEach((c, j) => { c.pl = side + 2 * (j % nb); });
-  for (const P of s.players) {
-    const mine = s.cmdrs.filter(c => c.pl === P.id);
-    mine.forEach((c, k) => { c.k = k; });
-    // a bit more starting Material for a bigger team, shared out
-    if (mine.length > 1) { P.mat *= 1 + 0.25 * (mine.length - 1); P.purse = mine.map(() => P.mat / mine.length); P.fund = 0; P.fundBy = mine.map(() => 0); }
-  }
+  for (const side of [0, 1]) s.cmdrs.filter(c => c.side === side).forEach((c, j) => {
+    if (j >= nb) throw new Error('More commanders than bases on a side'); // createGame picks a map with room (mapFor)
+    c.pl = side + 2 * j;
+  });
 }
-// Fold anything added to (or taken from) the team total outside an order into the wallets, evenly.
-function syncPurse(P) {
-  if (!P.purse) return;
-  let sum = 0; for (const v of P.purse) sum += v;
-  const d = P.mat - sum;
-  if (d !== 0) { const each = d / P.purse.length; for (let i = 0; i < P.purse.length; i++) P.purse[i] += each; }
-  sum = 0; for (const v of P.purse) sum += v; P.mat = sum;
-}
-// Run fn as commander k of a side: P.mat is that commander's wallet meanwhile. Only call it inside the simulation (orders, AI turns).
-function asCmd(s, side, k, fn) {
-  const P = s.players[side];
-  if (!P || !P.purse) return fn();
-  syncPurse(P);
-  k = k >= 0 && k < P.purse.length ? k | 0 : 0;
-  const prev = P.cur; P.cur = k; P.mat = P.purse[k];
-  try { return fn(); }
-  finally { P.purse[k] = P.mat; P.cur = prev; let sum = 0; for (const v of P.purse) sum += v; P.mat = sum; }
-}
-// The same, read-only and without touching the wallets: what the UI uses to ask "can I afford this?" between ticks.
-function peek(s, side, k, fn) {
-  const P = s.players[side];
-  if (!P || !P.purse) return fn();
-  const m = P.mat, c = P.cur; P.mat = P.purse[k] || 0; P.cur = k;
-  try { return fn(); } finally { P.mat = m; P.cur = c; }
-}
-function purseOf(s, side, k) { const P = s.players[side]; return P.purse ? P.purse[k] || 0 : P.mat; }
-// Material for the whole team, shared evenly (a lone commander just gets it).
-function gainAll(P, v) {
-  if (!P.purse || P.cur == null) { P.mat += v; return; }
-  const each = v / P.purse.length;
-  for (let i = 0; i < P.purse.length; i++) if (i === P.cur) P.mat += each; else P.purse[i] += each;
-}
-function give(s, side, to, amt) {
-  const P = s.players[side];
-  if (!P.purse || P.cur == null || to === P.cur || !(to >= 0 && to < P.purse.length)) return 'No teammate to give to';
-  const a = Math.floor(Math.min(+amt || 0, P.mat));
-  if (a <= 0) return 'Not enough Material';
-  P.mat -= a; P.purse[to] += a;
-  return null;
-}
+// Orders and AI turns run through asCmd and the UI reads through peek and purseOf. With one commander a base they are plain
+// calls on the player's own Material; they stay so the callers keep one shape.
+function asCmd(s, pl, k, fn) { return fn(); }
+function peek(s, pl, k, fn) { return fn(); }
+function purseOf(s, pl) { return s.players[pl].mat; }
+function gainAll(P, v) { P.mat += v; }
 function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; on the lane, the side); at: its spot { x, y }
   const st = STRUCT[age], O = s.players[pl], side = O ? O.side : pl & 1, base = O ? O.base : 0;
   const R = RACES[raceOf(O)], def = key ? BUILDINGS[key] : { name: (R.hq && R.hq[age]) || st.hqName, cat: 'hq', cost: 1000 };
@@ -1318,7 +1470,7 @@ function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; 
   const wall = def.cat === 'wall' && !def.line; // line works sit on the wall lines too, but do not block
   if (s.mode === 'match' && (def.cat === 'defense' || def.cat === 'wall')) hp *= 1 + perkSum(s.players[pl], 'defHp');
   const p = at || { x: 0, y: MID };
-  const b = { id: s.nextId++, kind: 'building', side, pl, base, key, def, x: p.x, y: p.y, r: wall ? 8 : def.line ? 12 : key ? 16 : 30, wall, age, cls: 'str', armor: def.armor || st.armor,
+  const b = { id: s.nextId++, kind: 'building', side, pl, base, key, def, x: p.x, y: p.y, r: wall ? 8 : def.line ? 12 : key ? BLD_R[cellsOf(def)] : 30, wall, age, cls: 'str', armor: def.armor || st.armor,
     hp, maxHp: hp, alive: true, incoming: 0, prog: 0.5, cost: def.cost, paid: def.cost, ws: [], hq: !key, level: 1, picks: [], timer: 0, abmCd: 0, extra: 0 };
   const pk = priceK(O, def); if (pk !== 1) { b.pk = pk; b.cost = b.paid = priceOf(O, def); } // Orc defenses and walls cost less
   if (def.family && R.docK) b.dk = R.docK; // Humanity's doctrines cost less
@@ -1348,7 +1500,7 @@ function coverSpot(s, pl, d) { // pl: the player (see plOf)
   const P = s.players[pl], R = coverR(d), mine = s.buildings.filter(b => b.alive && b.pl === pl && b.def && b.def.cat !== 'wall'), same = mine.filter(b => d.abm ? b.def.abm : b.def.shield);
   const val = mine.map(o => { let n = 0; for (const c of same) if (hyp(o.x - c.x, o.y - c.y) <= coverR(c.def)) n++; return ((o.hq ? 4000 : 0) + (o.paid || o.def.cost || 0)) * ipow(1 / 3, n); }); // each over its own ring (the Age 5 HQ's veil is half a veil)
   let best = null, v = -1;
-  const spots = aiSpots(P, ROOM_D), nGrid = MAX_SLOTS - HQ_CELLS.length;
+  const spots = aiSpots(P, d), nGrid = spots.nLock;
   for (let i = 0; i < spots.length; i++) {
     if (i === nGrid && best) break; // the grid had room: the lattice only when it is full
     const p = spots[i];
@@ -1418,7 +1570,6 @@ function build(s, side, key, at) {
     return null;
   }
   const b = addBuilding(s, side, key, p);
-  if (P.purse) b.by = P.cur; // a team remembers who built it: only they can sell it
   // construction: the building rises over buildTime seconds, starts at 15% health and does nothing until finished
   if (s.mode === 'match') { b.cons = 0; b.consT = buildTime(d); b.hp = b.maxHp * 0.15; }
   recalc(s, side);
@@ -1430,7 +1581,6 @@ function buildTime(d) { return d.buildTime || Math.round((5 + 12 * Math.log10(1 
 function sell(s, side, b) {
   if (!b || b.hq || b.pl !== side || !b.alive) return 'Nothing to sell';
   const P = s.players[side];
-  if (P.purse && b.by != null && P.cur != null && b.by !== P.cur) return 'Only the player who built it can sell it';
   P.mat += sellValue(s, b); b.alive = false; b.sold = true; // sold, not destroyed: the view takes it down without fire
   s.buildings = s.buildings.filter(x => x.alive);
   recalc(s, side);
@@ -1662,7 +1812,7 @@ function defDmgOf(s, side) { const P = s.players[side]; return 1 + perkSum(P, 'd
 
 // ---------- faith: the Temple line and its religions (GEP 2026-12-16) ----------
 // One more support building: Temple (Age 1) > Abbey > Church > Cathedral > Basilica, each upgraded to the next Age like every building.
-// There a side chooses ONE religion, for Material, for the whole match (teammates share it). Each religion has a direction
+// There a player chooses ONE religion, for Material, for the whole match (allies choose their own). Each religion has a direction
 // (damage, machines, protection, economy, defense, speed, numbers) and a rite that works from the moment it is chosen, often
 // with a drawback that costs less than the rite gives. Every later Age opens three tenets of that religion; the side takes one.
 // The faith works while a finished faith building of the side stands: lose it and the blessings fall silent until another is
@@ -2109,16 +2259,16 @@ function buyPerk(s, side, k) {
 }
 // The perk's effects, from now on: unit bonuses through recalc, defenses and walls standing now get their extra health.
 function grantPerk(s, side, k) {
-  const P = s.players[side], d = PERKS[k], c = commanderOf(s, side), hp0 = c && modsFor(P, c.cls, c.arty, c.def.commander === 'champion').hp;
+  const P = s.players[side], d = PERKS[k], hs = s.units.filter(u => u.alive && u.pl === side && u.def.commander), hp0 = hs.map(c => modsFor(P, c.cls, c.arty, c.def.commander === 'champion').hp);
   P.perks.push(k);
-  if (d.plunder) gainAll(P, d.plunder * AGE_K[P.age]); // a team shares the plunder
+  if (d.plunder) P.mat += d.plunder * AGE_K[P.age];
   if (d.defHp) for (const b of s.buildings) if (b.alive && b.pl === side && b.def && (b.def.cat === 'defense' || b.def.cat === 'wall')) { b.maxHp *= 1 + d.defHp / (1 + perkSum(P, 'defHp') - d.defHp); b.hp = Math.min(b.maxHp, b.hp * (1 + d.defHp)); }
   recalc(s, side);
-  if (c) { // the commander in the field takes it at once (other units keep the health they were sent with)
-    const k1 = modsFor(P, c.cls, c.arty, c.def.commander === 'champion').hp / hp0;
+  hs.forEach((c, i) => { // the commander and champion in the field take it at once (other units keep the health they were sent with)
+    const k1 = modsFor(P, c.cls, c.arty, c.def.commander === 'champion').hp / hp0[i];
     if (k1 !== 1) { c.maxHp *= k1; c.hp *= k1; }
     fitCommander(s, c);
-  }
+  });
 }
 function perkSum(P, key) { return (P.perks || []).reduce((a, k) => a + (PERKS[k][key] || 0), 0); }
 
@@ -2221,13 +2371,23 @@ function warlordSpot(s, u) {
   return front == null ? null : front - dir * 55;
 }
 
-// ---------- HQ: recruit basic infantry and call a commander (GEP round 11) ----------
+// ---------- HQ: the unit shop and hero upgrades (GEP round 11; unit shop, training and upgrades 2026-12-21) ----------
 // What a player's HQ offers in its Age: Humanity's HQ_OFFER, or the race's own recruit and commanders (races.js HQ).
 function offerOf(s, side) { const P = s.players[side], r = raceOf(P); return (r !== 'human' && RC && RC.HQ[r] && RC.HQ[r][P.age]) || HQ_OFFER[P.age]; }
-function musterCost(s, side) { const P = s.players[side], R = RACES[raceOf(P)]; return Math.round(UNITS[offerOf(s, side).inf].cost * ((R && R.musterK) || MUSTER_K) / 5) * 5; }
+// The Age's ground anti-air escort of the player's race (Humanity's where the race has none), from Age 2: no aircraft before then.
+const AA_KEY = {}; // race + Age -> unit key (rule tables only, never battle state)
+function aaOf(s, side) {
+  const P = s.players[side], r = raceOf(P), id = r + P.age;
+  if (!(id in AA_KEY)) { const f = rr => Object.keys(UNITS).find(k => UNITS[k].escort && !UNITS[k].sea && UNITS[k].age === P.age && (UNITS[k].race || 'human') === rr); AA_KEY[id] = f(r) || f('human') || null; }
+  return AA_KEY[id];
+}
+// The unit shop's instant buys: the Age's recruit ('inf', the default) and its anti-air escort ('aa'), both at the recruit markup.
+function shopKey(s, side, kind) { return kind === 'aa' ? aaOf(s, side) : offerOf(s, side).inf; }
+function musterCost(s, side, kind) { const P = s.players[side], R = RACES[raceOf(P)], k = shopKey(s, side, kind); return k ? Math.round(UNITS[k].cost * ((R && R.musterK) || MUSTER_K) / 5) * 5 : 0; }
 function hqSpawnPos(s, side, k) { const hq = hqOf(s, side); return hq ? { x: hq.x + (hq.side ? -48 : 48), y: hq.y + ((k % 5) - 2) * 16 + s.rand() * 6 - 3 } : null; } // side: the player
-function muster(s, side, n) {
-  const P = s.players[side], key = offerOf(s, side).inf, c = musterCost(s, side);
+function muster(s, side, n, kind) {
+  const P = s.players[side], key = shopKey(s, side, kind), c = musterCost(s, side, kind);
+  if (!key) return kind === 'aa' ? 'Anti-air guns come with Age 2' : 'Nothing to recruit';
   n = n || 1;
   let made = 0;
   for (let k = 0; k < n; k++) {
@@ -2238,42 +2398,168 @@ function muster(s, side, n) {
   }
   return null;
 }
-function commanderOf(s, side) { return s.units.find(u => u.alive && u.pl === side && u.def.commander) || null; } // one per player
+// The player's commander ('aura') or champion ('champion') in the field; no kind: either one.
+function heroOf(s, side, kind) { return s.units.find(u => u.alive && u.pl === side && u.def.commander && (!kind || u.def.commander === kind)) || null; }
+function commanderOf(s, side) { return heroOf(s, side); } // (any hero of this player)
+// The Age's commander and champion at this player's HQ: { aura: key, champion: key }.
+function heroOffer(s, side) { const r = {}; for (const k of offerOf(s, side).cmd) r[UNITS[k].commander] = k; return r; }
+function heroTime(key) { const d = UNITS[key]; return (HERO_TIME[d.commander] || HERO_TIME.champion)[d.age] || 30; }
+function heroTraining(s, side, kind) { const P = s.players[side]; return (P.train && P.train[kind]) || null; } // { key, left, T, cost, k }
 // What a commander costs this player: its price, less Crown's favour.
 function commanderCost(s, side, key) { const P = s.players[side]; return Math.round(UNITS[key].cost * (1 - (s.mode === 'match' && P ? perkSum(P, 'cmdCost') : 0)) / 10) * 10; }
-// A commander's perks beyond the stats modsFor gives it: Born leader widens and strengthens a warlord's aura (its own copy of
-// the aura, u.auraFx), Sworn bodyguard makes it take less damage (u.tough). Run when it is called, and again on one in the
-// field when such a perk is bought.
+// Everything a player's upgrades of one hero kind add up to: { fx: own stats, aura: aura stats, and each talent's value }.
+// Worked out once per purchase (a cache beside the battle, never part of it: a restored battle works it out again).
+const HFX = new WeakMap(), HERO_TALENTS = ['rally', 'calm', 'dread', 'last', 'exalt', 'siege', 'thorns', 'leech', 'bulwark', 'stand', 'unstop', 'wide', 'undying', 'terror'];
+const NO_HERO_FX = { fx: {}, aura: {} };
+function heroRanks(P, k) { return (P.heroUp && P.heroUp[k]) || 0; }
+function heroFx(P, kind) {
+  if (!P || !P.heroUp) return NO_HERO_FX;
+  let H = HFX.get(P);
+  if (!H || H.v !== P.heroUpN) { H = { v: P.heroUpN }; HFX.set(P, H); }
+  if (H[kind]) return H[kind];
+  const o = { fx: {}, aura: {} };
+  for (const k of HERO_UP_KEYS) {
+    const d = HERO_UPS[k], n = heroRanks(P, k);
+    if (d.hero !== kind || !n) continue;
+    if (d.fx) for (const x in d.fx) o.fx[x] = (o.fx[x] || 0) + d.fx[x] * n;
+    if (d.aura) for (const x in d.aura) o.aura[x] = (o.aura[x] || 0) + d.aura[x] * n;
+    for (const x of HERO_TALENTS) if (d[x] != null) o[x] = d[x];
+  }
+  return (H[kind] = o);
+}
+// A hero's perks and upgrades beyond the stats spawnUnit gave it: its upgrades multiply what perks and doctrines give it (health,
+// armor as toughness, range, speed, fire rate; damage and penetration in attOf), Sworn bodyguard makes it take less damage, Born
+// leader and the aura upgrades make a commander's aura its own (u.auraFx), and the talents go on the unit where they act. Run
+// when it is called, and again on the one in the field when a perk or an upgrade is bought (health rises in proportion).
 function fitCommander(s, u) {
-  const P = s.players[u.pl], a = u.def.aura, ar = perkSum(P, 'auraR'), ad = perkSum(P, 'auraDmg');
-  if (a && (ar || ad)) u.auraFx = { r: a.r * (1 + ar), dmg: a.dmg + ad, dr: a.dr, regen: a.regen };
-  u.tough = toughOf(modsFor(P, u.cls, u.arty, u.def.commander === 'champion').armor) * (1 - perkSum(P, 'cmdDr'));
+  const P = s.players[u.pl], d = u.def, kind = d.commander, H = heroFx(P, kind), x = H.fx, a = d.aura;
+  const m = modsFor(P, u.cls, u.arty, kind === 'champion');
+  const hk = 1 + (x.hp || 0), h0 = u.hxHp || 1;
+  if (hk !== h0) { u.maxHp *= hk / h0; u.hp *= hk / h0; u.hxHp = hk; }
+  u.tough = toughOf(m.armor + (x.armor || 0)) * (1 - perkSum(P, 'cmdDr'));
+  u.rangeMult = m.range * (1 + (x.range || 0)); u.spd = d.speed * m.speed * (1 + (x.speed || 0)); u.rof = m.rof * (1 + (x.rof || 0));
+  u.hx = x.dmg || x.pen ? { dmg: x.dmg || 0, pen: x.pen || 0 } : null;
+  if (a) { // the commander's aura, made its own by Born leader and the aura upgrades (Exalted presence: every effect 25% stronger)
+    const ha = H.aura, ex = 1 + (H.exalt || 0);
+    u.auraFx = { r: a.r * (1 + perkSum(P, 'auraR') + (ha.r || 0)), dmg: (a.dmg + perkSum(P, 'auraDmg') + (ha.dmg || 0)) * ex, dr: Math.min(0.5, (a.dr + (ha.dr || 0)) * ex),
+      regen: (a.regen + (ha.regen || 0)) * ex, rof: (ha.rof || 0) * ex, spd: (ha.spd || 0) * ex, pen: (ha.pen || 0) * ex, rally: (H.rally || 0) * ex, calm: H.calm || 0, last: H.last || 0 };
+  } else u.auraFx = H.bulwark ? { r: H.bulwark.r, dmg: 0, dr: H.bulwark.dr, regen: 0 } : null; // a champion's Bulwark: a small aura of its own
+  u.terror = H.terror || (a && H.dread ? { r: u.auraFx.r, k: H.dread } : null); // enemies near it deal less damage (updateAuras)
+  u.siegeK = H.siege || 0; u.thorns = H.thorns || 0; u.leech = H.leech || 0; u.stand = H.stand || 0; u.unstop = !!H.unstop;
+  if (H.undying && !u.undone) u.undying = H.undying;
+  // Wide arc: its own copies of the weapons with splash and cleave reaching further
+  u.weapons = H.wide ? d.weapons.map(w => w.splash || w.cleave ? Object.assign({}, w, w.splash ? { splash: w.splash * (1 + H.wide) } : null, w.cleave ? { cleave: w.cleave * (1 + H.wide) } : null) : w) : d.weapons;
 }
 function canCommand(s, side, key) {
   const P = s.players[side], d = UNITS[key];
   if (!d || !d.commander || !offerOf(s, side).cmd.includes(key)) return 'Not on offer this Age';
-  if (commanderOf(s, side)) return 'Your commander is still alive';
+  if (heroOf(s, side, d.commander)) return `Your ${HERO_NAME[d.commander].toLowerCase()} is still in the field`;
+  if (heroTraining(s, side, d.commander)) return 'Already training at the HQ';
+  if (!hqOf(s, side)) return 'No HQ';
   if (P.mat < commanderCost(s, side, key)) return 'Not enough Material';
   return null;
 }
+// Paid now; it trains at the HQ for heroTime(key) seconds and then takes the field (heroTick). Training goes on through an
+// Age-up (the hero stays of the Age it was bought in). k: whose wallet paid, for a refund on a team.
 function callCommander(s, side, key) {
   const err = canCommand(s, side, key);
   if (err) return err;
-  const p = hqSpawnPos(s, side, 2);
-  s.players[side].mat -= commanderCost(s, side, key);
-  const u = spawnUnit(s, side, key, p.x, p.y, 1);
-  alert(s, u.side, `${u.def.name} takes the field`, `Enemy commander: ${u.def.name}`, u.pl, `Your ally's ${u.def.name} takes the field`);
+  const P = s.players[side], d = UNITS[key], c = commanderCost(s, side, key), T = heroTime(key);
+  P.mat -= c;
+  (P.train || (P.train = {}))[d.commander] = { key, left: T, T, cost: c, k: P.cur != null ? P.cur : 0 };
   return null;
 }
-// Warlord auras: refreshed with vision (4 times a second) on every friendly unit in range.
+// Calls off a hero in training: its full price goes back to whoever paid it.
+function cancelHero(s, side, kind) {
+  const P = s.players[side], tr = heroTraining(s, side, kind);
+  if (!tr) return 'Nothing is training';
+  P.train[kind] = null;
+  if (P.purse && tr.k !== P.cur && P.purse[tr.k] != null) P.purse[tr.k] += tr.cost; else P.mat += tr.cost;
+  return null;
+}
+// Every step: heroes trained at each HQ take the field beside it (an HQ that fell takes its training with it).
+function heroTick(s, P, dt) {
+  if (!P.train) return;
+  for (const kind of HERO_KINDS) {
+    const tr = P.train[kind];
+    if (!tr || (tr.left -= dt) > 0) continue;
+    P.train[kind] = null;
+    const p = hqSpawnPos(s, P.id, 2);
+    if (!p) continue;
+    const u = asCmd(s, P.id, tr.k, () => spawnUnit(s, P.id, tr.key, p.x, p.y, 1)); // (a team: the seat that paid commands it)
+    alert(s, u.side, `${u.def.name} takes the field`, `Enemy ${HERO_NAME[kind].toLowerCase()}: ${u.def.name}`, u.pl, `Your ally's ${u.def.name} takes the field`);
+  }
+}
+// ----- hero upgrades: ranks open one per Age, talents in their Age; the price of a rank is fixed by the Age it opens in
+const heroMax = d => d.ranks || 1;
+function heroRankAge(d, r) { return d.ranks ? r + (d.from || 1) - 1 : d.minAge || 1; } // the Age rank r (1-based) opens in
+function heroUpPrice(s, side, k) {
+  const P = s.players[side], d = HERO_UPS[k];
+  if (!d) return 0;
+  return Math.round(d.price * HERO_RANK_K[Math.min(MAX_AGE, heroRankAge(d, Math.min(heroMax(d), heroRanks(P, k) + 1)))] / 5) * 5;
+}
+// Why this player cannot buy upgrade k now (null: it can). Material is checked last, as with perks.
+function canHeroUp(s, side, k) {
+  const P = s.players[side], d = HERO_UPS[k];
+  if (!d || !Object.prototype.hasOwnProperty.call(HERO_UPS, k)) return 'No such upgrade';
+  if (s.mode !== 'match') return 'Hero upgrades are for matches';
+  const r = heroRanks(P, k);
+  if (r >= heroMax(d)) return d.ranks ? 'Every rank bought' : 'Already yours';
+  const at = heroRankAge(d, r + 1);
+  if (at > P.age) return d.ranks ? `Rank ${r + 1} opens in Age ${at}` : `From Age ${at}`;
+  if (P.mat < heroUpPrice(s, side, k)) return 'Not enough Material';
+  return null;
+}
+function buyHeroUp(s, side, k) {
+  const e = canHeroUp(s, side, k);
+  if (e) return e;
+  const P = s.players[side], d = HERO_UPS[k], c = heroUpPrice(s, side, k);
+  P.mat -= c;
+  (P.heroUp || (P.heroUp = {}))[k] = heroRanks(P, k) + 1;
+  P.heroUpN = (P.heroUpN || 0) + 1; // (the heroFx cache key)
+  for (const u of s.units) if (u.alive && u.pl === side && u.def.commander === d.hero) fitCommander(s, u); // the one in the field at once
+  const hq = hqOf(s, side);
+  ev(s, { k: 'heroUp', pl: side, side: P.side, up: k, rank: P.heroUp[k], cost: c, x: hq ? hq.x : 0, y: hq ? hq.y : 0 }); // (for tools)
+  return null;
+}
+// Warlord auras (and a champion's Bulwark): refreshed with vision (4 times a second) on every friendly unit in range. A unit
+// carries one aura: a weaker one does not push out a stronger one it still has. Dread banner and Terror: enemies near the hero
+// deal less damage. Rallying horn: once every 20 s, when someone in the aura has been hurt in the last 3 s, everyone in it heals.
+const auraPow = a => a.dmg + a.dr + (a.rof || 0) + (a.pen || 0) + (a.regen || 0) * 10;
 function updateAuras(s) {
   for (const c of s.units) {
-    if (!c.alive || !c.def.aura) continue;
-    const a = c.auraFx || c.def.aura; // Born leader: the commander's own, wider aura
-    for (const u of s.units) if (u.alive && u.side === c.side && Math.abs(u.x - c.x) < a.r && hyp(u.x - c.x, u.y - c.y) < a.r) { u.aura = a; u.auraT = s.t + 0.4; }
+    const a = c.alive && (c.auraFx || c.def.aura); // Born leader, aura upgrades: the commander's own aura
+    if (!a) continue;
+    const pw = auraPow(a);
+    let rally = a.rally > 0 && !(c.rallyT > s.t), hurtN = false;
+    for (const u of s.units) {
+      if (!u.alive || u.side !== c.side || Math.abs(u.x - c.x) >= a.r || hyp(u.x - c.x, u.y - c.y) >= a.r) continue;
+      if (u.aura !== a && u.auraT > s.t && auraPow(u.aura) > pw) continue;
+      u.aura = a; u.auraT = s.t + 0.4;
+      if (rally && u.hurtT > s.t - 3) hurtN = true;
+    }
+    if (rally && hurtN) {
+      c.rallyT = s.t + 20;
+      for (const u of s.units) if (u.alive && u.side === c.side && u.aura === a && u.auraT > s.t && u.hp < u.maxHp) u.hp = Math.min(u.maxHp, u.hp + u.maxHp * a.rally);
+      text(s, c.x, c.y - 30, 'RALLY!', '#ffd35c', 1.2, 12);
+      ev(s, { k: 'rally', id: c.id, x: c.x, y: c.y, r: a.r, side: c.side });
+    }
+  }
+  for (const c of s.units) {
+    const T = c.alive && c.terror;
+    if (!T) continue;
+    for (const e of s.units) if (e.alive && e.side !== c.side && Math.abs(e.x - c.x) < T.r && hyp(e.x - c.x, e.y - c.y) < T.r && !(e.dreadT > s.t && e.dread >= T.k)) { e.dread = T.k; e.dreadT = s.t + 0.4; }
   }
   updateSpecialists(s);
 }
+// Last orders: a fallen commander's aura stays on everyone near it at double strength for a while (damage taken: at most 60% off).
+function lastOrders(s, c) {
+  const a = c.auraFx, L = { r: a.r, dmg: a.dmg * 2, dr: Math.min(0.6, a.dr * 2), regen: a.regen * 2, rof: a.rof * 2, spd: a.spd * 2, pen: a.pen * 2 };
+  for (const u of s.units) if (u.alive && u !== c && u.side === c.side && Math.abs(u.x - c.x) < a.r && hyp(u.x - c.x, u.y - c.y) < a.r) { u.aura = L; u.auraT = s.t + a.last; }
+  text(s, c.x, c.y - 30, 'LAST ORDERS', '#ffd35c', 1.6, 12);
+}
+// Bloodthirst: a hero heals by a share of the damage it deals (att.hero: the hero that fired).
+function heroLeech(att, dealt) { const h = att && att.hero; if (h && h.alive && h.leech && h.hp < h.maxHp && dealt > 0) h.hp = Math.min(h.maxHp, h.hp + dealt * h.leech); }
 
 // ---------- specialists (GEP 2026-12-15): healers, banner bearers and battle mages ----------
 // Their buildings send one unit per cycle at every level; an upgrade makes the abilities of the building's units stronger,
@@ -2294,7 +2580,7 @@ function specOf(d, L) {
 }
 function keptOf(s, b) { let n = 0; for (const u of s.units) if (u.alive && u.from === b.id && u.key === b.def.unit) n++; return n; }
 // Fire rate with a drummer's beat on top of doctrines and perks.
-function rofOf(u) { return (u.rof || 1) * (u.bf ? 1 + u.bf.rof : 1) * (u.homeRof || 1); } // homeRof: Elves fighting for their home
+function rofOf(u, s) { return (u.rof || 1) * (u.bf ? 1 + u.bf.rof : 1) * (u.homeRof || 1) * (s && u.auraT > s.t && u.aura.rof ? 1 + u.aura.rof : 1) * (u.stand && u.hp < u.maxHp * u.stand ? 1.3 : 1); } // homeRof: Elves fighting for their home; s: the battle (a commander's aura counts; without it, only the rest)
 // Four times a second: building levels reach the units in the field, banner bonuses are handed out (each unit takes the best
 // per stat; a stunned bearer gives none), and the line each side's healers, bearers and anti-air escorts follow is found.
 function updateSpecialists(s) {
@@ -2589,7 +2875,7 @@ function empTick(s, u, w, st, foes) {
     if (!e.alive || e.side === u.side || !nearOf(best, e, R)) continue;
     if (e.fly) { if (!homebound(e)) { recallAir(s, e); sent++; } continue; } // every aircraft, whatever its Age, breaks off to rearm
     const G = e.age > u.age ? ipow(0.6, e.age - u.age) : 1;
-    if (!(e.stunImm > s.t)) { e.stunT = s.t + stun * G * (livingOf(e) ? 0.5 : 1) * (e.def.commander ? 0.5 : 1); e.stunImm = e.stunT + STUN_IMM; ids.push(e.id); }
+    if (!(e.stunImm > s.t) && !e.unstop) { e.stunT = s.t + stun * G * (livingOf(e) ? 0.5 : 1) * (e.def.commander ? 0.5 : 1) * (e.auraT > s.t && e.aura.calm ? 1 - e.aura.calm : 1); e.stunImm = e.stunT + STUN_IMM; ids.push(e.id); } // unstop: an Unstoppable champion; calm: Iron resolve
   }
   if (ids.length) text(s, best.x, best.y - 18, 'STUNNED', '#9cd2ff', 1);
   if (sent) text(s, best.x, best.y - (ids.length ? 32 : 18), sent > 1 ? 'AIRCRAFT SENT HOME TO REARM' : 'SENT HOME TO REARM', '#9cd2ff', 1.4);
@@ -2617,7 +2903,7 @@ function rootTick(s, u, w, st, foes) {
   let n = 0;
   for (const e of s.units) {
     if (!e.alive || e.side === u.side || e.fly || !nearOf(best, e, R)) continue;
-    if (!(e.rootImm > s.t)) { e.rootT = s.t + w.root * (e.def.commander ? 0.5 : 1); e.rootImm = e.rootT + ROOT_IMM; n++; }
+    if (!(e.rootImm > s.t) && !e.unstop) { e.rootT = s.t + w.root * (e.def.commander ? 0.5 : 1) * (e.auraT > s.t && e.aura.calm ? 1 - e.aura.calm : 1); e.rootImm = e.rootT + ROOT_IMM; n++; }
     applyHit(s, u.side, att, w, e, u);
   }
   if (n) { text(s, best.x, best.y - 18, 'ROOTED', '#9fdc7a', 1); s.rooted = (s.rooted || 0) + n; }
@@ -2672,12 +2958,6 @@ function ageUp(s, side) {
   const P = s.players[side], c = ageUpCost(s, side);
   if (c == null) return 'Final Age reached';
   if (P.research) return 'Already researching';
-  if (P.purse) { // a team funds its Age-up together: each press puts in what that commander has, up to what is still missing
-    const put = Math.min(P.mat, c - P.fund);
-    if (put > 0) { P.mat -= put; P.fund += put; if (P.cur != null) P.fundBy[P.cur] += put; }
-    if (P.fund >= c) { P.fund -= c; P.fundBy = P.fundBy.map(() => 0); P.research = AGE_TIME[P.age]; return null; }
-    return put > 0 ? null : 'Not enough Material';
-  }
   if (P.mat < c) return 'Need ' + c + ' Material';
   P.mat -= c; P.research = AGE_TIME[P.age];
   return null;
@@ -3131,15 +3411,13 @@ for (const key in KITS) {
 function kitOf(key, tier) { const U = UNITS[key]; return tier > 0 && U && U.kits ? U.kits[tier - 1] || null : null; }
 // The loadouts a building offers: only spawners (not scouts, strike wings or the HQ).
 function kitsOf(b) { const U = b && b.def && b.def.cat === 'spawner' && UNITS[b.def.unit]; return U && U.kits ? U.kits : null; }
-// Player order: send this spawner's units as is (0) or in its second (1) or third (2) loadout. On a team, whoever sets a paid
-// loadout pays for it from their own wallet.
+// Player order: send this spawner's units as is (0) or in its second (1) or third (2) loadout.
 function setKit(s, side, b, tier, ai) {
   if (!b || !b.alive || b.pl !== side || b.hq) return 'That building is gone';
   if (!kitsOf(b)) return 'This building has no loadouts';
   tier = tier | 0;
   if (tier < 0 || tier > kitsOf(b).length) return 'No such loadout';
-  const P = s.players[side];
-  b.kit = tier; b.kitBy = P.cur != null ? P.cur : 0; b.kitAi = !!ai; // the AI only ever changes a choice it made itself
+  b.kit = tier; b.kitAi = !!ai; // the AI only ever changes a choice it made itself
   delete b.kitShort;
   return null;
 }
@@ -3148,14 +3426,11 @@ function kitFor(s, b) {
   const x = b.kit && s.mode === 'match' ? kitOf(b.def.unit, b.kit) : null;
   if (!x) return 0;
   const P = s.players[b.pl];
-  syncPurse(P); // a team's income lands in the shared total first: share it out before reading one wallet
-  const k = P.purse ? Math.min(P.purse.length - 1, b.kitBy | 0) : -1;
-  if ((k >= 0 ? P.purse[k] : P.mat) < x.fee) {
+  if (P.mat < x.fee) {
     if (!(s.t - b.kitShort < 6)) text(s, b.x, b.y - 34, 'Low Material: sent as is', '#e8a36a', 1.4, 9).own = b.side;
     b.kitShort = s.t;
     return 0;
   }
-  if (k >= 0) P.purse[k] -= x.fee;
   P.mat -= x.fee;
   delete b.kitShort; // b.kitShort: when the last unit went out as is for want of Material (the panel warns until one is paid)
   b.kitPaid = (b.kitPaid || 0) + x.fee;
@@ -3174,7 +3449,6 @@ function spawnUnit(s, pl, key, x, y, lvl, kit) { // pl: the owner (the side, on 
     charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 };
   // island map: every unit marches on one of the two enemy bases, in turn, so each player's army splits in half (goalHQ)
   if (P && s.players.length > 2) { const foes = teamOf(s, 1 - side), n = P.sent = (P.sent || 0) + 1; u.goal = foes[n % foes.length].id; }
-  if (curSeat(P)) u.k = P.cur; // called by a seat's order or AI turn (muster, commander): that seat's unit (unitCap)
   if (d.commander && s.mode === 'match' && P) fitCommander(s, u);
   if (d.sea) { u.sea = true; if (d.sub) u.sub = true; u.hx = side === 0 ? 1 : -1; u.hy = 0; if (u.arty && s.mode === 'match' && P && P.mods.shipAcc) u.acc = P.mods.shipAcc; } // ships and submarines (shipStep); acc: the navy's spotters
   s.units.push(u);
@@ -3256,7 +3530,7 @@ function damage(att, w, t) {
   if (t.homeTough) tr *= t.homeTough; // Dwarves fighting for their home (homeTick)
   if (t.def && t.def.stout) tr *= t.def.stout; // Dwarves: stout, 8% less damage from everything
   const mult = m * P * G * tr;
-  return { dmg: w.dmg * mult * (att.dmgMult || 1) * (t.cls === 'air' && att.airMult || 1) * (att.unit && t.kind === 'unit' ? LETHAL[t.age] || 1 : 1), mult, m, P, G, tr };
+  return { dmg: w.dmg * mult * (att.dmgMult || 1) * (t.cls === 'air' && att.airMult || 1) * (att.unit && t.kind === 'unit' ? LETHAL[t.age] || 1 : 1) * (att.bldK && t.kind === 'building' ? 1 + att.bldK : 1), mult, m, P, G, tr }; // bldK: a champion's Wall-breaker
 }
 function attOf(s, u) {
   const bk = u.bf ? 1 + u.bf.dmg : 1; // a Radio team's fire orders
@@ -3264,8 +3538,16 @@ function attOf(s, u) {
   const pl = plOf(u); // the attacker's player: its doctrines and perks, and who gets the bounty (hurt)
   const M = s.players[pl].mods;
   if (u.kind !== 'unit') return { age: u.age, dmgMult: (u.def.cat === 'defense' && !u.def.shield && !u.def.abm ? 1 + 0.3 * (u.level - 1) : 1) * defDmgOf(s, pl) * (u.def.sea && u.def.cat === 'defense' ? 1 + M.seaDef : 1), penMult: 1, airMult: 1 + M.defAir, pl }; // seaDef: the navy's coastal doctrine
-  const m = modsFor(s.players[pl], u.cls, u.arty, u.def.commander === 'champion', isMelee(u.def));
-  return { age: u.age, dmgMult: m.dmg * u.lvl * (u.auraT > s.t ? 1 + u.aura.dmg : 1) * bk * (u.homeDmg || 1) * (u.def.raid ? 1 + s.players[pl].mods.strikeDmg : 1), penMult: m.pen, airMult: u.sea ? 1 + M.seaAir : 1, unit: true, pl }; // homeDmg: Humanity fighting for its home; raid: a strike's bombers; seaAir: the navy's fleet anti-air
+  const m = modsFor(s.players[pl], u.cls, u.arty, u.def.commander === 'champion', isMelee(u.def)), au = u.auraT > s.t ? u.aura : null, hx = u.hx;
+  const att = { age: u.age, dmgMult: m.dmg * u.lvl * (au ? 1 + au.dmg : 1) * bk * (u.homeDmg || 1) * (u.def.raid ? 1 + M.strikeDmg : 1), penMult: m.pen * (au && au.pen ? 1 + au.pen : 1), airMult: u.sea ? 1 + M.seaAir : 1, unit: true, pl }; // homeDmg: Humanity fighting for its home; raid: a strike's bombers; seaAir: the navy's fleet anti-air
+  if (u.dreadT > s.t) att.dmgMult *= 1 - u.dread; // a Dread banner or a champion's Terror nearby
+  if (u.def.commander) { // hero upgrades and talents (fitCommander)
+    if (hx) { att.dmgMult *= 1 + hx.dmg; att.penMult *= 1 + hx.pen; }
+    if (u.stand && u.hp < u.maxHp * u.stand) att.dmgMult *= 1.4; // Last stand
+    if (u.siegeK) att.bldK = u.siegeK; // Wall-breaker
+    if (u.leech) att.hero = u; // Bloodthirst
+  }
+  return att;
 }
 function rangeOf(u, w) { return w.melee ? w.range : w.range * (u.rangeMult || 1) * (u.highK || 1) * (u.bf ? 1 + u.bf.rng : 1); } // highK: standing on a hill; bf.rng: a Drone operator's spotting
 function altOf(o) { return o.fly ? (o.alt != null ? o.alt : ALT) : 0; }
@@ -3480,6 +3762,8 @@ function applyHit(s, side, att, w, t, src) {
   if (s.map && t.cover < 1 && !w.melee && !w.sky) { const cf = w.type === 'blast' ? (1 + t.cover) / 2 : t.cover; TR.coverHit(s, t, dmg / cf - dmg, w.type, w.burn); } // the house or trees it hides in take the rest
   hurt(s, t, dmg, side, false, pl);
   if (t.sea && t.def.stayOff && src && src.def && src.def.warship) t.warHitT = s.t; // an artillery ship or carrier under a fighter ship's guns turns away (shipStep)
+  heroLeech(att, Math.min(dmg, Math.max(0, hp0))); // a champion's Bloodthirst
+  if (w.melee && t.thorns && src && src.alive && src.kind === 'unit') { src.killType = 'blade'; hurt(s, src, dmg * t.thorns, t.side, true, plOf(t)); } // Spiked hull
   // Orcs (Blood price): a melee blow heals the striker by a share of the damage it did
   if (src && src.alive && w.melee && src.def.leech && t.kind === 'unit' && src.hp < src.maxHp) { const h = Math.min(src.maxHp - src.hp, Math.min(dmg, Math.max(0, hp0)) * src.def.leech); src.hp += h; s.leeched = (s.leeched || 0) + h; }
   ev(s, { k: 'hit', id: t.id, x: t.x, y: t.y, sx: src ? src.x : null, sy: src ? src.y : null, a: altOf(t), deflect: r.P < 0.1, type: w.type, proj: w.proj, melee: !!w.melee, cls: t.cls, dmg }); // (id, sx/sy: the views shove the unit hit away from the shooter)
@@ -3526,11 +3810,17 @@ function hurt(s, t, dmg, side, raw, pl) {
     if (t.ward <= 0) { t.wardT = 0; ev(s, { k: 'wardbreak', id: t.id, x: t.x, y: t.y, a: altOf(t) }); }
   }
   if (t.kind === 'unit') t.hurtT = s.t;
+  if (t.undying && !t.undone && t.hp <= dmg) { // a champion's Undying: once in its life a killing blow leaves it standing
+    t.undone = true; t.hp = t.maxHp * t.undying;
+    text(s, t.x, t.y - 30, 'UNDYING', '#ffd35c', 1.6, 13); ev(s, { k: 'undying', id: t.id, x: t.x, y: t.y, side: t.side });
+    return;
+  }
   t.hp -= dmg;
   if (t.immortal) { t.hitT = s.t; if (t.hp < 1) t.hp = 1; } // the test room's HQ and middle wall never fall (testKeep heals them)
   if (t.hp <= 0) {
     if (t.kind === 'unit' && s.mode === 'match' && faithRise(s, t)) return; // faith: the fallen may stand up again
     t.alive = false;
+    if (t.auraFx && t.auraFx.last) lastOrders(s, t); // a commander's Last orders
     // an Anointer nearby may raise a fallen soldier: remember who fell where for a few seconds
     if (t.kind === 'unit' && LIVING[t.cls] && !t.fly && !t.def.commander && !t.def.support && reviverOn(s, t.side)) {
       const f = s.fallen || (s.fallen = []);
@@ -3575,7 +3865,8 @@ function explode(s, side, att, w, x, y, airToo) {
     const fall = d <= 0 ? 1 : 1 - 0.5 * (d / w.splash);
     const r = damage(att, w, e);
     if (s.mode === 'match' && !faithHit(s, e, w, null, r, pl)) continue; // faith: a Light ward may turn the shell
-    e.killType = w.burn ? 'fire' : w.type; e.killProj = w.proj || 'shell'; hurt(s, e, r.dmg * fall, side, false, pl);
+    const hp0 = e.hp; e.killType = w.burn ? 'fire' : w.type; e.killProj = w.proj || 'shell'; hurt(s, e, r.dmg * fall, side, false, pl);
+    if (att && att.hero) heroLeech(att, Math.min(r.dmg * fall, Math.max(0, hp0))); // a champion's Bloodthirst
     if (r.P < 0.1 && r.dmg > 0 && (!e.lastText || s.t - e.lastText > 0.7)) { text(s, e.x, e.y - 14, 'DEFLECTED', '#c9c9c9', 0.9); e.lastText = s.t; }
   }
 }
@@ -4517,8 +4808,8 @@ function step(s, dt) {
       P.mat += P.income * dt;
       if (P.mods.interest) P.mat += Math.min(P.mat * P.mods.interest, 2 * AGE_K[P.age]) * dt; // banked Material earns interest
       if (P.research) { P.research -= dt; if (P.research <= 0) finishAge(s, P.id); }
+      if (P.train) heroTick(s, P, dt); // commanders and champions training at the HQ
       if (P.race === 'elf' && Math.floor(s.t / 5) !== Math.floor((s.t - dt) / 5)) recalc(s, P.id); // Living groves grow
-      else if (P.fund > 0 && P.age < MAX_AGE) { const c = ageUpCost(s, P.id); if (P.fund >= c) { P.fund -= c; P.fundBy = P.fundBy.map(() => 0); P.research = AGE_TIME[P.age]; } } // the Age got cheaper than the team fund
       const rg = perkSum(P, 'regen') + P.mods.regen, cr = perkSum(P, 'cmdRegen');
       for (const u of s.units) if (u.alive && u.pl === P.id && u.hp < u.maxHp) {
         let r = rg + (u.auraT > s.t ? u.aura.regen : 0) + (u.def.commander ? cr : 0) + (u.sea ? P.mods.shipRegen : 0); // cr: Sworn bodyguard; shipRegen: the navy's damage control
@@ -4569,7 +4860,7 @@ function step(s, dt) {
         }
       }
     }
-    if (s.cmdrs) { for (const c of s.cmdrs) if (c.ai && s.t >= c.next) { asCmd(s, c.pl, c.k, () => aiTurn(s, c.pl, c)); c.next = s.t + (AI_GAP[c.diff] || 4); } } // every AI seat thinks with its own wallet
+    if (s.cmdrs) { for (const c of s.cmdrs) if (c.ai && s.t >= c.next) { aiTurn(s, c.pl, c); c.next = s.t + (AI_GAP[c.diff] || 4); } } // every AI seat plays its own base
     else {
       if (s.test) { if (s.t >= s.ai.next) { testThink(s, 1); s.ai.next = s.t + TEST_GAP; } testKeep(s, dt); } // the test room's own AI
       else if (s.t >= s.ai.next) { aiTurn(s, 1); s.ai.next = s.t + AI_GAP[s.difficulty]; }
@@ -4626,7 +4917,7 @@ function step(s, dt) {
       const lead = wi === 0 || (w.spell && !u.ws[0].target);
       if (d <= rg) {
         if (lead) { if (u.def && u.def.brawl && !t.fly) chase = t; else engaged = true; } // a brawler keeps walking in, firing as it goes
-        if (st.cd <= 0 && (!u.plane || planeCanFire(u, t, w)) && (!u.sea || shipCanFire(u, t, wi))) { fire(s, u, wi, t); st.cd = t.point ? STICK : w.cd / rofOf(u); }
+        if (st.cd <= 0 && (!u.plane || planeCanFire(u, t, w)) && (!u.sea || shipCanFire(u, t, wi))) { fire(s, u, wi, t); st.cd = t.point ? STICK : w.cd / rofOf(u, s); }
       }
       if (lead) u.aim = t;
     });
@@ -4670,7 +4961,7 @@ function step(s, dt) {
       if (s.map && !u.fly) { const wp = TR.steer(s, u, tx, ty, march, tgt); if (wp) { tx = wp.x; ty = wp.y; } }
       const dx = tx - u.x, dy = ty - u.y, d = hyp(dx, dy) || 1;
       const far = (march || (spot && u.def.escort)) && !u.fly && (u.side === 0 ? u.x < W / 2 && front[0] - u.x > MARCH_GAP : u.x > W / 2 && u.x - front[1] > MARCH_GAP); // out of combat: own half, nobody near yet
-      let ex = dx / d, ey = dy / d, sp = Math.min(d, u.spd * (u.fly ? 1 : u.terrK || 1) * (far ? MARCH_K : 1) * (u.rootT > s.t ? 0 : 1) * (u.def.sprint && tgt && gapTo(u, tgt) < u.def.sprint.r ? u.def.sprint.k : 1) * dt);
+      let ex = dx / d, ey = dy / d, sp = Math.min(d, u.spd * (u.fly ? 1 : u.terrK || 1) * (far ? MARCH_K : 1) * (u.rootT > s.t ? 0 : 1) * (u.auraT > s.t && u.aura.spd ? 1 + u.aura.spd : 1) * (u.def.sprint && tgt && gapTo(u, tgt) < u.def.sprint.r ? u.def.sprint.k : 1) * dt);
       if (s.map && !u.fly && march) { const a = TR.avoid(s, u, ex, ey, sp, dt); if (a) { ex = a.x; ey = a.y; sp = a.sp; } } // on the march: pass slower friends, or fall in behind
       u.x += ex * sp; u.y += ey * sp; u.hx = ex; u.hy = ey;
       if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1;
@@ -4787,7 +5078,6 @@ function step(s, dt) {
   const before = s.buildings.length;
   s.buildings = s.buildings.filter(b => b.alive);
   if (s.buildings.length !== before) for (const P of s.players) recalc(s, P.id);
-  for (const P of s.players) if (P.purse) syncPurse(P); // income and bounties of this tick, shared out
   if (s.mode !== 'match' && s.t > 0.5) {
     const armed = side => s.units.some(u => u.alive && u.side === side) || s.buildings.some(b => b.alive && b.side === side && b.weapons);
     const a = armed(0), b = armed(1);
@@ -4909,12 +5199,10 @@ function aiFoes(s, side, m) {
   return { ground, air, str, groundV, airV, aaV, defV, strHp, comp, prod, age: fa };
 }
 // Its own side: Material buildings, production (unit value per second) per spawner kind, anti-air, defenses, army.
-// On a base that several seats share (a lane team), the unit buildings it counts as its production are its own seat's (b.by):
-// every seat has a unit cap of its own (unitCap), so a teammate's barracks add nothing to its army once it is full, and its own
-// fill and average unit price are its own units'. The rest (defenses, anti-air, the army in the field) is the base's.
+// Every player has a base and a unit cap of their own (unitCap): fill and average unit price are its own units'.
 function aiMine(s, side, hq) {
   const P = s.players[side], k = curSeat(P); // the AI seat thinking
-  const o = { myB: [], inc: 0, prod: 0, spawn: {}, spawners: 0, aa: 0, aaDef: 0, aaSp: 0, def: 0, army: 0, home: 0, units: 0, cls: {}, supPend: 0, drawPend: 0, airAtk: 0, old: 0, oldProd: 0, seats: P.purse ? P.purse.length : 1 };
+  const o = { myB: [], inc: 0, prod: 0, spawn: {}, spawners: 0, aa: 0, aaDef: 0, aaSp: 0, def: 0, army: 0, home: 0, units: 0, cls: {}, supPend: 0, drawPend: 0, airAtk: 0, old: 0, oldProd: 0, seats: 1 };
   const age = P.age;
   for (const b of s.buildings) {
     if (!b.alive || b.pl !== side || b.hq) continue;
@@ -5075,6 +5363,33 @@ function aiTrade(s, side, X, want) {
   return k && !me.myB.some(b => b.key === k) ? want(k) : 0;
 }
 // One order (or a decision to save). Returns true when it gave an order.
+// Hero upgrades (GEP 2026-12-21): Normal buys one an Age, Hard two, Expert three, for the hero it has in the field or training
+// (else the one it calls this Age), once that hero is called and while Material is spare (never before an Age-up it saves for).
+// Worth per Material: the hero's own health, damage and fire rate and the aura's damage, protection and fire rate first.
+const AI_HERO_UPS = { easy: 0, normal: 1, hard: 2, expert: 3 };
+const AI_HERO_VAL = { a_dmg: 10, a_dr: 9, a_rof: 9, a_radius: 7, a_regen: 6, a_pen: 6, a_spd: 3, a_guard: 6, a_rally: 7, a_calm: 4, a_dread: 8, a_last: 5, a_exalt: 10,
+  c_hp: 10, c_dmg: 10, c_rof: 9, c_pen: 8, c_armor: 8, c_range: 5, c_speed: 3, c_siege: 6, c_thorns: 4, c_leech: 7, c_bulwark: 5, c_stand: 7, c_unstop: 5, c_wide: 5, c_undying: 9, c_terror: 6, c_legend: 12 };
+function aiHeroUp(s, side, X, save) { // save: an Age-up is coming, so only an upgrade under 6% of its price
+  const { P, diff } = X, n = AI_HERO_UPS[diff] || 0, A = s.ai.hup || (s.ai.hup = s.players.map(() => 0));
+  if (!n || humanOn(s, side) || s.ai.cmd[side] !== P.age || A[side] >= P.age * 10 + n) return false;
+  const h = heroOf(s, side), tr = P.train && HERO_KINDS.find(k => P.train[k]), kind = h ? h.def.commander : tr || UNITS[offerOf(s, side).cmd[(side + P.age) % 2]].commander;
+  const mine = k => HERO_UPS[k].hero === kind, open = k => mine(k) && (!canHeroUp(s, side, k) || canHeroUp(s, side, k) === 'Not enough Material');
+  const dear = k => P.mat < heroUpPrice(s, side, k) + 150 * AGE_K[P.age], big = k => save && heroUpPrice(s, side, k) > 0.06 * ageUpCost(s, side);
+  const val = k => (AI_HERO_VAL[k] || 4) / heroUpPrice(s, side, k);
+  let best = null, bv = 0;
+  // first this Age's talent for the hero (the one it values most): it waits for the Material, unless it is saving for an Age
+  if (!HERO_UP_KEYS.some(k => mine(k) && HERO_UPS[k].minAge === P.age && heroRanks(P, k))) {
+    for (const k of HERO_UP_KEYS) if (open(k) && HERO_UPS[k].minAge === P.age && (AI_HERO_VAL[k] || 4) > bv) { bv = AI_HERO_VAL[k] || 4; best = k; }
+    if (best && (dear(best) || big(best))) { if (!save) return false; best = null; }
+  }
+  if (!best) { // then the rank with the most value per Material
+    bv = 0;
+    for (const k of HERO_UP_KEYS) if (open(k) && !HERO_UPS[k].minAge && !dear(k) && !big(k) && val(k) > bv) { bv = val(k); best = k; }
+  }
+  if (!best || buyHeroUp(s, side, best)) return false;
+  A[side] = Math.max(A[side], P.age * 10) + 1; // bought this Age: Age x 10 + how many
+  return true;
+}
 function aiAct(s, side, X) {
   const { P, L, m, me, F, hq, ageAt } = X, t = s.t, myB = me.myB;
   const ofAge = (cat, f) => Object.keys(BUILDINGS).filter(k => BUILDINGS[k].cat === cat && BUILDINGS[k].age === P.age && !BUILDINGS[k].sea && raceOk(P, BUILDINGS[k]) && (!f || f(BUILDINGS[k]))); // (the sea: aiNavy)
@@ -5087,11 +5402,6 @@ function aiAct(s, side, X) {
     const ctr = ofAge('defense', d => d.abm || d.shield)[0] || ofAge('defense', d => d.weapons && d.weapons[0].airOnly)[0];
     if (ctr && myB.filter(b => b.key === ctr).length < aiCounters(s, side, ctr)) { const r = want(ctr); if (r === 1) return true; if (r === -1 && P.age >= 4) return false; }
   }
-  // On a team, once a teammate has started the shared Age fund its own savings go in first: an Easy teammate would otherwise
-  // hold an Expert or a person back until its own late Age time. Overrun, only when its savings complete the fund, and then
-  // before the recruits below: the dearer Ages (GEP 2026-12-21) take a weak team long to fund, and the new Age's stronger HQ
-  // and defenses are what an overrun base needs (an Easy AI, one order per turn, would otherwise only ever recruit).
-  if (P.purse && P.fund > 0 && !P.research && P.age < MAX_AGE && P.mat >= 1 && (!overrun || P.fund + P.mat >= ageUpCost(s, side)) && ageUp(s, side) == null) return true;
   // A base being overrun: HQ recruits now, and a defense that counters the attackers
   if (overrun) {
     if (P.mat >= musterCost(s, side) * 2 && (!L.plan || hq.hp < hq.maxHp * 0.9) && !muster(s, side, Math.min(5, Math.floor(P.mat / musterCost(s, side) / 2)))) return true; // Expert: only once the HQ is hit (recruits cost 30% more than a spawner's units, which come free)
@@ -5139,7 +5449,7 @@ function aiAct(s, side, X) {
   // Age up once the economy and army are in place
   const late = t > ageAt[P.age] + 120;
   if (P.age < MAX_AGE && !P.research && (t >= ageAt[P.age] || P.mat >= ageUpCost(s, side) * (L.rich || 1.1)) && (me.inc >= Math.min(incT, L.eco - 1) || late) && (me.prod >= needProd * 0.6 || late) && (!overrun || P.mat >= ageUpCost(s, side) + 1000 * P.age || (late && hq.hp > hq.maxHp * 0.5))) {
-    const cost = ageUpCost(s, side) - (P.fund || 0);
+    const cost = ageUpCost(s, side);
     if (P.mat >= cost) { ageUp(s, side); return true; }
     const tr = myB.find(b => b.def.family === 'treasury' && b.cons == null && !b.picks.includes(4));
     if (tr && specsOf(tr).includes(4) && docRoom(s, tr) > 0 && !famPicks(s, tr).includes(4) && P.mat >= specCost(tr) && specCost(tr) < cost * 0.15 * 0.8 && !specialize(s, side, tr, 4)) return true; // Royal treasury: the Age costs 15% less
@@ -5147,7 +5457,6 @@ function aiAct(s, side, X) {
     // while it saves: economy upgrades that pay back before the price is saved bring the Age sooner (aiSaving), up to its payback
     // limit (Easy and Normal keep to a minute)
     else if (aiEcoUp(s, side, X, Math.max(60, Math.min(L.payback, (cost - P.mat) / Math.max(1, P.income))))) return true;
-    if (P.purse && P.mat >= 1) ageUp(s, side); // on a team its savings go into the shared fund
     return false;
   }
   // Defenses against what has reached the base lately, sized to those attacks: units march as they spawn, so a few stragglers
@@ -5198,8 +5507,10 @@ function aiAct(s, side, X) {
   if (t - m.nearT < 60 && F.groundV > 0 && s.mines.filter(o => o.alive && o.pl === side).length < MAX_MINES && P.mat > 600 && want(ofAge('mine')[0]) === 1) return true;
   // More army with what is left: spawners up to the unit limit, then upgrades
   if (P.mat > 300 && me.prod < needProd * (L.spare || 1.6)) { const r = spawn(); if (r === 1) return true; }
-  // Luxuries below wait while an Age-up is coming: it saves the Age's price
-  if (P.age < MAX_AGE && t > ageAt[P.age] - 60 && P.mat < ageUpCost(s, side)) return false;
+  // Luxuries below wait while an Age-up is coming: it saves the Age's price (a cheap hero upgrade still goes in)
+  const saving = P.age < MAX_AGE && t > ageAt[P.age] - 60 && P.mat < ageUpCost(s, side);
+  if (aiHeroUp(s, side, X, saving)) return true; // upgrades for its commander or champion
+  if (saving) return false;
   let ub = null, uv = 0;
   for (const b of myB) { // the spawner upgrade that adds the most army per Material (near the unit limit, only dear units' spawners)
     if (b.cons != null || !prodOf(b) || b.age < P.age || !ownSeat(P, b) || (me.fill > 0.85 && UNITS[b.def.unit].cost < me.avg)) continue; // an older one is upgraded to the Age first; a teammate's fills their cap, not its own
@@ -5319,11 +5630,11 @@ function aiAim(s, side, X) {
 }
 // Loadouts (Normal and Hard): once all its Material buildings stand, it picks for each kind of unit the loadout that does the
 // most per Material against the enemy it knows of (counterScore against its army, aircraft and structures) and spends at most a
-// share of its income on the fees. Easy never pays. On a team it only sets loadouts on its own buildings, never one a player chose.
+// share of its income on the fees. Easy never pays. It never changes a loadout a player chose.
 const AI_KITS = { easy: 0, normal: 0.15, hard: 0.35 };
 function aiKits(s, side, X) {
-  const { P, F, me } = X, team = !!P.purse;
-  const list = me.myB.filter(b => kitsOf(b) && !UNITS[b.def.unit].support && (!team || b.by === P.cur) && (b.kit == null || b.kitAi));
+  const { P, F, me } = X;
+  const list = me.myB.filter(b => kitsOf(b) && !UNITS[b.def.unit].support && (b.kit == null || b.kitAi));
   if (!list.length) return;
   // Fees come out of the same Material as buildings, upgrades and Age-ups, which build its strength faster: in AI v AI an AI that
   // paid fees before the last Age reached it later and lost to one that did not. So it pays only in the last Age, near the unit
@@ -5651,11 +5962,12 @@ function aiPlan(s, side, X, want) {
   }
   if (t > 60 && (t - m.nearT < 120 || F.groundV > 600) && myB.filter(b => b.wall).length < WALLS && want(ofAge('wall')[0]) === 1) return true;
   if (t - m.nearT < 60 && F.groundV > 0 && s.mines.filter(o => o.alive && o.pl === side).length < MAX_MINES && P.mat > 600 && want(ofAge('mine')[0]) === 1) return true;
+  if (aiHeroUp(s, side, X, P.age < MAX_AGE && !P.research && t > ageAt[P.age] - 60 && P.mat < ageUpCost(s, side))) return true; // hero upgrades (only cheap ones when the next Age is near)
   // the auction
   const C = aiOffers(s, side, X, want);
   if (!C.length) return false;
   const soon = P.age < MAX_AGE && !P.research && t > ageAt[P.age] - 60 && P.mat < ageUpCost(s, side); // the next Age is near: only quick returns
-  const floor = soon ? 1 / Math.max(60, (ageUpCost(s, side) - (P.fund || 0) - P.mat) / Math.max(1, P.income)) : 1 / AI_PAYBACK;
+  const floor = soon ? 1 / Math.max(60, (ageUpCost(s, side) - P.mat) / Math.max(1, P.income)) : 1 / AI_PAYBACK;
   for (const c of C) {
     if (c.r < floor) break;
     if (c.cost <= P.mat) { if (c.go()) return true; continue; }
@@ -5685,7 +5997,7 @@ function aiOffers(s, side, X, want) {
   let victim = null, vLoss = 0;
   if (!free) for (const b of myB) {
     const p = prodOf(b);
-    if (!p || b.cons != null || b.wall || b.def.line || b.def.sea || (P.purse && b.by != null && b.by !== P.cur)) continue;
+    if (!p || b.cons != null || b.wall || b.def.line || b.def.sea) continue;
     const loss = p * P.rate * ipow(0.6, P.age - b.age) * aiQual(mx, X, b.def.unit) * mx.flowK;
     if (!victim || loss < vLoss) { victim = b; vLoss = loss; }
   }
@@ -5783,7 +6095,7 @@ const TEST_FRONT = [7, 6, 5, 4], TEST_BACK = [3, 2, 1, 0], TEST_AA = [2, 3, 1, 4
 const testOn = s => !!(s && s.test && s.mode === 'match');
 function testSpot(s, pl, key, cols) { // the first spot of the AI's grid in these columns where this fits, rows from the middle out
   const P = s.players[pl], d = BUILDINGS[key];
-  if (d) for (const c of cols) for (const r of ROW_ORDER) { const i = r * COLS + c; if (!gridFree(i)) continue; const p = gridPos(P.side, i, P.base); if (!spotErr(s, pl, d, p.x, p.y)) return p; }
+  if (d) for (const c of cols) for (const r of ROW_ORDER) { const i = r * COLS + c; if (!gridFree(i)) continue; const q = gridPos(P.side, i, P.base), p = snapLock(s, P, d, q.x, q.y); if (!spotErr(s, pl, d, p.x, p.y)) return p; } // (on the lock grid, for its size)
   return null;
 }
 const bldAt = (s, pl, p) => s.buildings.find(o => o.alive && o.pl === pl && o.x === p.x && o.y === p.y) || null; // what of its own stands on this spot
@@ -5998,11 +6310,14 @@ const FINGERPRINT = (() => { const src = String(lanefrontSim); let h = 216613626
 const api = { MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PERKS_PER_AGE, PERK_AGE_K, buyPerk, canBuyPerk, perkPrice, perkSlots, perksBought, grantPerk, perkSum, OVERTIME, siegeMult, placeBuilding, WALL0, WALLS, COLS, ROWS, HQ_X, W, H, TOP, BOT, BASE_W, ALT, MAX_UNITS, UNIT_CAPS, unitCap, armyOf, MAX_SLOTS, MAX_AGE, MAX_LEVEL, AGE_TIME, AGES, AGE_K, MATRIX, CLS, TYPES, UNITS, BUILDINGS, STRUCT, SUPPORT,
   icbmPos, VEIL_H, // the view draws the missile's arc and the Aegis veil's dome from these, so a burst on the dome sits on it
   coverR, coverSpot, // the rings missile defense and the Aegis veil guard: the panel and the view show them
-  createGame, step, build, canBuild, muster, musterCost, callCommander, canCommand, commanderOf, commanderCost, HQ_OFFER, MAX_INCOME, incomeCount, squadOf, supportFx, SPAWN_LV, sell, ageUp, ageUpCost, AGE_COST, refit, refitCost, refitKey, refitMany, upgrade, upgradeCost, upgradeText, upgradeGroup, groupUpgradeCost, levelCap, SUP_LV_AGE, SUP_DOC_AGE, specialize, specCost, specName, specsOf, famPicks, docCap, docRoom, sellValue, modsFor, attOf, rangeOf,
+  createGame, step, build, canBuild, muster, musterCost, callCommander, canCommand, commanderOf, commanderCost, HQ_OFFER,
+  // the HQ's unit shop and hero upgrades (GEP 2026-12-21)
+  aaOf, shopKey, heroOf, heroOffer, heroTime, heroTraining, cancelHero, HERO_KINDS, HERO_NAME, HERO_TIME, HERO_UPS, HERO_UP_KEYS, HERO_RANK_K, heroRanks, heroRankAge, heroUpPrice, canHeroUp, buyHeroUp, heroFx,
+  MAX_INCOME, incomeCount, squadOf, supportFx, SPAWN_LV, sell, ageUp, ageUpCost, AGE_COST, refit, refitCost, refitKey, refitMany, upgrade, upgradeCost, upgradeText, upgradeGroup, groupUpgradeCost, levelCap, SUP_LV_AGE, SUP_DOC_AGE, specialize, specCost, specName, specsOf, famPicks, docCap, docRoom, sellValue, modsFor, attOf, rangeOf,
   upTime, refitTime, upLeft, spyPeriod, abmStats, satTime, // upgrade times (GEP 2026-12-21), and what the activity bars over buildings read
   spawnUnit, buildTime, damage, hitChance, recalc, counterScore, visible, sightOf, setStrikeAim, aimOf, aimZone, strikeCycle, Terrain: TR,
   // online play: teams, wallets, restore after a snapshot, deterministic math, the AI turn
-  asCmd, peek, purseOf, gainAll, give, restoreRand, aiThink, aiHandBack, HQ_GUN, AGE_AT, FINGERPRINT, hyp, dsin, dcos, datan2, ipow,
+  asCmd, peek, purseOf, gainAll, mapFor, teamSeats, restoreRand, aiThink, aiHandBack, HQ_GUN, AGE_AT, FINGERPRINT, hyp, dsin, dcos, datan2, ipow,
   // loadouts: per spawner, as is or one of two paid kits
   KITS, kitOf, kitsOf, setKit,
   // specialists: healers, banner bearers and battle mages
@@ -6012,7 +6327,7 @@ for (const [k, f] of Object.entries({ W: () => W, H: () => H, TOP: () => TOP, BO
 Object.assign(api, { useMap, MAPS, LANE_H, LANE_MID, plOf, hqOf, sideHQ, teamOf, goalHQ, watchOf, homeMid });
 Object.assign(api, { SEAS, NAVAL_UNITS, NAVAL_BUILDINGS, COAST_H, setWing, wingsOf, wingSize, wingUnit, WING_R, SHIP_ACC, seaLine }); // the sea (GEP 2026-12-19)
 // building land (GEP 2026-12-21: no build tiles): where a player may build, footprints, the AI's spots
-Object.assign(api, { BUILD_X, WALL_HY, FOOT, footKind, footRect, landBand, spotErr, autoSpot, nearSpot, roomFor, buildRule, gridPos, NO_ROOM, groundOf, shoreY });
+Object.assign(api, { BUILD_X, WALL_HY, FOOT, CELL_W, CELL_H, GRID_X0, footKind, footHalf, footRect, cellsOf, landBand, spotErr, autoSpot, nearSpot, lockSpot, snapLock, lockCells, quayY, roomFor, buildRule, gridPos, NO_ROOM, groundOf, shoreY });
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sim = api;
 Object.assign(api, { plasmaPos, strikeTarget }); // the Vesper plasma cannon: the view flies its bolts along the sim's own arc and lays the gun on the coming target
 Object.assign(api, { canHit, lineBlock, eyeOf, bodyOf, arcOf, needsLine, LOS_GIVEUP, NOSHOT_T }); // line of sight

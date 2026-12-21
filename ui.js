@@ -16,16 +16,17 @@ const V3 = !!(window.View3D && View3D.init($('stage'), cv, S));
 const CALM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lastDt = 0, lastFx = 0;
 // Whose eyes: ME is the side this browser plays (0 = left/blue, 1 = right/red); MYSEAT is my seat in g.cmdrs (online and lobby
-// matches; in a solo match it is just my side) and MYK my wallet on my side. Online, the other team sees the map from its own end,
-// so everything "mine" goes through ME, never a fixed 0.
-// On the island map (2v2) each side has two bases, each its own player with its own Age, Material and buildings: MEP is mine
-// (g.players[MEP]), ME still my side for what the whole team shares (vision, the army, who is friend or foe). On the lane MEP === ME.
+// matches; in a solo match it is just my side). Online, the other team sees the map from its own end, so everything "mine" goes
+// through ME, never a fixed 0. MYK is always 0 (one seat a base since 2026-12-21).
+// In a team game (the island map, 2v2) each side has two bases, each its own player with its own Age, Material and buildings:
+// MEP is mine (g.players[MEP]), ME still my side for what the whole team shares (vision, the army, who is friend or foe).
+// On the lane MEP === ME.
 let ME = 0, MEP = 0, MYSEAT = 0, MYK = 0;
 const mine = o => (o.pl != null ? o.pl : o.side) === MEP; // my own building, mine, unit (an ally's belong to its own player)
 const FOE = () => 1 - ME;
 const NET = () => !!(window.Net && Net.playing());
-const myMat = () => S.purseOf(g, MEP, MYK);
-const asMe = fn => S.peek(g, MEP, MYK, fn); // read-only checks with my own wallet (a team shares one base, not one wallet)
+const myMat = () => g.players[MEP].mat;
+const asMe = fn => fn(); // read-only checks as my player (kept from team wallets: callers keep one shape)
 // Every order to the battle goes through here: solo at once; online at the host's next tick, on every browser alike.
 function act(f, a, done) {
   if (NET()) { const e = Net.order(f, a || [], done); if (e) toast(e); return; }
@@ -555,7 +556,7 @@ function draw3d() {
   if (View3D.covers) View3D.covers(coverRings()); // the rings missile defense and the Aegis veil guard, while they matter
   fitCanvas();
   const bs = cv.width / CW;
-  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, place: place ? { key: place, feet: ghostFeet(), range: ghostRange() } : menuSpot() ? { feet: ghostFeet() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
+  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, place: place ? { key: place, feet: ghostFeet(), range: ghostRange(), grid: gridCells(), ats: ghostAts() } : menuSpot() ? { feet: ghostFeet() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
     aims: aimMarks().concat(pathMarks()), aiming: aiming() });
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(bs, 0, 0, bs, 0, 0);
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
@@ -620,13 +621,15 @@ function draw3d() {
 // comes: a unit building's next squad (blue; it waits full and grey while the army cap or its few-at-a-time limit holds it), a
 // strike's next launch or a bomber wing's next sortie (orange), a satellite pass, spy report or scout (violet), missile
 // defense's reload (teal), an Aegis veil's or ward dome's strength (pale blue, only while below full), and the HQ's Age research
-// (gold). A level or Age refit under way gets a gold work bar above, with what it becomes and the seconds left.
+// (gold) or, without one, the hero it trains (blue). A level or Age refit under way gets a gold work bar above, with what it becomes and the seconds left.
 const ACT_COL = { unit: '#5fb4ff', strike: '#ff8a3d', intel: '#b99cff', abm: '#3fe0c0', veil: '#aeeeff', age: '#ffd35c', hold: '#8d949c' };
 function actOf(o) {
   const d = o.def, P = g.players[o.pl];
   if (!d || !P) return null;
   if (o.hq) {
     if (P.research > 0 && S.AGE_TIME[P.age]) return { f: 1 - P.research / S.AGE_TIME[P.age], c: ACT_COL.age };
+    const tr = P.train && Object.values(P.train).filter(Boolean).sort((a, b) => a.left - b.left)[0]; // a commander or champion training (the HQ's unit shop)
+    if (tr) return { f: 1 - tr.left / tr.T, c: ACT_COL.unit };
     return d.shield && o.shMax && o.sh < o.shMax ? { f: Math.max(0, o.sh) / o.shMax, c: ACT_COL.veil } : null;
   }
   if (d.unit) { // spawners, bomber wings, scouts, sea yards, healers' and banner bearers' halls
@@ -685,8 +688,12 @@ function aimLabel(b, a, x, y, gap) { // gap: marks spread along a path, this far
 // "Completely remove the tiles, players are allowed to place and build anywhere on their building land (basically draw a line
 // to where the side facing the enemy is and players can build up to there)". My land runs from my end of the map out to the
 // build line (S.BUILD_X), across my base's rows (S.landBand); a building goes wherever its footprint fits (S.spotErr). The
-// ghost under the pointer snaps to the nearest spot that fits, and a wall or line work snaps on to the end of a line of them,
-// so a line closes without a crack. The view draws the build line on the ground.
+// ghost under the pointer locks on to the lock grid (GEP 2026-12-21: "make the buildings lock with each other"): the nearest
+// spot of the grid where it fits, or flush against a building near (S.lockSpot), so buildings stand side by side without
+// wasted ground; held Alt places it off the grid (the nearest spot that fits, S.nearSpot). A wall or line work snaps on to the
+// end of a line of them first, so a line closes without a crack. While a building is being placed the view shows its own
+// model on the ghost's spot and the grid's free cells (gridCells); the grid goes when nothing is being placed. The view draws
+// the build line on the ground.
 // The point under the pointer (a toWorld result) on my land: over water the ground pick finds the sea bed, far beyond the water's
 // face, so there the point on a plane at the quays' deck height (QUAY_H) counts.
 const QUAY_H = 2;
@@ -696,7 +703,7 @@ const shoreY = () => (g && S.shoreY ? S.shoreY(g, MEP) : null); // where my quay
 function buildLine() { const [y0, y1] = S.landBand(g.players[MEP]); return { x: ME ? S.W - S.BUILD_X : S.BUILD_X, y0: Math.max(0, y0), y1: Math.min(S.H, y1), side: ME }; }
 function onMyLand(p) { if (!p || !g || g.mode !== 'match') return false; const [y0, y1] = S.landBand(g.players[MEP]); return (ME ? S.W - p.x : p.x) <= S.BUILD_X && p.y >= y0 && p.y <= y1; }
 const lineKey = k => !!(k && S.BUILDINGS[k] && S.BUILDINGS[k].cat === 'wall'); // walls and line works: laid in lines
-function placeAt(k, p) { // where a click at p would put this building: { x, y, ok, err }
+function placeAt(k, p, free) { // where a click at p would put this building: { x, y, ok, err } (free: off the grid)
   const d = S.BUILDINGS[k];
   if (!p || !d) return null;
   if (lineKey(k)) for (const b of g.buildings) { // on to either end of a line of my walls or works
@@ -706,11 +713,30 @@ function placeAt(k, p) { // where a click at p would put this building: { x, y, 
     const q = { x: b.x, y: b.y + (dy > 0 ? 1 : -1) * 2 * S.WALL_HY };
     if (!S.spotErr(g, MEP, d, q.x, q.y)) return { x: q.x, y: q.y, ok: true };
   }
+  if (!free && S.lockSpot) {
+    const q = S.lockSpot(g, MEP, d, p.x, p.y);
+    if (q) return { x: q.x, y: q.y, ok: true };
+    const c = S.snapLock(g, g.players[MEP], d, p.x, p.y); // the grid's spot under the pointer, and why it will not do
+    if (d.sea) c.y = Math.round(p.y); // (a quay's spot sits on the shore: off it, the pointer's own)
+    return { x: c.x, y: c.y, ok: false, err: S.spotErr(g, MEP, d, c.x, c.y) || 'No room here' };
+  }
   const q = S.nearSpot(g, MEP, d, p.x, p.y, d.sea ? 40 : 16);
   if (q) return { x: q.x, y: q.y, ok: true };
   const x = Math.round(p.x), y = Math.round(p.y);
   return { x, y, ok: false, err: S.spotErr(g, MEP, d, x, y) };
 }
+// The free cells of my land while a building is being placed (the view draws them): kept a second, or until a building comes or goes
+let gridMemo = null;
+function gridCells() {
+  if (!place || !g || g.mode !== 'match' || !S.lockCells) return null;
+  const d = S.BUILDINGS[place], n = g.buildings.reduce((a, b) => a + (b.alive ? 1 : 0), 0), key = place + ':' + MEP + ':' + g.buildings.length + ':' + n, now = performance.now();
+  if (gridMemo && gridMemo.key === key && now - gridMemo.t < 1000) return gridMemo.cells;
+  const cells = S.lockCells(g, MEP, d.sea ? place : null).map(p => { if (!d.sea) return p; const R = S.footRect(g, d, p.x, p.y); return { x: p.x, cy: (R.y0 + R.y1) / 2, w: (R.x1 - R.x0) / 2, d: (R.y1 - R.y0) / 2 }; });
+  gridMemo = { key, t: now, cells };
+  return cells;
+}
+// the models to show while placing: the ghost's spot, or each segment of a row of walls being dragged out
+function ghostAts() { if (!place) return null; const list = drag && drag.row ? drag.row.pts : ghost ? [ghost] : []; return list.map(p => ({ x: p.x, y: p.y, ok: !!p.ok })); }
 // A row of walls dragged out from a: segments one wall long, straight across the lane (that is how a wall stands), up to 14.
 function wallRow(k, a, p) {
   const d = S.BUILDINGS[k], step = 2 * S.WALL_HY, n = Math.min(13, Math.round(Math.abs(p.y - a.y) / step)), dir = p.y < a.y ? -1 : 1, out = [];
@@ -789,7 +815,7 @@ function hudSide(side, enemy) {
   const res = P.research ? `<div class="stat"><span class="k">Researching</span><b>Age ${P.age + 1} <small>${Math.ceil(P.research)}s</small></b></div>` : '';
   const RN = S.RACES && S.RACES[P.race];
   return `<span class="agechip" title="${esc((RN ? RN.name + ': ' : '') + S.AGES[P.age])}">Age ${P.age} · ${esc(eraOf(P.age, P))}</span>
-    <div class="stat"><span class="k">Material</span><b class="num">${Math.floor(myMat())}<small>+${+((P.income + (P.fish || 0)) / (P.purse ? P.purse.length : 1)).toFixed(1)}/s</small></b></div>${teamStat(P)}
+    <div class="stat"><span class="k">Material</span><b class="num">${Math.floor(myMat())}<small>+${+(P.income + (P.fish || 0)).toFixed(1)}/s</small></b></div>
     <div class="stat" title="Used / available. Your HQ and the ${pow} buildings in the Economy tab give it; every other building except walls uses some. Over the limit, units train slower, strikes and spies come later and shields recharge slower."><span class="k">${pow}</span><b class="num ${P.ratio < 1 ? 'warn' : ''}">${P.demand}/${+P.supply.toFixed(1)}${P.ratio < 1 ? `<small style="color:#ff8a6a">${Math.round(P.ratio * 100)}% speed</small>` : ''}</b></div>
     ${res}
     <div class="stat" title="Your HQ"><span class="k">HQ ${hq && hq.alive ? Math.ceil(hq.hp / hq.maxHp * 100) : 0}%</span><span class="bar"><i style="width:${hq && hq.alive ? pct(hq.hp, hq.maxHp) : 0}%;background:linear-gradient(90deg,${DARK[ME]},${COL[ME]})"></i></span></div>${allyStat()}
@@ -803,29 +829,37 @@ function allyStat() {
     return `<div class="stat" title="Your ally's base"><span class="k">Ally${c && !c.ai ? ' ' + esc(c.name) : ''}</span><b class="num">${up ? 'Age ' + Q.age : '<small>base fallen</small>'}</b>${up ? `<span class="bar"><i style="width:${pct(hq.hp, hq.maxHp)}%;background:linear-gradient(90deg,${DARK[ME]},${COL[ME]})"></i></span>` : ''}</div>`;
   }).join('');
 }
-// teammates' Material and the shared Age fund (teams only)
-function teamStat(P) {
-  if (!P.purse || !g.cmdrs) return '';
-  const mates = g.cmdrs.filter(c => c.pl === MEP && c.k !== MYK);
-  return `<div class="stat" title="Your teammates' Material${mates.some(c => c.away) ? '. Away players are played by the AI until they return' : ''}"><span class="k">Team</span><b class="num mates">${mates.map(c => `${esc(c.name)}${c.away ? ' (away)' : ''} <i>${Math.floor(P.purse[c.k])}</i>`).join(' · ')}</b></div>` +
-    (P.fund > 0 && !P.research ? `<div class="stat" title="Material your team has put towards the next Age"><span class="k">Age fund</span><b class="num">${Math.floor(P.fund)}<small>/ ${S.ageUpCost(g, MEP)}</small></b></div>` : '');
-}
 let lastHud = ['', ''], lastMk = '';
 const clock = v => { const n = Math.max(0, Math.ceil(v)); return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); };
 const nfmt = v => Math.round(v).toLocaleString('en-US');
-// ---------- the perk market (GEP 2026-12-18) ----------
-// "Completely remove the random opening perks and perks from each age up and instead the player can open a market menu from the
-// HQ and buy up to 2 for each age." The HQ panel's Perk market button (or P) opens it over the battle, which keeps running.
-// The cards are built once per state (Age, perks owned, slots used); after that only prices, Material and the buttons'
+// ---------- the HQ's windows (GEP 2026-12-21): Unit shop, Perk market, Hero upgrades ----------
+// "The HQ you will be able to open new windows with upgrades and options, like the perk shop, one will be the unit shop ... one
+// shop will be the perk shop and a new one will be an upgrade window with commander/champion upgrades". The three share one
+// overlay (#perks) under a strip of window tabs; H, P and C open each one (and close it again), and the HQ panel has a button
+// for each. The battle keeps running. Each window is built once per state; after that only numbers, bars and the buttons'
 // states change in place, so a click never lands on a card that was swapped out under it.
+const HQ_WINS = [['units', 'Unit shop', 'H'], ['perks', 'Perk market', 'P'], ['heroes', 'Hero upgrades', 'C']];
+let hqWin = 'perks';
 const mkOpen = () => !$('perks').hidden;
-function openMarket(on) {
+function openHQ(w, on) {
   const el = $('perks');
   if (on === false || !g || g.mode !== 'match' || g.winner || g.result) { el.hidden = true; return; }
   if (aim) endAim(true);
+  if (w) hqWin = w;
   el.hidden = false; lastMk = ''; marketTick();
 }
-$('perks').addEventListener('click', e => { if (e.target === e.currentTarget) openMarket(false); }); // a click beside the market closes it
+function openMarket(on) { openHQ('perks', on); }
+const toggleHQ = w => openHQ(w, !(mkOpen() && hqWin === w));
+$('perks').addEventListener('click', e => { if (e.target === e.currentTarget) openMarket(false); }); // a click beside the window closes it
+function hqHead(P, title) {
+  return `<div class="mkhead"><div><div class="eyebrow">HQ · Age ${P.age} · ${esc(eraOf(P.age, P))}</div><h2>${title}</h2></div><button class="x" data-mclose aria-label="Close">✕</button></div>
+    <div class="hqwins" role="tablist">${HQ_WINS.map(([w, n, k]) => `<button class="hqw${w === hqWin ? ' cur' : ''}" data-hqwin="${w}" role="tab" aria-selected="${w === hqWin}">${n}<span class="kbd">${k}</span></button>`).join('')}</div>`;
+}
+const setTxt = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+const setW = (el, f) => { const v = (Math.max(0, Math.min(1, f)) * 100).toFixed(1) + '%'; if (el && el.style.width !== v) el.style.width = v; };
+// ----- the perk market (GEP 2026-12-18) -----
+// "Completely remove the random opening perks and perks from each age up and instead the player can open a market menu from the
+// HQ and buy up to 2 for each age." The HQ panel's Perk market button (or P) opens it over the battle, which keeps running.
 // Five tabs (Army, Unit types, Commanders, Defenses, Economy: S.PERK_TAGS); each shows how many of its perks I can buy now.
 // The tab is the view's own choice (kept between openings), never part of the battle.
 let mkTab = 'army';
@@ -852,23 +886,24 @@ function marketTick() {
   if (el.hidden) return;
   const P = g && g.mode === 'match' && g.players[MEP];
   if (!P || g.winner || g.result || !started) { el.hidden = true; return; }
-  const used = S.perksBought(P), left = S.perkSlots(g, MEP), team = !!P.purse;
-  const key = [P.age, P.perks.join(), used, P.race, team].join('|');
+  if (hqWin === 'units') { shopTick(P); return; }
+  if (hqWin === 'heroes') { huTick(P); return; }
+  const used = S.perksBought(P), left = S.perkSlots(g, MEP);
+  const key = ['perks', P.age, P.perks.join(), used, P.race].join('|');
   if (key !== lastMk && !pressing) {
     lastMk = key;
     const pips = Array.from({ length: S.PERKS_PER_AGE }, (_, i) => `<i class="${i < used ? 'on' : ''}"></i>`).join('');
     const R = S.RACES && S.RACES[P.race], cheap = R && R.perkK && R.perkK < 1 ? ` ${esc(R.name)} pays ${Math.round((1 - R.perkK) * 100)}% less (Adaptable).` : '';
     const owned = P.perks.length ? `<div class="mkown"><span class="k">Your perks</span>${P.perks.map(k => `<span class="perkchip" title="${esc(S.PERKS[k].text)}">${esc(S.PERKS[k].name)}</span>`).join('')}</div>` : '';
-    el.innerHTML = `<div class="slate mk" role="dialog" aria-label="Perk market">
-      <div class="mkhead"><div><div class="eyebrow">HQ · Age ${P.age} · ${esc(eraOf(P.age, P))}</div><h2>Perk market</h2></div><button class="x" data-mclose aria-label="Close the perk market">✕</button></div>
-      <p>Buy up to ${S.PERKS_PER_AGE} perks in each Age; each one lasts the whole match. A slot not used before your next Age-up is lost. Prices rise with each Age.${cheap}${team ? ' You pay from your own Material; your team shares the two perks of each Age.' : ''}</p>
+    el.innerHTML = `<div class="slate mk" role="dialog" aria-label="Perk market">${hqHead(P, 'Perk market')}
+      <p>Buy up to ${S.PERKS_PER_AGE} perks in each Age; each one lasts the whole match. A slot not used before your next Age-up is lost. Prices rise with each Age.${cheap}</p>
       <div class="mkslots"><span class="pips">${pips}</span><b>${left ? `${left} of ${S.PERKS_PER_AGE} left in Age ${P.age}` : `Both perks of Age ${P.age} bought`}</b>${left || P.age >= S.MAX_AGE ? '' : '<span>· the next two come with the next Age</span>'}<span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
       <div class="mktabs" role="tablist">${S.PERK_TAGS.map(([t, n], i) => `<button class="mkt" data-mktab="${t}" role="tab" title="${esc(n)} · key ${i + 1}">${esc(n)}<span class="n"></span></button>`).join('')}</div>
       <div class="pg mkg">${S.PERK_KEYS.map(k => `<button class="card mkc" data-buyperk="${k}"><b>${esc(S.PERKS[k].name)}</b><small>${esc(mkText(k, P))}</small><span class="mkp"><span class="c"></span><i></i></span></button>`).join('')}</div>
-      ${owned}<small class="mute">P opens and closes the market · 1-5 pick a tab · the battle keeps running.</small></div>`;
+      ${owned}<small class="mute">P opens and closes the market · 1-5 pick a tab · H the unit shop · C hero upgrades · the battle keeps running.</small></div>`;
     mkShowTab(mkTab);
   }
-  const mt = $('mkMat'), mv = nfmt(myMat()); if (mt && mt.textContent !== mv) mt.textContent = mv;
+  setTxt($('mkMat'), nfmt(myMat()));
   const ready = {};
   el.querySelectorAll('[data-buyperk]').forEach(b => {
     const k = b.dataset.buyperk, x = mkState(k, P), c = b.querySelector('.c'), l = b.querySelector('i'), pv = x.st === 'own' ? '' : mkPrice(k, x.price, P);
@@ -879,13 +914,137 @@ function marketTick() {
   });
   el.querySelectorAll('[data-mktab]').forEach(b => { const n = b.querySelector('.n'), v = ready[b.dataset.mktab] ? String(ready[b.dataset.mktab]) : ''; if (n.textContent !== v) { n.textContent = v; n.title = v ? v + ' you can buy now' : ''; } });
 }
+// ----- the unit shop (GEP 2026-12-21) -----
+// "The unit shop, where you can buy the basic unit of the age, champion, commander but also add the ground anti-air unit ... add a
+// build time for the champion and commander, the rest of the units bought from the HQ spawn instantly." Four cards: the Age's
+// recruit and its anti-air guns (1, 5 or 10 at once), the commander and the champion (train, training with its bar and a call-off,
+// or in the field with its health).
+const SHOP_N = [1, 5, 10];
+const heroSym = k => k === 'aura' ? '⚑' : '⚔';
+function shopCard(kind, key, P) {
+  const U = key && S.UNITS[key], what = kind === 'aa' ? 'Anti-air' : 'Recruit';
+  if (!U) return `<div class="card ucard off"><div class="uh"><b>${what}</b><span class="tag">From Age 2</span></div><small>Ground anti-air guns come with Age 2, with the first aircraft. They keep behind your front line and shoot only at aircraft.</small></div>`;
+  return `<div class="card ucard" data-shopcard="${kind}"><div class="uh"><b>${esc(U.name)}</b><span class="tag">${what}</span></div>
+    <small>Marches out at once. ${esc(U.blurb || '')}</small><small class="ust">${esc(unitLine(U))}</small>
+    <div class="ubuy">${SHOP_N.map(n => `<button class="mi" data-shop="${kind}" data-n="${n}"><span class="n">${n} ×</span><span class="c"></span></button>`).join('')}</div></div>`;
+}
+function heroCard(kind, key, P) {
+  const U = S.UNITS[key], h = S.heroOf(g, MEP, kind), tr = S.heroTraining(g, MEP, kind), TU = tr ? S.UNITS[tr.key] : h ? h.def : U;
+  const nUp = S.HERO_UP_KEYS.filter(k => S.HERO_UPS[k].hero === kind).reduce((a, k) => a + S.heroRanks(P, k), 0);
+  let foot;
+  if (h) foot = `<div class="ubar hp"><i data-uhp="${kind}"></i></div><div class="ust"><span class="tag on">In the field</span> <span class="uv" data-uhpv="${kind}"></span></div>`;
+  else if (tr) foot = `<div class="ubar tr"><i data-utr="${kind}"></i></div><div class="urow"><span class="ust"><span class="tag mk">Training</span> <span class="uv" data-utrv="${kind}"></span></span><button class="mi ux" data-hcancel="${kind}"><span class="n">Call off <span class="c">+${nfmt(tr.cost)}</span></span></button></div>`;
+  else foot = `<button class="mi" data-train="${key}"><span class="n">Train · ${S.heroTime(key)} s <span class="c"></span></span><small></small></button>`;
+  return `<div class="card ucard hero" data-herocard="${kind}"><div class="uh"><b>${heroSym(kind)} ${esc(TU.name)}</b><span class="tag">${S.HERO_NAME[kind]}</span></div>
+    <small>${esc(TU.blurb || '')}</small><small class="ust">${TU.age !== P.age ? `Age ${TU.age} · ` : ''}${esc(unitLine(TU))}</small>${foot}
+    <button class="ulink" data-hqwin="heroes">Hero upgrades · ${nUp ? `${nUp} on it` : 'none yet'}<span class="kbd">C</span></button></div>`;
+}
+function shopTick(P) {
+  const el = $('perks'), off = S.heroOffer(g, MEP), inf = S.offerOf(g, MEP).inf, aa = S.aaOf(g, MEP);
+  const st = k => { const h = S.heroOf(g, MEP, k), t = S.heroTraining(g, MEP, k); return h ? 'f' + h.id : t ? 't' + t.key : 'r'; };
+  const nUp = S.HERO_UP_KEYS.reduce((a, k) => a + S.heroRanks(P, k), 0);
+  const key = ['units', P.age, P.race, inf, aa, off.aura, off.champion, st('aura'), st('champion'), nUp].join('|');
+  if (key !== lastMk && !pressing) {
+    lastMk = key;
+    el.innerHTML = `<div class="slate mk hq" role="dialog" aria-label="Unit shop">${hqHead(P, 'Unit shop')}
+      <p>Recruits and anti-air guns march out at once, at a price above a spawner's (spawners make theirs for free). A commander or a champion trains at the HQ first; you can have one of each in the field.</p>
+      <div class="mkslots"><b>Units <span class="mono" id="usCap"></span></b><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="pg ushop">${shopCard('inf', inf, P)}${shopCard('aa', aa, P)}${heroCard('aura', off.aura, P)}${heroCard('champion', off.champion, P)}</div>
+      <small class="mute">H opens and closes the unit shop · P the perk market · C hero upgrades · the battle keeps running.</small></div>`;
+  }
+  const mm = myMat(), n = S.armyOf(g, MEP), cap = S.unitCap(g, MEP);
+  setTxt($('mkMat'), nfmt(mm)); setTxt($('usCap'), `${n}/${cap}`);
+  el.querySelectorAll('[data-shop]').forEach(b => {
+    const kind = b.dataset.shop, c = S.musterCost(g, MEP, kind), k = +b.dataset.n, full = n >= cap;
+    setTxt(b.querySelector('.c'), nfmt(c * k));
+    const dis = full || mm < c; if (b.disabled !== dis) b.disabled = dis;
+    const t = full ? 'Your army is at the unit limit' : mm < c * k ? `Material for ${Math.floor(mm / c)} of ${k}` : ''; if (b.title !== t) b.title = t;
+  });
+  el.querySelectorAll('[data-train]').forEach(b => {
+    const k = b.dataset.train, e = asMe(() => S.canCommand(g, MEP, k)), c = S.commanderCost(g, MEP, k);
+    setTxt(b.querySelector('.c'), nfmt(c)); setTxt(b.querySelector('small'), e ? (e === 'Not enough Material' ? `Need ${nfmt(c - mm)} more Material` : e) : 'Paid now; it marches out from your HQ when trained.');
+    if (b.disabled !== !!e) b.disabled = !!e;
+  });
+  for (const kind of S.HERO_KINDS) {
+    const h = S.heroOf(g, MEP, kind), tr = S.heroTraining(g, MEP, kind);
+    if (h) { setW(el.querySelector(`[data-uhp="${kind}"]`), h.hp / h.maxHp); setTxt(el.querySelector(`[data-uhpv="${kind}"]`), `${nfmt(Math.ceil(h.hp))} / ${nfmt(h.maxHp)}`); }
+    if (tr) { setW(el.querySelector(`[data-utr="${kind}"]`), 1 - tr.left / tr.T); setTxt(el.querySelector(`[data-utrv="${kind}"]`), `${Math.ceil(tr.left)} s left`); }
+  }
+}
+// ----- hero upgrades (GEP 2026-12-21) -----
+// "An upgrade window with commander/champion upgrades, I want to see a variety, from more stats, like damage, armor penetration,
+// attack speed, health, etc, but also buff to the auras, try to be creative." Two tabs (Commander, Champion; keys 1-2), each with
+// its ranked upgrades (pips: ranks bought; one more rank opens each Age) and its talents (one each, from their Age).
+let huTab = 'aura';
+function huShowTab(t) {
+  huTab = t;
+  const el = $('perks');
+  el.querySelectorAll('[data-hutab]').forEach(b => { const on = b.dataset.hutab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  el.querySelectorAll('[data-heroup]').forEach(b => { b.hidden = S.HERO_UPS[b.dataset.heroup].hero !== t; });
+  el.querySelectorAll('[data-husum]').forEach(b => { b.hidden = b.dataset.husum !== t; });
+  el.querySelectorAll('[data-hugrp]').forEach(b => { b.hidden = b.dataset.hugrp.split(' ')[0] !== t || !el.querySelector(`[data-heroup][data-g="${b.dataset.hugrp}"]`); });
+}
+function huState(k, P) { // what a card shows: { st: own|lock|poor|ok, price, label }
+  const d = S.HERO_UPS[k], r = S.heroRanks(P, k), max = d.ranks || 1, price = S.heroUpPrice(g, MEP, k);
+  if (r >= max) return { st: 'own', price, label: d.ranks ? '✓ Every rank' : '✓ Yours' };
+  const at = S.heroRankAge(d, r + 1);
+  if (at > P.age) return { st: 'lock', price, label: d.ranks ? `Rank ${r + 1} in Age ${at}` : `From Age ${at}` };
+  const mm = myMat();
+  if (mm < price) return { st: 'poor', price, label: `Need ${nfmt(price - mm)} more` };
+  return { st: 'ok', price, label: d.ranks ? `Buy rank ${r + 1}` : 'Buy' };
+}
+const huPct = v => Math.round(v * 1000) / 10 + '%';
+function huSummary(P, kind) { // what this kind's upgrades add up to now
+  const H = S.heroFx(P, kind), x = H.fx, a = H.aura, out = [];
+  const add = (v, s) => { if (v) out.push(s); };
+  if (kind === 'aura') {
+    add(a.r, `aura ${huPct(a.r)} wider`); add(a.dmg, `+${huPct(a.dmg)} damage`); add(a.dr, `${huPct(a.dr)} less damage taken`); add(a.regen, `+${huPct(a.regen)}/s healing`);
+    add(a.rof, `+${huPct(a.rof)} attack speed`); add(a.pen, `+${huPct(a.pen)} penetration`); add(a.spd, `+${huPct(a.spd)} speed`); add(H.exalt, `all of it ${huPct(H.exalt)} stronger`);
+    add(x.hp, `the commander +${huPct(x.hp)} health, +${huPct(x.armor || 0)} armor`);
+  } else {
+    add(x.hp, `+${huPct(x.hp)} health`); add(x.dmg, `+${huPct(x.dmg)} damage`); add(x.pen, `+${huPct(x.pen)} penetration`); add(x.rof, `+${huPct(x.rof)} attack speed`);
+    add(x.armor, `+${huPct(x.armor)} armor`); add(x.range, `+${huPct(x.range)} range`); add(x.speed, `+${huPct(x.speed)} speed`);
+  }
+  const tal = S.HERO_UP_KEYS.filter(k => S.HERO_UPS[k].hero === kind && !S.HERO_UPS[k].ranks && S.heroRanks(P, k)).map(k => S.HERO_UPS[k].name);
+  return (out.length ? (kind === 'aura' ? 'Aura upgrades: ' : 'Upgrades: ') + out.join(' · ') : 'No upgrades yet.') + (tal.length ? `. Talents: ${tal.join(', ')}.` : '');
+}
+function huTick(P) {
+  const el = $('perks'), off = S.heroOffer(g, MEP);
+  const key = ['heroes', P.age, P.race, S.HERO_UP_KEYS.map(k => S.heroRanks(P, k)).join('')].join('|');
+  if (key !== lastMk && !pressing) {
+    lastMk = key;
+    const name = kind => { const h = S.heroOf(g, MEP, kind); return (h ? h.def : S.UNITS[off[kind]]).name; };
+    const card = k => {
+      const d = S.HERO_UPS[k], r = S.heroRanks(P, k), pips = d.ranks ? `<span class="hpips">${Array.from({ length: d.ranks }, (_, i) => `<i class="${i < r ? 'on' : ''}" title="Rank ${i + 1}: Age ${S.heroRankAge(d, i + 1)}"></i>`).join('')}</span>` : '';
+      return `<button class="card mkc huc" data-heroup="${k}" data-g="${d.hero} ${d.ranks ? 'r' : 't'}"><b>${esc(d.name)}</b>${pips}<small>${esc(d.text)}${d.ranks ? ` per rank` : ''}</small><span class="mkp"><span class="c"></span><i></i></span></button>`;
+    };
+    const grp = (kind, t) => `<div class="hugrp" data-hugrp="${kind} ${t}">${t === 'r' ? 'Ranks · one more opens each Age' : 'Talents · one each, from their Age'}</div>` + S.HERO_UP_KEYS.filter(k => S.HERO_UPS[k].hero === kind && !!S.HERO_UPS[k].ranks === (t === 'r')).map(card).join('');
+    el.innerHTML = `<div class="slate mk hq" role="dialog" aria-label="Hero upgrades">${hqHead(P, 'Hero upgrades')}
+      <p>Upgrades for your commander and your champion last the whole match: the one in the field gets them at once, and so does every later one, in every Age. Each rank costs the same whenever you buy it.</p>
+      <div class="mkslots"><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="mktabs" role="tablist">${S.HERO_KINDS.map((kind, i) => `<button class="mkt" data-hutab="${kind}" role="tab" title="key ${i + 1}">${heroSym(kind)} ${S.HERO_NAME[kind]} · ${esc(name(kind))}<span class="n"></span></button>`).join('')}</div>
+      ${S.HERO_KINDS.map(kind => `<div class="husum" data-husum="${kind}">${esc(huSummary(P, kind))}</div>`).join('')}
+      <div class="pg mkg hug">${S.HERO_KINDS.map(kind => grp(kind, 'r') + grp(kind, 't')).join('')}</div>
+      <small class="mute">C opens and closes this window · 1-2 pick a hero · H the unit shop · P the perk market · the battle keeps running.</small></div>`;
+    huShowTab(huTab);
+  }
+  setTxt($('mkMat'), nfmt(myMat()));
+  const ready = {};
+  el.querySelectorAll('[data-heroup]').forEach(b => {
+    const k = b.dataset.heroup, x = huState(k, P), pv = x.st === 'own' ? '' : nfmt(x.price);
+    if (b.dataset.st !== x.st) { b.dataset.st = x.st; b.disabled = x.st !== 'ok'; b.className = 'card mkc huc ' + x.st; }
+    setTxt(b.querySelector('.c'), pv); setTxt(b.querySelector('.mkp i'), x.label);
+    if (x.st === 'ok') { const t = S.HERO_UPS[k].hero; ready[t] = (ready[t] || 0) + 1; }
+  });
+  el.querySelectorAll('[data-hutab]').forEach(b => { const n = b.querySelector('.n'), v = ready[b.dataset.hutab] ? String(ready[b.dataset.hutab]) : ''; if (n.textContent !== v) { n.textContent = v; n.title = v ? v + ' you can buy now' : ''; } });
+}
 function hud() {
   for (const k of [0, 1]) { const h = hudSide(k ? FOE() : MEP, k === 1); if (h !== lastHud[k]) { lastHud[k] = h; $(k ? 'hudE' : 'hudP').innerHTML = h; } }
   pauseView(); syncSpeed(); netChip(); gfxLabel();
   marketTick();
   renderBuildBar();
   const P = g.mode === 'match' && g.players[MEP];
-  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from their panels · two new perks at your HQ'); lastAge = P.age; renderBuildBar(true); }
+  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from their panels · two new perks and new hero upgrades at your HQ'); lastAge = P.age; renderBuildBar(true); }
 }
 let bannerT = 0;
 function banner(t, sub, note, ms) { const b = $('banner'); b.innerHTML = `${esc(t)}<small>${esc(sub || '')}</small>${note ? `<p>${esc(note)}</p>` : ''}`; b.classList.add('show'); clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('show'), ms || 3200); }
@@ -1169,11 +1328,13 @@ function hint() {
   const h = $('bhint');
   let t = '';
   if (aim && aimTargets().length) { const a = S.aimOf(aim.b); t = `Aiming <b>${esc(aim.group && aim.group.length > 1 ? aim.group.length + ' × ' + aim.b.def.name : aim.b.def.name)}</b> · radius <b>${Math.round(a.r)}</b> · click any spot on the map${aimTargets().length > 1 ? ' · drag a path to spread them along it' : ''} · scroll to zoom · Esc cancels`; }
-  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b> · click anywhere on your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water' : ''}${lineKey(place) ? ' · drag to lay a line' : ''} · hold Shift to keep placing · Esc or right-click to stop`;
+  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water' : ''}: it locks on the grid · hold Alt to place off the grid${lineKey(place) ? ' · drag to lay a line' : ''} · hold Shift to keep placing · Esc or right-click to stop`;
   else if (menuSpot()) t = 'Pick what to build here, in the panel or the bar below · Esc closes';
   else if (g && several()) { const n = picked().length; if (n > 1) t = `<b>${n}</b> buildings selected · Shift-click a building to add or remove it · Esc clears`; }
   h.hidden = !t; if (h.dataset.t !== t) { h.innerHTML = t; h.dataset.t = t; }
 }
+// how much ground a building takes (GEP 2026-12-21: the dearer buildings take 2 cells side by side or a block of 4)
+function cellsText(k) { const d = S.BUILDINGS[k], n = d && S.cellsOf && !lineKey(k) ? S.cellsOf(d) : 1; return n > 1 ? ` (${d.sea ? 'a quay 2 cells wide' : n > 2 ? '4 cells, 2 × 2' : '2 cells side by side'})` : ''; }
 function setPlace(k) {
   if (k && aim) endAim(true);
   place = k; ghost = null;
@@ -1189,8 +1350,8 @@ function pickBar(k) {
   if (m) { const q = spotFor(k, m); if (q) { buildAt(k, q); return; } }
   setPlace(place === k ? null : k);
 }
-// The spot a build menu's building takes: the nearest one to where the menu was opened that fits it (null: none near).
-function spotFor(k, m) { const d = S.BUILDINGS[k]; return d ? S.nearSpot(g, MEP, d, m.x, m.y, d.sea ? 48 : 24) : null; }
+// The spot a build menu's building takes: on the grid nearest to where the menu was opened, else the nearest that fits it (null: none near).
+function spotFor(k, m) { const d = S.BUILDINGS[k]; return d ? (S.lockSpot && S.lockSpot(g, MEP, d, m.x, m.y)) || S.nearSpot(g, MEP, d, m.x, m.y, d.sea ? 48 : 24) : null; }
 function buildAt(k, q) {
   act('build', [k, q.x, q.y], r => {
     if (r) toast(r);
@@ -1203,12 +1364,13 @@ function buildAt(k, q) {
 function tapLand(p, e) {
   sel = null;
   if (place) {
-    const k = place, q = placeAt(k, p), err = !q ? 'Not a place to build' : q.ok ? asMe(() => S.canBuild(g, MEP, k, q)) : q.err;
+    const k = place, q = placeAt(k, p, e && e.altKey), err = !q ? 'Not a place to build' : q.ok ? asMe(() => S.canBuild(g, MEP, k, q)) : q.err;
     if (err) toast(err); else act('build', [k, q.x, q.y], r => { if (r) toast(r); renderBuildBar(); });
     if ((!err && !e.shiftKey) || err === 'Not enough Material') setPlace(null);
     renderBuildBar(); renderInfo(); return;
   }
-  openMenu('spot', { x: Math.round(p.x), y: Math.round(p.y) });
+  const c = S.snapLock && !(e && e.altKey) ? S.snapLock(g, g.players[MEP], { cat: 'support' }, p.x, p.y) : null; // the cell clicked
+  openMenu('spot', c && !S.spotErr(g, MEP, { cat: 'support' }, c.x, c.y) ? c : { x: Math.round(p.x), y: Math.round(p.y) });
   renderBuildBar(); renderInfo();
 }
 // A row of walls dragged out (wallRow): every segment that fits, while Material lasts.
@@ -1269,8 +1431,7 @@ function picked() {
   return menu.group ? groupOf(menu.b) : menu.b.alive ? [menu.b] : [];
 }
 const several = () => !!(menu && menu.kind === 'bld' && (menu.group || menu.ids));
-// On a team only the builder sells a building (sim.js sell).
-const mineToSell = (b, P) => !(P && P.purse && b.by != null && b.by !== MYK);
+const mineToSell = b => mine(b); // only my own buildings (an ally's base is its own player's)
 function closeMenu() { if (aim) endAim(true); menu = null; $('menu').dataset.h = ''; renderInfo(); hint(); }
 const SELL_ARM = 4000; // ms the "Confirm sell" button stays armed
 function renderMenu() {
@@ -1304,21 +1465,14 @@ function renderMenu() {
       const c = S.ageUpCost(g, MEP);
       h += `<p class="mute">Age ${b.age} · ${eraOf(b.age, P)} · HP ${Math.ceil(b.hp)} / ${b.maxHp}. Lose it and you lose the match.</p>`;
       if (d.shield) h += hqVeilNote(b) + docNote(b); // the Age 5 HQ's own Aegis veil (GEP 2026-12-21)
-      if (c != null) h += P.research ? `<p>Researching Age ${P.age + 1}: ${Math.ceil(P.research)}s left.</p>` : P.purse ? fundRow(P, c, mm) : `<button class="mi" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings to build, two more perks to buy and a commander. Your other buildings stay in their Age until you upgrade them, each from its own panel.</small></button>`;
-      h += perkRow(P, mm);
-      const off = S.offerOf ? S.offerOf(g, MEP) : S.HQ_OFFER[P.age], IU = S.UNITS[off.inf], mc = S.musterCost(g, MEP);
-      h += `<div class="mc">Recruit from the HQ</div><div class="row2"><button class="mi" data-muster="1" ${mm < mc ? 'disabled' : ''}><span class="n">1 × ${esc(IU.name)} <span class="c">${mc}</span></span></button><button class="mi" data-muster="5" ${mm < mc ? 'disabled' : ''}><span class="n">5 × <span class="c">${mc * 5}</span></span></button></div><small class="mute">Marches out at once. ${esc(unitLine(IU))}.</small>`;
-      const cmd = S.commanderOf(g, MEP);
-      h += `<div class="mc">Commander (one at a time)</div>`;
-      if (cmd) h += `<p><span class="tag">In the field</span> <b>${esc(cmd.def.name)}</b>, ${Math.ceil(cmd.hp)} / ${Math.ceil(cmd.maxHp)} HP. A new commander can be called once this one falls.</p>`;
-      else h += off.cmd.map(k => { const U = S.UNITS[k], e = asMe(() => S.canCommand(g, MEP, k)); return `<button class="mi" data-cmd="${k}" ${e ? `disabled title="${esc(e)}"` : ''}><span class="n">${U.commander === 'aura' ? '⚑' : '⚔'} ${esc(U.name)} <span class="c">${S.commanderCost(g, MEP, k)}</span></span><small>${esc(U.blurb)}</small></button>`; }).join('');
-      h += giveRow(P, mm);
+      if (c != null) h += P.research ? `<p>Researching Age ${P.age + 1}: ${Math.ceil(P.research)}s left.</p>` : `<button class="mi" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings to build, two more perks to buy and a commander. Your other buildings stay in their Age until you upgrade them, each from its own panel.</small></button>`;
+      h += hqRows(P, mm); // the unit shop, the perk market and hero upgrades: each in its own window (GEP 2026-12-21)
     } else if (several() && (menu.ids || b.cons == null || picked().length > 1)) {
       h = groupPanel(picked(), P, mm);
     } else if (b.cons != null) {
       h += `<p class="mute">Under construction: ${Math.floor(b.cons * 100)}%, ${Math.ceil((1 - b.cons) * b.consT)}s left. It starts working when finished. ${esc(bDesc(d))}</p>`;
       if (d.cat === 'strike') h += orderBlock([b]);
-      h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund while it is still being built.', P);
+      h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund while it is still being built.');
     } else {
       h += `<p class="mute">${b.age < P.age ? `<span class="tag old">Age ${b.age}</span> ` : ''}Level ${b.level} of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? ` (Age ${b.age} allows ${S.levelCap(b)})` : ''}. ${esc(bDesc(d))}${groupOf(b).length > 1 ? ' Double-click to select all of this kind.' : ''}</p>`;
       h += refitRow(b, mm);
@@ -1345,7 +1499,7 @@ function renderMenu() {
             : held.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span><small>Adopted at your ${esc(g.buildings.find(o => o.alive && o.pl === b.pl && o.def.family === d.family && o.picks.includes(i)).def.name)}</small></div>`
             : `<button class="mi" data-spec="${i}" ${mm < sc || !room ? 'disabled' : ''}><span class="n">${nm(x)} <span class="c">${sc}</span></span>${sub(x)}</button>`; }).join('') + '</div><small class="mute">Two buildings of the same kind do not add up: the best one counts, and a doctrine is adopted once per kind. Different kinds of support building do add up.</small>';
       }
-      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, 'Shift-click more buildings to select several.', P);
+      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, 'Shift-click more buildings to select several.');
     }
   }
   if (menu.kind === 'bld') h = withKits(withWing(h)); // the air wing and loadouts sit above the sell footer
@@ -1354,27 +1508,24 @@ function renderMenu() {
   const nx = $('stkNext'); if (nx) nx.textContent = nextLaunch(orderTargets());
   $('selpanel').hidden = false;
 }
+// The HQ panel's three windows (GEP 2026-12-21), each button with a line on what is in it now.
+function hqRows(P, mm) {
+  const inf = S.UNITS[S.offerOf(g, MEP).inf], aa = S.aaOf(g, MEP), mc = S.musterCost(g, MEP);
+  const hs = S.HERO_KINDS.map(k => { const h = S.heroOf(g, MEP, k), t = S.heroTraining(g, MEP, k); return h ? `${heroSym(k)} ${esc(h.def.name)} in the field` : t ? `${heroSym(k)} ${esc(S.UNITS[t.key].name)} training, ${Math.ceil(t.left)} s` : ''; }).filter(Boolean);
+  const can = S.HERO_UP_KEYS.filter(k => !asMe(() => S.canHeroUp(g, MEP, k))).length, have = S.HERO_UP_KEYS.reduce((a, k) => a + S.heroRanks(P, k), 0);
+  return `<div class="mc">HQ windows</div><button class="mi hqb" data-hqwin="units"><span class="n">Unit shop <span class="c">from ${nfmt(mc)}</span></span><small>${esc(inf.name)}${aa ? ` and ${esc(S.UNITS[aa].name)}` : ''} at once; commander and champion trained. ${hs.length ? hs.join(' · ') : 'No hero in the field.'} <span class="kbd">H</span></small></button>`
+    + perkRow(P, mm)
+    + `<button class="mi hqb${can ? ' hot' : ''}" data-hqwin="heroes"><span class="n">Hero upgrades <span class="c">${can ? can + ' to buy' : have ? have + ' bought' : ''}</span></span><small>Stats, aura buffs and talents for your commander and champion${have ? ` · ${have} bought` : ''}. <span class="kbd">C</span></small></button>`;
+}
 // The HQ's perk market (GEP 2026-12-18): up to two perks bought each Age; the button opens the market (P does too).
 function perkRow(P, mm) {
   const left = S.perkSlots(g, MEP), on = S.PERK_KEYS.filter(k => !S.canBuyPerk(g, MEP, k) || S.canBuyPerk(g, MEP, k) === 'Not enough Material');
   const lo = on.length ? Math.min(...on.map(k => S.perkPrice(g, MEP, k))) : null, poor = left && lo != null && mm < lo;
   const sub = !left ? `Both perks of Age ${P.age} are bought.${P.age < S.MAX_AGE ? ' Two more come with the next Age.' : ''}` : `${left} of ${S.PERKS_PER_AGE} left to buy in Age ${P.age}; a slot not used before the next Age-up is lost.`;
-  return `<div class="mc">Perks · ${P.perks.length} owned</div><button class="mi mkb${left && !poor ? ' hot' : ''}" data-market><span class="n">Perk market <span class="c">${left ? (lo == null ? '' : lo > 0 ? 'from ' + nfmt(lo) : 'Free') : 'done'}</span></span><small>${sub} <span class="kbd">P</span></small></button>`;
+  return `<button class="mi mkb${left && !poor ? ' hot' : ''}" data-market><span class="n">Perk market <span class="c">${left ? (lo == null ? '' : lo > 0 ? 'from ' + nfmt(lo) : 'Free') : 'done'}</span></span><small>${P.perks.length} owned. ${sub} <span class="kbd">P</span></small></button>`;
 }
-// Teams fund the next Age together: a press puts in what you have, up to what is missing.
-function fundRow(P, c, mm) {
-  const put = Math.max(0, Math.min(Math.floor(mm), c - Math.floor(P.fund)));
-  const by = g.cmdrs.filter(x => x.pl === MEP && P.fundBy[x.k] >= 1).map(x => `${esc(x.name)} ${Math.floor(P.fundBy[x.k])}`).join(', ');
-  return `<button class="mi" data-age ${put < 1 ? 'disabled' : ''}><span class="n">Fund Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${Math.floor(P.fund)} / ${c}</span></span><small>Puts in ${put} of your Material. ${S.AGE_TIME[P.age]}s of research start once the team's fund covers the cost.${by ? ' In so far: ' + by + '.' : ''}</small></button>`;
-}
-function giveRow(P, mm) {
-  if (!P.purse || !g.cmdrs) return '';
-  const mates = g.cmdrs.filter(c => c.pl === MEP && c.k !== MYK);
-  return `<div class="mc">Give Material to a teammate</div>` + mates.map(c => `<div class="row2">${[100, 500].map(a => `<button class="mi" data-give="${c.k}" data-amt="${a}" ${mm < a ? 'disabled' : ''}><span class="n">${esc(c.name)} <span class="c">+${a}</span></span></button>`).join('')}</div>`).join('');
-}
-// Selling sits in its own footer, apart from upgrades, and takes a second press to confirm. On a team only the builder sells.
-function sellRow(b, label, val, note, P) {
-  if (P && P.purse && b.by != null && b.by !== MYK) { const c = g.cmdrs.find(x => x.pl === MEP && x.k === b.by); return `<div class="sellrow"><span class="mute">Built by ${esc(c ? c.name : 'a teammate')}: only they can sell it.</span></div>`; }
+// Selling sits in its own footer, apart from upgrades, and takes a second press to confirm.
+function sellRow(b, label, val, note) {
   const armed = menu.sellArm && performance.now() - menu.sellArm < SELL_ARM && menu.sellId === b.id;
   return `<div class="sellrow"><span class="mute">${armed ? 'Press again to confirm.' : esc(note)}</span><button class="danger" data-sell>${armed ? 'Confirm ' + label.toLowerCase() : label} <span class="mono">${val}</span></button></div>`;
 }
@@ -1426,10 +1577,10 @@ function kindsLine(grp) { const m = new Map(); for (const x of grp) m.set(x.def.
 const sellKey = list => 'g' + list.map(x => x.id).sort((a, c) => a - c).join(',');
 const sellArmed = id => !!(menu && menu.sellArm && performance.now() - menu.sellArm < SELL_ARM && menu.sellId === id);
 function sellAllRow(grp, P) {
-  const mine = grp.filter(x => mineToSell(x, P)), n = mine.length, rest = grp.length - n, cons = mine.filter(x => x.cons != null).length;
-  if (!n) return `<div class="sellrow"><span class="mute">Built by teammates: only they can sell them.</span></div>`;
+  const mine = grp.filter(x => mineToSell(x)), n = mine.length, rest = grp.length - n, cons = mine.filter(x => x.cons != null).length;
+  if (!n) return `<div class="sellrow"><span class="mute">Your ally's buildings: only they can sell them.</span></div>`;
   const val = mine.reduce((a, x) => a + S.sellValue(g, x), 0), armed = sellArmed(sellKey(mine)), label = n === grp.length ? 'Sell all ' + n : 'Sell ' + n;
-  const note = armed ? 'Press again to confirm.' : [rest ? `${rest} built by teammates stay${rest > 1 ? '' : 's'}.` : '', cons ? `${cons < n ? cons + ' still being built' : 'Still being built'}: full refund.` : ''].filter(Boolean).join(' ');
+  const note = armed ? 'Press again to confirm.' : [rest ? `${rest} of your ally's stay${rest > 1 ? '' : 's'}.` : '', cons ? `${cons < n ? cons + ' still being built' : 'Still being built'}: full refund.` : ''].filter(Boolean).join(' ');
   return `<div class="sellrow"><span class="mute">${esc(note)}</span><button class="danger" data-sellall>${armed ? 'Confirm ' + label.toLowerCase() : label} <span class="mono">+${val}</span></button></div>`;
 }
 // "+120" rising where each sold building stood (this browser only: texts are not part of the battle's state)
@@ -2030,6 +2181,7 @@ document.addEventListener('click', e => {
   const after = r => { if (typeof r === 'string') toast(r); if (menu) renderMenu(); };
   if (b.dataset.age != null && b.closest('#menu')) { act('ageUp', [], after); return; }
   if (b.dataset.market != null) { openMarket(!mkOpen()); return; } // the HQ panel's Perk market button
+  if (b.dataset.hqwin) { openHQ(b.dataset.hqwin, true); return; } // the HQ's windows: the panel's buttons and the windows' tab strip
   if (b.closest('#menu')) {
     if (b.dataset.close != null) { if (!menu) { if (!sel) infoOff = true; sel = null; } closeMenu(); renderBuildBar(); $('selpanel').hidden = true; }
     else if (b.dataset.cat) { menu.cat = b.dataset.cat; renderMenu(); }
@@ -2051,14 +2203,13 @@ document.addEventListener('click', e => {
     else if (b.dataset.aimauto != null) orderAim(orderTargets(), { auto: true }, after);
     else if (b.dataset.faith) act('faith', [menu.b.id, b.dataset.faith], after); // a religion, or an Age's tenet
     else if (b.dataset.cmd) act('commander', [b.dataset.cmd], after);
-    else if (b.dataset.give != null) act('give', [+b.dataset.give, +b.dataset.amt], after);
     else if (b.dataset.sell != null) {
       const armed = menu.sellArm && performance.now() - menu.sellArm < SELL_ARM && menu.sellId === menu.b.id;
       if (armed) { const sb = menu.b, v = S.sellValue(g, sb); act('sell', [sb.id], r => { if (r) toast(r); else soldTexts([[sb.x, sb.y, v]]); renderBuildBar(); }); sel = null; closeMenu(); renderBuildBar(); }
       else { menu.sellArm = performance.now(); menu.sellId = menu.b.id; renderMenu(); setTimeout(() => { if (menu && menu.sellArm) renderMenu(); }, SELL_ARM + 50); }
     }
     else if (b.dataset.sellall != null) { // several selected: one order sells them all
-      const mine = picked().filter(x => mineToSell(x, g.players[MEP])), key = sellKey(mine);
+      const mine = picked().filter(x => mineToSell(x)), key = sellKey(mine);
       if (sellArmed(key)) {
         act('sellMany', [mine.map(x => x.id)], r => {
           if (typeof r === 'string') toast(r);
@@ -2077,6 +2228,17 @@ document.addEventListener('click', e => {
   if (b.dataset.buyperk) { // the perk market: paid from my own Material
     const k = b.dataset.buyperk;
     act('buyPerk', [k], r => { if (r) toast(r); else showAlert({ text: `Perk bought: ${S.PERKS[k].name}`, local: true }); lastMk = ''; marketTick(); hud(); if (menu) renderMenu(); });
+    return;
+  }
+  // the unit shop and hero upgrades (GEP 2026-12-21)
+  const hqAfter = r => { if (typeof r === 'string') toast(r); lastMk = ''; marketTick(); if (menu) renderMenu(); };
+  if (b.dataset.shop) { act('muster', [+b.dataset.n, b.dataset.shop], hqAfter); return; }
+  if (b.dataset.train) { const U = S.UNITS[b.dataset.train]; act('commander', [b.dataset.train], r => { if (!r) showAlert({ text: `Training ${U.name}: ready in ${S.heroTime(b.dataset.train)} s`, local: true }); hqAfter(r); }); return; }
+  if (b.dataset.hcancel) { act('heroCancel', [b.dataset.hcancel], hqAfter); return; }
+  if (b.dataset.hutab) { huShowTab(b.dataset.hutab); return; }
+  if (b.dataset.heroup) {
+    const k = b.dataset.heroup, d = S.HERO_UPS[k];
+    act('heroUp', [k], r => { if (!r) showAlert({ text: `${d.name}${d.ranks ? ' rank ' + S.heroRanks(g.players[MEP], k) : ''}: your ${S.HERO_NAME[d.hero].toLowerCase()} is stronger`, local: true }); hqAfter(r); });
     return;
   }
   if (b.dataset.sp) { if (!NET()) speed = +b.dataset.sp; else if (Net.isHost()) act('speed', [+b.dataset.sp]); else toast('Only the host sets the game speed'); syncSpeed(); }
@@ -2122,13 +2284,13 @@ cv.addEventListener('pointerdown', e => {
     const p = toWorld(e); drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false, start: V3 ? View3D.dragStart(p.sx, p.sy) : null };
     if (e.button === 0 && aimTargets().length > 1) { drag.path = aim.path = []; pathPoint(p); } // several strikes: a drag draws their path (the middle button still pans)
     else if (e.button === 0 && lineKey(place)) { // placing walls or line works: a drag from my land lays a row of them (the middle button still pans)
-      const a = placeAt(place, groundAt(p));
+      const a = placeAt(place, groundAt(p), e.altKey);
       if (a && onMyLand(a)) drag.row = { a, pts: [a] };
     }
   }
 });
 cv.addEventListener('pointermove', e => {
-  if (place && !ptrs.size) ghost = placeAt(place, groundAt(toWorld(e)));
+  if (place && !ptrs.size) ghost = placeAt(place, groundAt(toWorld(e)), e.altKey);
   if (aim && e.pointerType !== 'touch') aimHover(e);
   if (!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2196,8 +2358,12 @@ document.addEventListener('keydown', e => {
   if (e.key === '+' || e.key === '=') zoomAt(1.25, CW / 2, CH / 2);
   if (e.key === '-') zoomAt(0.8, CW / 2, CH / 2);
   if (!g || g.mode !== 'match' || e.ctrlKey || e.metaKey || e.altKey) return;
-  if ((e.key === 'p' || e.key === 'P') && !e.repeat) { openMarket(!mkOpen()); return; } // the perk market
+  if ((e.key === 'p' || e.key === 'P') && !e.repeat) { toggleHQ('perks'); return; } // the perk market
   if ((e.key === 'k' || e.key === 'K') && g.test && !e.repeat) { testAct('testClear'); return; } // the test room: clear my units
+  if ((e.key === 'h' || e.key === 'H') && !e.repeat) { toggleHQ('units'); return; } // the HQ's unit shop (GEP 2026-12-21)
+  if ((e.key === 'c' || e.key === 'C') && !e.repeat) { toggleHQ('heroes'); return; } // hero upgrades
+  if (mkOpen() && hqWin === 'heroes') { const t = S.HERO_KINDS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) huShowTab(t); return; } // 1-2: commander, champion
+  if (mkOpen() && hqWin === 'units') return; // the build bar's keys wait
   if (mkOpen()) { const t = S.PERK_TAGS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) mkShowTab(t[0]); return; } // 1-5: the market's tabs; the build bar's keys wait
   if (/^[1-9]$/.test(e.key)) { const b = $('bbtns').querySelector(`[data-slot="${+e.key - 1}"]`); if (b && !b.disabled) pickBar(b.dataset.bb); } // the key goes with the slot
   const ti = TAB_KEYS.indexOf(e.key.toUpperCase()), c = ti >= 0 && barTabs()[ti], age = g.players[MEP].age;
@@ -2218,7 +2384,7 @@ const FAITH_ICON = {
 ICON.faith = '<path d="M3 9.5l9-5.5 9 5.5M5 10v8.5M9.5 10v8.5M14.5 10v8.5M19 10v8.5M2.5 20.5h19"/>';
 const faithSym = (k, col) => `<svg class="fsym" viewBox="0 0 24 24" fill="none" stroke="${col || 'currentColor'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FAITH_ICON[k] || ICON.faith}</svg>`;
 const faithLines = e => `<small class="fgood">${/^\+/.test(e.good) ? '' : '+ '}${esc(e.good)}</small>${e.bad ? `<small class="fbad">− ${esc(e.bad)}</small>` : ''}`;
-// what a teammate sees too: the side's religion is shared, whoever chose it
+// my base's religion (on the island my ally chooses their own)
 function faithPanel(b, P, mm) {
   const off = asMe(() => S.faithOffer(g, MEP));
   let h = '<div class="mc">Faith of your side</div>';
@@ -2297,7 +2463,6 @@ function hkUpgrade(b) {
 }
 function hkSell(b) {
   if (b.hq) { toast('Your HQ cannot be sold'); return; }
-  if (!mineToSell(b, g.players[MEP])) { const c = g.cmdrs && g.cmdrs.find(x => x.pl === MEP && x.k === b.by); toast(`Built by ${c ? c.name : 'a teammate'}: only they can sell it`); return; }
   const now = performance.now();
   if (!(hkArm && hkArm.id === b.id && now - hkArm.t < HK_ARM)) { hkArm = { id: b.id, t: now }; return; } // first press: arm only
   hkArm = null;
@@ -2375,13 +2540,14 @@ function tmTimers(P) {
   const hq = S.hqOf(g, MEP);
   if (P.research) { const T = S.AGE_TIME[P.age] || 1; out.push(tmRow({ k: `Age ${P.age + 1}`, v: tmClock(P.research), f: 1 - P.research / T, cls: 'age on', open: hq && hq.id, tip: `Advancing to ${eraOf(P.age + 1, P)}` })); }
   else if (P.age < S.MAX_AGE) {
-    const cost = S.ageUpCost(g, MEP), have = myMat() + (P.fund || 0), inc = P.income / (P.purse ? P.purse.length : 1), gap = cost - have;
+    const cost = S.ageUpCost(g, MEP), have = myMat(), inc = P.income, gap = cost - have;
     out.push(tmRow({ k: `Age ${P.age + 1}`, v: gap <= 0 ? '<span class="live">ready</span>' : inc > 0 ? '~' + tmClock(gap / inc) : '—', f: have / cost, cls: 'age', open: hq && hq.id,
-      tip: `${eraOf(P.age + 1, P)}: ${cost} Material${P.fund ? ' (your Material and the team\'s Age fund)' : ''}. ${gap <= 0 ? 'Click your HQ to advance.' : `${Math.ceil(gap)} more; about ${tmClock(gap / Math.max(0.01, inc))} at your income if you spend nothing.`}` }));
+      tip: `${eraOf(P.age + 1, P)}: ${cost} Material. ${gap <= 0 ? 'Click your HQ to advance.' : `${Math.ceil(gap)} more; about ${tmClock(gap / Math.max(0.01, inc))} at your income if you spend nothing.`}` }));
   }
   // a perk offer still open while the battle runs (the first one holds the battle and has its own screen)
   // perks still to buy in this Age (the HQ's perk market; a slot not used before the next Age-up is lost)
   const pl = S.perkSlots(g, MEP);
+  for (const k of S.HERO_KINDS) { const t = S.heroTraining(g, MEP, k); if (t) out.push(tmRow({ k: `${heroSym(k)} ${S.HERO_NAME[k]}`, v: tmClock(t.left), f: 1 - t.left / t.T, cls: 'age on', open: 'units', tip: `${S.UNITS[t.key].name} is training at your HQ. Click (or press H) to open the unit shop` })); } // heroes training at the HQ (GEP 2026-12-21)
   if (pl > 0) out.push(tmRow({ k: 'Perks to buy', v: `${pl}<small>/${S.PERKS_PER_AGE}</small>`, f: 1 - pl / S.PERKS_PER_AGE, cls: 'perk', open: 'perks', tip: `You can buy ${pl} more ${pl === 1 ? 'perk' : 'perks'} in Age ${P.age}. Click (or press P) to open the perk market` }));
   return out;
 }
@@ -2412,6 +2578,7 @@ tmBox.addEventListener('click', e => {
   if (e.target.closest('[data-tmfold]')) { tmFold = !tmFold; try { localStorage.setItem('lf.timers', tmFold ? '0' : '1'); } catch (er) { /* ignore */ } tmRender(); return; }
   const r = e.target.closest('[data-tm]'), b = r && g.buildings.find(x => x.id === +r.dataset.tm && x.alive);
   if (r && r.dataset.tm === 'perks') { openMarket(true); return; }
+  if (r && r.dataset.tm === 'units') { openHQ('units', true); return; }
   if (b) openBuilding(b);
 });
 setInterval(() => { if (g) tmRender(); }, 250);
@@ -3060,7 +3227,7 @@ function frame(ts) {
     if ((g.winner || g.result) && !lastOver) {
       lastOver = true; menu = null; setPlace(null); $('over').hidden = false;
       if (g.winner) {
-        const ws = g.winner === 'draw' ? -1 : g.winner === 'player' ? 0 : 1, isle = g.players.length > 2, team = isle || !!g.players[MEP].purse;
+        const ws = g.winner === 'draw' ? -1 : g.winner === 'player' ? 0 : 1, team = g.players.length > 2;
         const lost = side => S.teamOf(g, side).reduce((a, Q) => a + Q.lost, 0); // (the island map: both bases of a side)
         $('overT').textContent = ws < 0 ? 'Draw' : ws === ME ? 'Victory' : 'Defeat';
         $('overP').textContent = `Match time ${Math.floor(g.t / 60)}:${String(Math.floor(g.t % 60)).padStart(2, '0')}. Units lost: ${team ? 'your team' : 'you'} ${lost(ME)}, enemy ${lost(FOE())}.`;
@@ -3071,7 +3238,7 @@ function frame(ts) {
   }
   requestAnimationFrame(frame);
 }
-window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, runScenario, setPlace, placeAt, ghost: () => ghost, openScreen, openBuilding, startAim, endAim, aim: () => aim, // debug/test hook
+window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, runScenario, setPlace, placeAt, ghost: () => ghost, grid: () => gridCells(), openScreen, openBuilding, startAim, endAim, aim: () => aim, // debug/test hook
   me: () => ME, seat: () => MYSEAT, act, startGame, endOnline, remap, toast, // online (net.js)
   icons: { ICON, iconKey, roleOf }, // build bar icons and tooltip roles (tooltips.js)
   bar: { slotsOf, barTabs, barFit, BAR }, // fixed build bar slots (bar-slots.js)

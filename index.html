@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Lanefront online build 434e9e0, 2026-12-21. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Lanefront online build 89a4113, 2026-12-21. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanefront online</title>
@@ -449,6 +449,45 @@ ul.help li::marker{color:var(--brass)}
 .mkown .k{font:11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-right:4px}
 .mi.mkb .c{color:#9fd8ff}
 .mi.mkb.hot{border-color:#4f86b8;box-shadow:inset 3px 0 0 #7cc0ff}
+/* the HQ's windows (GEP 2026-12-21): the tab strip, unit shop cards, hero upgrade cards */
+.hqwins{display:flex;gap:6px;flex-wrap:wrap}
+.hqw{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:14px;letter-spacing:.12em}
+.hqw.cur{color:var(--amber);border-color:var(--amber);box-shadow:inset 0 -3px 0 var(--amber);background:linear-gradient(180deg,#2a2614,#15130b)}
+.ushop{grid-template-columns:repeat(auto-fill,minmax(205px,1fr));align-items:stretch}
+.card.ucard{min-height:0;padding:12px 13px;gap:6px;border:1px solid var(--line2);background:linear-gradient(180deg,#1b221e,#111613)}
+.ucard .uh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ucard .uh .tag{white-space:nowrap;flex:none}
+.card.ucard .uv{font:600 13px var(--f-mono);color:#e6e0c8;letter-spacing:.02em}
+.card.ucard .uh b{font-size:16px}
+.card.ucard small{font-size:13.5px}
+.card.ucard .ust{font:12px var(--f-mono);color:var(--term);letter-spacing:.02em}
+.ucard .ubuy{display:flex;gap:5px;margin-top:auto}
+.ucard .ubuy .mi{flex:1;min-width:0;padding:5px 4px;display:flex;flex-direction:column;align-items:center;gap:1px}
+.ucard .ubuy .mi .n{font-size:15px;justify-content:center;white-space:nowrap}
+.ucard .ubuy .mi .c{font-size:13px;white-space:nowrap}
+.card.ucard.off{opacity:.5}
+.card.ucard.hero{border-color:#7a6838}
+.ucard [data-train]{margin-top:auto}
+.ubar{height:7px;border:1px solid var(--line2);background:rgba(0,0,0,.45);margin-top:auto}
+.ubar i{display:block;height:100%;width:0;background:var(--amber);transition:width .25s linear}
+.ubar.hp i{background:#8fcf6a}
+.urow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mi.ux{width:auto;flex:none;padding:5px 10px}.mi.ux .n{font-size:13px}
+.ulink{padding:4px 8px;font-size:11px;letter-spacing:.1em;align-self:flex-start;white-space:nowrap;background:transparent;border-color:var(--line);color:var(--dim)}
+.ulink .kbd{font-size:10px;margin-left:4px}
+.tag.on{color:#bfe6a0;border-color:#5f8a48}
+.husum{font:13px var(--f-mono);color:var(--term);letter-spacing:.02em;min-height:18px}
+.husum[hidden],.hugrp[hidden]{display:none}
+.hugrp{grid-column:1/-1;font:11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--brass);margin-top:2px}
+.hpips{display:inline-flex;gap:5px;padding-left:2px}
+.hpips i{width:9px;height:9px;border:1px solid var(--amber);transform:rotate(45deg)}
+.hpips i.on{background:var(--amber);box-shadow:0 0 6px rgba(255,190,80,.5)}
+.mkg.hug{grid-template-columns:repeat(auto-fill,minmax(176px,1fr));min-height:440px;gap:7px}
+.card.mkc.huc{min-height:0;padding:10px 11px;gap:4px}
+.card.mkc.huc b{font-size:15px}
+.card.mkc.huc small{font-size:13px}
+.mi.hqb .c{color:#9fd8ff}
+.mi.hqb.hot{border-color:#4f86b8;box-shadow:inset 3px 0 0 #7cc0ff}
 #banner p{max-width:min(720px,92vw);margin:12px auto 0;font:500 16px/1.45 var(--f-cond);letter-spacing:.03em;color:#d8d4bc;text-shadow:0 1px 0 #000,0 0 14px rgba(0,0,0,.9)}
 @media (max-width:640px){.mkslots .mkmat{margin-left:0}.mkg{grid-template-columns:1fr 1fr;min-height:0}}
 /* ---------- online lobby and team play (net.js) ---------- */
@@ -530,6 +569,7 @@ ul.help li::marker{color:var(--brass)}
         <li><b>Fighting for their home</b>: in the quarter of the field next to your base (up to the faint dashed line in your colour) and in the base itself, your units fight harder: Humanity +25% damage, Orcs +25% health, Elves +25% attack speed, Dwarves +50% armor (20% less damage taken). The enemy gets the same in its own quarter, so an army that is winning slows down once it pushes in. A warm ring under a unit shows it is fighting for its home.</li>
         <li>The <b>Guide</b> at the bottom right tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. The <b>Guide</b> button at the top (or <span class="kbd">G</span>) turns it off and on.</li>
         <li>The <b>minimap</b> at the bottom left shows the whole battlefield: your side's units and buildings as dots, the enemy only where your side sees it now (enemy buildings seen before stay as outlines). Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
+        <li>Your HQ opens three windows: the <b>Unit shop</b> (<span class="kbd">H</span>: the Age's recruits and anti-air guns at once, a commander and a champion trained at the HQ first, one of each in the field), the <b>Perk market</b> (<span class="kbd">P</span>) and <b>Hero upgrades</b> (<span class="kbd">C</span>: stats, aura buffs and talents for your commander and champion, one more rank each Age).</li>
         <li>Perks are for sale at your HQ: open its panel and press <b>Perk market</b> (or <span class="kbd">P</span>). Its 31 perks sit in five tabs: army, unit types, commanders (a stronger champion or warlord, cheaper commanders), defenses and economy. Buy up to two in each Age; each lasts the whole match, a slot left unused at the next Age-up is lost, and prices rise with each Age. Destroy the red HQ to win. The enemy base is hidden until you scout it: scouts, recon planes, spies and satellites reveal it, and a cheap watch post keeps your own half in view all the time. Artillery only fires at what your side can see.</li>
         <li>The <b>Temple</b> (Support tab; later an Abbey, Church, Cathedral and Basilica) chooses your side's religion: Blood, Machine, Light, Greed (the Cult of the Endless, which takes a grander name each Age), Stone, Storm or the Ancestors, each with its own gift and often a smaller drawback. Ages 2 to 5 each open three tenets of that religion; you take one. The codex lists them all.</li>
         <li>Point at one of your buildings and press <span class="kbd">Q</span> to upgrade it a level, or <span class="kbd">R</span> twice to sell it (the first press marks it for a few seconds). Pointed anywhere else, Q and R keep picking their build-bar tabs.</li>

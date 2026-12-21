@@ -71,11 +71,12 @@ const ORDERS = {
     for (const b of list) { const v = S.sellValue(s, b), e = S.sell(s, c.pl, b); if (e) err = e; else got.push([b.x, b.y, v]); }
     return { n: got.length, of: list.length, mat: P.mat - m0, got, err };
   },
-  muster: (s, c, a) => S.muster(s, c.pl, Math.max(1, Math.min(5, int(a[0])))),
-  commander: (s, c, a) => S.callCommander(s, c.pl, str(a[0])),
+  muster: (s, c, a) => S.muster(s, c.pl, Math.max(1, Math.min(10, int(a[0]))), a[1] === 'aa' ? 'aa' : 'inf'), // the HQ's unit shop: [how many, 'inf' or 'aa']
+  commander: (s, c, a) => S.callCommander(s, c.pl, str(a[0])), // trains at the HQ, then takes the field
+  heroCancel: (s, c, a) => S.cancelHero(s, c.pl, str(a[0])), // ['aura' or 'champion']: called off, paid back
+  heroUp: (s, c, a) => S.buyHeroUp(s, c.pl, str(a[0])), // the HQ's hero upgrades
   ageUp: (s, c) => S.ageUp(s, c.pl),
   buyPerk: (s, c, a) => S.buyPerk(s, c.pl, str(a[0])), // the HQ's perk market: paid from the presser's own Material, two a base each Age
-  give: (s, c, a) => S.give(s, c.pl, int(a[0]), int(a[1])),
   // strike orders: [building ids, { x, y } or { auto: true }] for every listed strike building of mine (each weapon keeps its own radius).
   // A path dragged across the map (GEP 2026-12-17) sends { pts: [[x, y], ...] } instead: the n-th listed building takes the n-th spot.
   aim: (s, c, a) => {
@@ -102,7 +103,7 @@ function exec(s, who, f, a) {
   const c = seatOf(s, who);
   if (!c || !Object.prototype.hasOwnProperty.call(ORDERS, f) || !Array.isArray(a)) return 'Unknown order';
   if (s.winner || s.result) return 'The match is over';
-  return S.asCmd(s, c.pl, c.k, () => ORDERS[f](s, c, a));
+  return ORDERS[f](s, c, a);
 }
 
 // ---------- snapshots ----------
@@ -173,7 +174,7 @@ function hash(s) {
   let h = 2166136261 | 0;
   const mix = v => { F64[0] = v; h = Math.imul(h ^ U32[0], 16777619); h = Math.imul(h ^ U32[1], 16777619); };
   mix(s.t); mix(s.nextId); mix(s.rs); mix(s.units.length); mix(s.buildings.length); mix(s.projs.length); mix(s.mines.length);
-  for (const P of s.players) { mix(P.mat); mix(P.age); mix(P.research); mix(P.fund || 0); mix(P.perks.length); if (P.purse) for (const v of P.purse) mix(v); }
+  for (const P of s.players) { mix(P.mat); mix(P.age); mix(P.research); mix(P.perks.length); }
   for (const u of s.units) { mix(u.id); mix(u.x); mix(u.y); mix(u.hp); }
   for (const b of s.buildings) { mix(b.id); mix(b.hp); mix(b.level); mix(b.cons == null ? -1 : b.cons); mix(b.up ? b.up.p : -1); } // (b.up: a level or Age refit under way)
   if (s.map) { const m = s.map; mix(m.ver); mix(m.burning ? m.burning.length : 0); for (const x of m.houses) mix(x.hp); for (const p of m.ponds) mix(p.heat || 0); for (const r of m.rocks) mix(r.dmg || 0); } // destroyed ground, boiling ponds, chipped boulders

@@ -12,7 +12,9 @@ const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const VER = 'lanefront-net-1/' + L.VERSION;
 const PEER_URLS = ['vendor/peerjs.min.js', 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const MAX_HUMANS = 4, MAX_TEAM = 4, TICK = 1 / 30, HASH_EVERY = 15;
+// Every player has their own base, Age and Material (GEP 2026-12-21), and the biggest map has two bases a side, so a team takes
+// at most two seats, people or AIs (GEP's pick the same day: "Up to 2v2 for now"; bigger teams wait for a map with more bases).
+const MAX_HUMANS = 4, MAX_TEAM = 2, TICK = 1 / 30, HASH_EVERY = 15;
 // heartbeat: guests ping every 2 s; the host drops a guest it has not heard from in 9 s, a guest gives up on a host after 12 s.
 // While the browser still holds the connection itself open, a quiet player is busy rather than gone (a slow computer can
 // freeze for seconds on the first frame of a new map) and gets 45 s.
@@ -214,7 +216,10 @@ function heartbeat() {
 // ---------- host ----------
 const humans = () => N.seats.filter(x => !x.ai);
 const teamSize = t => N.seats.filter(x => x.team === t).length;
-function lobbyMsg() { return { k: 'lobby', code: N.code, playing: N.playing, map: N.map || 'lane', seats: N.seats.map(x => ({ team: x.team, ai: x.ai, diff: x.diff, race: x.race || 'human', name: x.name, pid: x.pid, on: x.on, host: x.pid === N.pid })) }; }
+// The map the match is played on: the host's pick, unless a team is bigger than its bases a side (a team of two on the lane
+// plays on the island, sim.js mapFor). Back to one a side, the host's pick holds again.
+function playMap() { try { return S.mapFor(N.map || 'lane', N.seats.map(x => ({ side: x.team }))); } catch (e) { return N.map || 'lane'; } }
+function lobbyMsg() { return { k: 'lobby', code: N.code, playing: N.playing, map: N.playing && N.cfg ? N.cfg.map : playMap(), seats: N.seats.map(x => ({ team: x.team, ai: x.ai, diff: x.diff, race: x.race || 'human', name: x.name, pid: x.pid, on: x.on, host: x.pid === N.pid })) }; }
 function pushLobby() { bcast(lobbyMsg()); render(); }
 async function host(local) {
   N.local = !!local; N.map = N.map || 'lane'; N.seats = [{ team: 0, ai: false, diff: 'normal', race: myRace(), name: N.name || 'Player', pid: N.pid, on: true }];
@@ -261,9 +266,13 @@ function hostRecv(conn, m) {
       if (N.playing) { send(conn, { k: 'bye', why: 'A match is under way in this room. Join again when it is over.' }); return; }
       if (humans().length >= MAX_HUMANS) { send(conn, { k: 'bye', why: `The room is full (${MAX_HUMANS} players).` }); return; }
       const t = teamSize(0) <= teamSize(1) ? (teamSize(0) < MAX_TEAM ? 0 : 1) : (teamSize(1) < MAX_TEAM ? 1 : 0);
-      if (teamSize(t) >= MAX_TEAM) { send(conn, { k: 'bye', why: 'Both teams are full.' }); return; }
       x = { team: t, ai: false, diff: 'normal', race: okRace(m.race) || 'human', name, pid };
-      N.seats.push(x);
+      if (teamSize(t) >= MAX_TEAM) { // both teams full: a person takes an AI's seat (on the team with fewer people), never another person's
+        const ais = N.seats.filter(s => s.ai), cnt = k => N.seats.filter(s => !s.ai && s.team === k).length;
+        const ai = ais.sort((a, b) => cnt(a.team) - cnt(b.team))[0];
+        if (!ai) { send(conn, { k: 'bye', why: 'Both teams are full.' }); return; }
+        x.team = ai.team; N.seats[N.seats.indexOf(ai)] = x;
+      } else N.seats.push(x);
     }
     Object.assign(x, { on: true, conn, name }); conn.pid = pid; conn.ready = true;
     send(conn, { k: 'welcome', code: N.code });
@@ -296,7 +305,7 @@ function hostEdit(f, i, v) {
   else if (f === 'race' && x && (x.ai || x.pid === N.pid) && okRace(v)) x.race = v; // the host sets the AIs' races and its own
   else if (f === 'drop' && x && (x.ai || x.pid !== N.pid)) { if (x.conn) { send(x.conn, { k: 'bye', why: 'The host removed you from the room.' }); try { x.conn.close(); } catch (e) { /* closed */ } } N.seats.splice(i, 1); }
   else if (f === 'swap' && x && teamSize(1 - x.team) < MAX_TEAM) x.team = 1 - x.team;
-  else if (f === 'map' && (v === 'lane' || v === 'island' || v === 'coast')) N.map = v; // the island map: two bases a side (2v2); the coast: the lane with a sea
+  else if (f === 'map' && (v === 'lane' || v === 'island' || v === 'coast')) N.map = v; // the island map: two bases a side (2v2), where a team of two always plays (playMap); the coast: the lane with a sea
   pushLobby();
 }
 function startMatch() {
@@ -304,7 +313,7 @@ function startMatch() {
   if (!teamSize(0) || !teamSize(1)) { status('Each team needs at least one player or AI.'); render(); return; }
   // AIs get names by team and number; humans keep theirs
   const list = [0, 1].flatMap(t => N.seats.filter(x => x.team === t)), nAI = [0, 0];
-  N.cfg = { seed: (Math.random() * 2147483647) | 0, map: N.map || 'lane', cmdrs: list.map(x => ({ side: x.team, name: x.ai ? `AI ${++nAI[x.team]} (${DIFF_NAME[x.diff]})` : x.name, ai: x.ai, diff: x.diff, race: x.race || 'human', pid: x.ai ? null : x.pid })) };
+  N.cfg = { seed: (Math.random() * 2147483647) | 0, map: playMap(), cmdrs: list.map(x => ({ side: x.team, name: x.ai ? `AI ${++nAI[x.team]} (${DIFF_NAME[x.diff]})` : x.name, ai: x.ai, diff: x.diff, race: x.race || 'human', pid: x.ai ? null : x.pid })) };
   N.seats = list;
   bcast({ k: 'start', cfg: N.cfg, tick: 0 });
   begin(N.cfg, 0, null);
@@ -408,17 +417,19 @@ function render() {
           ${h && !playing && (x.ai || x.pid !== N.pid) ? `<button class="x" data-swap="${i}" title="Move to the other team">⇄</button><button class="x" data-drop="${i}" title="Remove">✕</button>` : ''}</div>`).join('') +
         (!playing && mine.length < MAX_TEAM ? `<div class="nrow">${h ? `<button data-addai="${t}">+ AI</button>` : ''}${!meHere && !h ? `<button data-team="${t}">Join ${TEAM[t]}</button>` : ''}${!meHere && h ? `<button data-myteam="${t}">Move here</button>` : ''}</div>` : '') + '</div>';
     };
-    const ready = seats.some(x => x.team === 0) && seats.some(x => x.team === 1), map = (N.host ? N.map : N.lobby && N.lobby.map) || 'lane';
+    const ready = seats.some(x => x.team === 0) && seats.some(x => x.team === 1), map = (N.host ? (N.playing && N.cfg ? N.cfg.map : playMap()) : N.lobby && N.lobby.map) || 'lane';
     const MAPS = { coast: 'The coast: one base a side, a sea along the lane for a navy', lane: 'Inland: one base a side, no sea', island: 'The island: two bases a side (2v2)' };
-    const mapRow = `<div class="nrow"><span class="mono mute">Map</span>${h && !playing ? `<select id="n-map" aria-label="Map">${Object.keys(MAPS).map(k => `<option value="${k}" ${k === map ? 'selected' : ''}>${MAPS[k]}</option>`).join('')}</select>` : `<b>${MAPS[map] || MAPS.lane}</b>`}</div>`;
+    const two = Math.max(...[0, 1].map(t => seats.filter(x => x.team === t).length)) >= 2; // a team of two: only maps with two bases a side
+    const fits = k => !two || (S.MAPS[k] && S.MAPS[k].np >= 4);
+    const mapRow = `<div class="nrow"><span class="mono mute">Map</span>${h && !playing ? `<select id="n-map" aria-label="Map">${Object.keys(MAPS).map(k => `<option value="${k}" ${k === map ? 'selected' : ''} ${fits(k) ? '' : 'disabled'}>${MAPS[k]}</option>`).join('')}</select>` : `<b>${MAPS[map] || MAPS.lane}</b>`}${two && !playing ? '<small class="mute">A team of two plays on the island: every player gets a base of their own.</small>' : ''}</div>`;
     body = (N.local ? `<p>Offline match: set up both teams, then start. Every seat except yours is an AI.</p>`
       : `<div class="nrow" style="justify-content:space-between"><div><div class="eyebrow">Room code</div><div class="code">${esc(N.code)}</div></div>
         <div class="nrow">${onWeb ? '<button id="n-copy">Copy invite link</button>' : ''}</div></div>
         ${h ? (onWeb ? `<small class="mute">Send your friends the code, or this link: <span class="mono" style="user-select:all">${esc(link)}</span></small>`
           : '<small class="mute">Send your friends this code. They open the same game file, press Play online and join with it. (An invite link needs the game on a website, such as GitHub Pages.)</small>') : ''}`) +
       mapRow + `<div class="teams">${col(0)}${col(1)}</div>` + (map === 'island' ? `
-      <small class="mute">The island map: each team has two bases with the sea between them, and the only way across is the shallows round the island in the middle. A team's 1st and 3rd players take the north base, its 2nd and 4th the south one (an empty base gets an AI). Each base has its own Age, Material, perks and research; allies share the army and what they see. Half of every army marches on each enemy base, and a team loses when both its HQs fall. Players on the same base share it like teammates on the lane.</small>` : '') + `
-      <small class="mute">Teammates share one base. Each player has their own Material (income is split evenly), anyone can build and upgrade, only the builder can sell, and the team funds its Age-ups together. Perks come from the HQ's perk market: anyone can buy one with their own Material, up to two for the team in each Age.</small>
+      <small class="mute">The island map: each team has two bases with the sea between them, and the only way across is the shallows round the island in the middle. A team's 1st player takes the north base, its 2nd the south one (an empty base gets an AI). Half of every army marches on each enemy base, and a team loses when both its HQs fall.</small>` : '') + `
+      <small class="mute">Every player has their own base, Age, Material, perks and research, and nobody shares them; allies share the army and what they see. A team takes up to two players or AIs (a team of two plays on the island). Perks come from your HQ's perk market: two in each Age.</small>
       <div class="nrow">${playing ? `<span class="mono" style="color:var(--amber)">Match in progress</span>${N.playing ? '<button class="primary" id="n-resume">Return to the battle</button>' : ''}${h ? '<button id="n-backlobby">End match for everyone</button>' : ''}`
         : h ? `<button class="primary" id="n-start" ${ready ? '' : 'disabled'}>Start match</button>${ready ? '' : '<span class="mono mute">Each team needs a player or an AI.</span>'}` : '<span class="mono" style="color:var(--amber)">Waiting for the host to start…</span>'}
         <button class="danger" id="n-leave">${N.local ? 'Cancel' : h ? 'Close the room' : 'Leave'}</button></div>`;

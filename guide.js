@@ -22,7 +22,7 @@ const an = n => (/^[aeiou]/i.test(n) ? 'an ' : 'a ') + n, An = n => an(n).replac
 const dur = v => v < 90 ? `${Math.max(5, round(v, 5))} s` : `${Math.round(v / 60)} min`;
 const aaW = d => !!(d && d.weapons && d.weapons.some(w => w.type === 'aa')); // only anti-air hits aircraft (PR 20)
 
-// S: window.Sim; g: the game; side, k: my side and my wallet on it (teams share a base, not Material); mem: the panel's memory
+// S: window.Sim; g: the game; pl: my player (my base); k: my seat on it (always 0 since every player has their own base); mem: the panel's memory
 // between calls ({ was: Set of tips shown last time, for hysteresis; snooze: { id: battle time it may show again } }).
 // A tip: { id, pri (higher first), lvl ('warn' | 'tip' | 'good'), title, text, act? }. act: { build: key } (start placing it,
 // in its build bar tab), { open: building id } (open its panel), { tab: category } (show that tab), { market: true } (open the
@@ -36,14 +36,13 @@ function tips(S, g, pl, k, mem) {
   const P = g.players[pl], age = P.age, t = g.t, B = S.BUILDINGS, U = S.UNITS, foe = 1 - side;
   const hq = g.buildings.find(b => b.alive && b.hq && own(b));
   if (!hq || g.mode !== 'match') return out;
-  const mat = S.purseOf(g, pl, k), team = P.purse ? P.purse.length : 1, myInc = P.income / team;
+  const mat = P.mat, myInc = P.income;
   const pow = age <= 2 ? 'Manpower' : 'Energy';
   const supK = 1 + S.perkSum(P, 'supply') + (P.mods.supply || 0), incK = 1 + S.perkSum(P, 'income') + (P.mods.income || 0);
   const mine = g.buildings.filter(b => b.alive && own(b) && !b.hq);
   const ofAge = (cat, f) => Object.keys(B).filter(x => B[x].cat === cat && B[x].age === age && (!S.raceOk || S.raceOk(P, B[x])) && (!f || f(B[x]))); // the player's race's own and the shared ones
   const cheapest = list => list.sort((a, b) => B[a].cost - B[b].cost)[0] || null;
   const name = key => B[key].name;
-  const fund = P.fund || 0;
 
   // ---- what my side has ----
   let pendSup = 0, pendDraw = 0, prod = 0, spawners = 0;
@@ -140,7 +139,7 @@ function tips(S, g, pl, k, mem) {
 
   // ---- the Age-up: ready, due, or the enemy is already ahead ----
   if (age < S.MAX_AGE && !P.research) {
-    const cost = S.ageUpCost(g, pl), have = mat + fund;
+    const cost = S.ageUpCost(g, pl), have = mat;
     if (have >= cost)
       add('age', 66, 'good', `Age ${age + 1} is ready (${num(cost)} Material)`,
         `Click your HQ and advance. Newer units hit older ones ×1.5 harder; afterwards upgrade your buildings to the new Age one by one.`, { open: hq.id });
@@ -154,7 +153,7 @@ function tips(S, g, pl, k, mem) {
 
   // ---- Material doing nothing in the bank (not while saving for the Age-up, which the tips above cover) ----
   // saving: from a minute before the Age is due, or as long before as the price takes at this income (up to two minutes)
-  const ahead = age < S.MAX_AGE ? Math.min(120, Math.max(60, (S.ageUpCost(g, pl) - mat - fund) / Math.max(1, myInc))) : 0;
+  const ahead = age < S.MAX_AGE ? Math.min(120, Math.max(60, (S.ageUpCost(g, pl) - mat) / Math.max(1, myInc))) : 0;
   const lim = Math.max(600, 45 * myInc) * (was.has('idle') ? 0.8 : 1), saving = age < S.MAX_AGE && !P.research && (t > AGE_DUE[age] - ahead || foeAge > age);
   if (mat > lim && !saving && !out.some(x => x.id === 'age')) {
     const ecoB = incB.filter(b => b.cons == null && b.age === age && S.upgradeCost(b) != null).sort((a, b) => S.upgradeCost(a) - S.upgradeCost(b))[0];

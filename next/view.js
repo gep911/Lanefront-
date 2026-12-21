@@ -63,6 +63,7 @@ export async function createView(host, overlay, S, opt = {}) {
     skinQ.busy = true; loadSkins(skinUrl(due[0]), due[0]).finally(() => { skinQ.busy = false; nextSkinPack(maxAge); });
   }
   if (!skinQ.off) { skinQ.busy = true; loadSkins(skinUrl(1), 1).finally(() => { skinQ.busy = false; nextSkinPack(maxAgeOf(game)); }); }
+  pools.ghost = new Pools(scene, null, { shadow: false, receive: false, order: 6 }); // the building being placed, see-through (drawGhost)
   // real building models (blds.js): the same, for the buildings
   if (opt.blds !== false) loadBlds(new URL('../assets/next/blds.json', import.meta.url).href);
   const SKIN_S = 7.2; // sim pixels per metre: a 1.8 m soldier stands 13 px, like the low-poly ones
@@ -159,6 +160,7 @@ export async function createView(host, overlay, S, opt = {}) {
     return m;
   }
   const dashTex = canvasTex((x, C) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 2 * C, 2 * C); }, 8);
+  const cellTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.05)'; x.fillRect(6, 6, 2 * C - 12, 2 * C - 12); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 4; x.strokeRect(6, 6, 2 * C - 12, 2 * C - 12); }, 64); // a cell of the lock grid
   const tileTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(8, 8, 2 * C - 16, 2 * C - 16); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 5; x.setLineDash([22, 10]); x.strokeRect(8, 8, 2 * C - 16, 2 * C - 16); }, 128);
   // Aegis veil domes
   const domeGeo = new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, HALF);
@@ -692,6 +694,10 @@ export async function createView(host, overlay, S, opt = {}) {
   // ---------------------------------------------------------------- buildings
   const rubble = [];
   const bldDef = b => b.hq ? { cat: 'hq', name: 'HQ' } : (b.def || S.BUILDINGS[b.key] || {});
+  // a building two cells big is drawn 1.3 times its model's size, a 2 x 2 block 1.7 times (GEP 2026-12-21: the dearer buildings
+  // take 2 or 4 cells of the lock grid, S.cellsOf); the HQ, walls and the rest one size
+  const BLD_S = [1, 1, 1.3, 1.3, 1.7];
+  const bldScale = (b, def) => b && b.hq ? 1 : BLD_S[S.cellsOf ? S.cellsOf(def) : 1] || 1;
   // own: the building's own key (a race building, e.g. windspire), key: the Humanity building it is drawn as (magecollege)
   // an archer tower's crew: the race's own archer (animated, turning to its target, loosing when the tower fires) standing
   // on the model's top; until the soldiers' pack is in, the low-poly archer
@@ -737,7 +743,7 @@ export async function createView(host, overlay, S, opt = {}) {
       if (!r) { r = { o: b, kind: 'bld', act: 0, aux: 0, hp: b.hp, fl: 0 }; objs.set(b.id, r); if (b.cons == null && b.hp >= b.maxHp && !r.quiet) { /* already standing (a new view) */ } }
       r.o = b; r.seen = true;
       const pool = bldPool(key, b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), yaw = b.side ? Math.PI : 0, x = X(b.x), z = Z(b.y), c = TEAM[b.side] || TEAM[0];
-      const top = pool.top || 20;
+      const bs = bldScale(b, def), top = (pool.top || 20) * bs;
       r.top = top; // (the overlay hangs this building's bars just over its model: api.top)
       const t = b.ws && b.ws[0] && b.ws[0].target;
       if (t && t.alive) { const w2 = Math.atan2(-(t.y - b.y), t.x - b.x); r.aux += wrap(w2 - yaw - r.aux) * Math.min(1, dt * 2.5); }
@@ -746,11 +752,11 @@ export async function createView(host, overlay, S, opt = {}) {
       const hf = b.hp / b.maxHp, ch = hf < 0.5 ? (0.5 - hf) * 0.9 : 0;
       const cut = b.cons != null ? Math.max(0.5, top * b.cons) : 1e5;
       const gy = def.cat === 'wall' ? world.hS(b.x, b.y) * 0 : 0;
-      pool.put(x, gy, z, yaw, 1, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut);
+      pool.put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut / bs);
       // chimney smoke from a standing building (a burning one smokes all over: below)
       if (pool.smoke && b.cons == null && hf >= 0.6 && o.fxDt > 0) {
-        const cs = Math.cos(yaw), sn = Math.sin(yaw), s = b.hq ? 1.5 : 1;
-        for (const p of pool.smoke) if (Math.random() < o.fxDt * 1.4) fx.chimney(x + p[0] * cs + p[2] * sn, gy + p[1], z - p[0] * sn + p[2] * cs, s, b.age >= 3);
+        const cs = Math.cos(yaw), sn = Math.sin(yaw), s = b.hq ? 1.5 : bs;
+        for (const p of pool.smoke) if (Math.random() < o.fxDt * 1.4) fx.chimney(x + (p[0] * cs + p[2] * sn) * bs, gy + p[1] * bs, z + (-p[0] * sn + p[2] * cs) * bs, s, b.age >= 3);
       }
       if (pool.crew && b.cons == null) {
         const cr = pool.crew, sk = SKIN.ready && skinFor(cr.unit, ownerRace(b, def), b.id), a = cr.at, cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -759,21 +765,21 @@ export async function createView(host, overlay, S, opt = {}) {
           const oc = cr.orbit ? Math.cos(yaw + r.aux) : cs, os = cr.orbit ? Math.sin(yaw + r.aux) : sn;
           cr.spots.forEach(([dx, dz, dy], i) => {
             const m = r.crew[i]; m.yaw = yaw + r.aux; m.skin = sk;
-            const px = x + a[0] * cs + a[2] * sn + dx * oc + dz * os, pz = z - a[0] * sn + a[2] * cs - dx * os + dz * oc;
-            drawSkin(m, sk, { moving: false }, px, gy + a[1] + (dy || 0), pz, 1, c, 1, r.fl, ch, dt);
+            const px = x + (a[0] * cs + a[2] * sn + dx * oc + dz * os) * bs, pz = z + (-a[0] * sn + a[2] * cs - dx * os + dz * oc) * bs;
+            drawSkin(m, sk, { moving: false }, px, gy + (a[1] + (dy || 0)) * bs, pz, 1, c, 1, r.fl, ch, dt);
           });
-        } else if (cr.tur) cr.tur().put(x, gy, z, yaw, 1, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut);
+        } else if (cr.tur) cr.tur().put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut / bs);
       }
       if (b.cons != null) {
-        const sz = b.hq ? 2.2 : def.cat === 'wall' ? 0.8 : 1;
-        scaffold.put(x, 0, z, yaw, sz, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, Math.min(top * b.cons + 9, 1e5));
+        const sz = b.hq ? 2.2 : def.cat === 'wall' ? 0.8 : bs;
+        scaffold.put(x, 0, z, yaw, sz, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, Math.min((top * b.cons + 9) / bs, 1e5));
         if (o.fxDt > 0 && Math.random() < o.fxDt * 3) { if (b.age <= 2) fx.dust(x + rnd(-10, 10), 2, z + rnd(-10, 10), 3, 0.3); else fx.spark(x + rnd(-8, 8), top * b.cons, z + rnd(-8, 8), 2, 18, '#ffe7a0'); }
       }
       // a level or an Age refit under way (upgrade times, GEP 2026-12-21): work sparks (dust in the first two Ages) over it
       if (b.up && o.fxDt > 0 && Math.random() < o.fxDt * 2.2) { if (b.age <= 2) fx.dust(x + rnd(-10, 10), top * 0.6, z + rnd(-10, 10), 2, 0.25); else fx.spark(x + rnd(-8, 8), top * (0.55 + Math.random() * 0.45), z + rnd(-8, 8), 2, 18, '#ffe7a0'); }
       // smoke and fire as it gets knocked about
       if (hf < 0.6 && o.fxDt > 0 && def.cat !== 'wall' && def.cat !== 'mine') {
-        const R = b.hq ? 26 : 11, k = (0.6 - hf) / 0.6;
+        const R = b.hq ? 26 : 11 * bs, k = (0.6 - hf) / 0.6;
         if (Math.random() < o.fxDt * (2 + k * 8)) fx.smoke(x + rnd(-R, R), rnd(8, top * 0.9), z + rnd(-R, R), 1.3 + k, 0.5, k > 0.5);
         if (hf < 0.3 && Math.random() < o.fxDt * 14) fx.fire(x + rnd(-R, R) * 0.7, rnd(4, top * 0.7), z + rnd(-R, R) * 0.7, 1, 1.2);
       }
@@ -784,8 +790,9 @@ export async function createView(host, overlay, S, opt = {}) {
     if (g.fog && g.seen && g.seen[ME]) for (const [id, mm] of g.seen[ME]) {
       if (seen.has(id)) continue;
       const def = mm.hq ? { cat: 'hq' } : (mm.def || S.BUILDINGS[mm.key] || {}), c = TEAM[1 - ME];
-      bldPool(mm.hq ? null : (def.base || mm.key), mm.age, def, ownerRace({ side: 1 - ME, pl: mm.pl }, def), mm.hq ? null : mm.key, !!def.sea && seaFlip(1 - ME, mm.y)).put(X(mm.x), 0, Z(mm.y), (1 - ME) ? Math.PI : 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0.3, 1e5);
+      bldPool(mm.hq ? null : (def.base || mm.key), mm.age, def, ownerRace({ side: 1 - ME, pl: mm.pl }, def), mm.hq ? null : mm.key, !!def.sea && seaFlip(1 - ME, mm.y)).put(X(mm.x), 0, Z(mm.y), (1 - ME) ? Math.PI : 0, bldScale(mm, def), 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0.3, 1e5);
     }
+    drawGhost(g, o);
     for (const [id, r] of objs) {
       if (r.kind !== 'bld' || seen.has(id)) continue;
       objs.delete(id);
@@ -793,22 +800,40 @@ export async function createView(host, overlay, S, opt = {}) {
     }
     for (let i = rubble.length - 1; i >= 0; i--) {
       const q = rubble[i]; q.t += dt;
-      if (q.fall) { const u = Math.min(1, q.t / 1.1); q.src.put(q.x, -u * u * q.top * 0.5, q.z, q.yaw, 1, 0, 0, 0, q.c[0], q.c[1], q.c[2], 0, q.aux, q.lean * u * u, 0.6, q.top * (1 - u * 0.95), q.tip * u * u); /* (it leans as it goes down) */ if (u >= 1) q.fall = false; if (Math.random() < dt * 30 && u < 1) fx.dust(q.x + rnd(-q.R, q.R), rnd(2, q.top * (1 - u)), q.z + rnd(-q.R, q.R), 6, 0.55); }
+      if (q.fall) { const u = Math.min(1, q.t / 1.1); q.src.put(q.x, -u * u * q.top * 0.5, q.z, q.yaw, q.bs || 1, 0, 0, 0, q.c[0], q.c[1], q.c[2], 0, q.aux, q.lean * u * u, 0.6, q.top * (1 - u * 0.95) / (q.bs || 1), q.tip * u * u); /* (it leans as it goes down) */ if (u >= 1) q.fall = false; if (Math.random() < dt * 30 && u < 1) fx.dust(q.x + rnd(-q.R, q.R), rnd(2, q.top * (1 - u)), q.z + rnd(-q.R, q.R), 6, 0.55); }
       q.pool.put(q.x, 0, q.z, q.yaw, q.s, 0, 0, 0, 1, 1, 1, 0, 0, 0, Math.max(0, 0.5 - q.t * 0.01), 1e5);
       if (q.t < 12 && Math.random() < dt * 2) fx.smoke(q.x + rnd(-q.R, q.R) * 0.5, 3, q.z + rnd(-q.R, q.R) * 0.5, 1.2, 0.4, 1);
       if (q.burn > 0 && dt > 0) { q.burn -= dt; const f = Math.min(1, q.burn / 3); fx.flames(q.x + rnd(-q.R, q.R) * 0.5, 2, q.z + rnd(-q.R, q.R) * 0.5, dt * 16 * f, 0.9 + 0.3 * f); if (Math.random() < dt * 6) fx.plume(q.x + rnd(-q.R, q.R) * 0.4, 5, q.z + rnd(-q.R, q.R) * 0.4, q.R / 12, 0.55, 1, 6); } // the ruin burns a while
     }
   }
+  // The building being placed (GEP 2026-12-21: "show the building model on the cursor"): its own model, see-through, on the spot
+  // the panel's ghost locks on to (o.place.at), as big as it will stand; glowing faintly where it fits, dark where it does not.
+  const ghostMat = src => {
+    const m = src.clone();
+    m.transparent = true; m.depthWrite = false; m.opacity = 0.72;
+    if (src.opacityNode) { m.opacityNode = src.opacityNode.mul(0.72); m.alphaTest = 0.05; }
+    return m;
+  };
+  function drawGhost(g, o) {
+    const pl = o.place, def = pl && pl.key && S.BUILDINGS[pl.key];
+    if (!pl || !pl.ats || !def || def.cat === 'mine') return;
+    const who = { side: ME, pl: MEP }, c = TEAM[ME] || TEAM[0], bs = bldScale(null, def);
+    for (const at of pl.ats) {
+      const src = bldPool(def.base || pl.key, def.age, def, ownerRace(who, def), pl.key, !!def.sea && seaFlip(ME, at.y));
+      const gp = pools.ghost.get(src.key, () => ({ geo: src.src, mat: ghostMat(src.mat) }));
+      gp.put(X(at.x), 0, Z(at.y), ME ? Math.PI : 0, bs, 0, 0, 0, c[0], c[1], c[2], at.ok ? 0.1 + 0.08 * Math.sin(clock * 4) : 0, 0, 0, at.ok ? 0 : 0.7, 1e5);
+    }
+  }
   function fallDown(r) {
-    const b = r.o, def = bldDef(b), x = X(b.x), z = Z(b.y), src = bldPool(b.hq ? null : (def.base || b.key), b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), R = b.hq ? 30 : def.cat === 'wall' ? 8 : 14;
+    const b = r.o, def = bldDef(b), x = X(b.x), z = Z(b.y), src = bldPool(b.hq ? null : (def.base || b.key), b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), bs = bldScale(b, def), R = b.hq ? 30 : def.cat === 'wall' ? 8 : 14 * bs;
     if (def.cat === 'mine') return;
     const wall = def.cat === 'wall';
-    rubble.push({ pool: pools.still.get('rubble:' + b.age + (b.hq ? 'b' : ''), () => rubbleGeometry(b.age, !!b.hq)), src, x, z, sx: b.x, sy: b.y, yaw: b.side ? Math.PI : 0, s: b.hq ? 1.6 : wall ? 0.6 : 1, t: 0, fall: true, top: src.top || 20, aux: r.aux, R, c: TEAM[b.side] || TEAM[0],
+    rubble.push({ pool: pools.still.get('rubble:' + b.age + (b.hq ? 'b' : ''), () => rubbleGeometry(b.age, !!b.hq)), src, x, z, sx: b.x, sy: b.y, yaw: b.side ? Math.PI : 0, s: b.hq ? 1.6 : wall ? 0.6 : bs, bs, t: 0, fall: true, top: (src.top || 20) * bs, aux: r.aux, R, c: TEAM[b.side] || TEAM[0],
       lean: rnd(-0.16, 0.16), tip: rnd(-0.12, 0.12), burn: wall ? 0 : rnd(4, 9) * (b.hq ? 1.6 : 1) });
     if (rubble.length > 160) rubble.shift();
     fx.blast(x, 6, z, b.hq ? 4 : wall ? 1 : 2, { cols: ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], style: b.age <= 2 ? 'powder' : 'he' });
     if (!wall) { // beams, stones and panels thrown out, and a cloud of dust rolling from its foot
-      fx.chunks(x, (src.top || 20) * 0.6, z, b.hq ? 9 : 5, 30, ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], { size: b.hq ? 2.4 : 1.8, smoke: true, life: 2.2 });
+      fx.chunks(x, (src.top || 20) * bs * 0.6, z, b.hq ? 9 : 5, 30, ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], { size: b.hq ? 2.4 : 1.8, smoke: true, life: 2.2 });
       for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; fx.dust(x + Math.cos(a) * R * 0.8, 3, z + Math.sin(a) * R * 0.8, R * 0.6, 0.6); }
     }
     world.mark(b.x, b.y, R * 1.6, 'scorch');
@@ -899,6 +924,12 @@ export async function createView(host, overlay, S, opt = {}) {
         flat(X(L.x), 0.8 + Math.max(0, h), Z(y), 1, dashTex, busy ? '#ffd35c' : '#f3ead6', busy ? 0.9 : 0.35, { sx: 1.6, sz: 6.5 });
       }
       if (o.place) {
+        // the lock grid while a building is being placed: every free cell of my land (for a sea building, its quay spots)
+        const gr = o.place.grid, cw = (S.CELL_W || 44) / 2, chh = (S.CELL_H || 40) / 2;
+        if (gr) for (const p of gr) {
+          const sea = p.w != null, hw = sea ? p.w : cw, hd = sea ? p.d : chh, cy = sea ? p.cy : p.y;
+          flat(X(p.x), 0.9 + Math.max(0, world.hS(p.x, cy)), Z(cy), 1, cellTex, '#f3ead6', 0.4, { sx: hw - 1, sz: hd - 1, depthTest: false });
+        }
         for (const f of o.place.feet || []) {
           const cx = (f.x0 + f.x1) / 2, cy = (f.y0 + f.y1) / 2;
           flat(X(cx), 1 + Math.max(0, world.hS(cx, cy)), Z(cy), 1, tileTex, f.ok ? '#ffd35c' : '#ff5a4a', f.spot ? 0.75 : 0.95, { sx: (f.x1 - f.x0) / 2, sz: (f.y1 - f.y0) / 2, depthTest: false });
