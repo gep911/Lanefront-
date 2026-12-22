@@ -58,6 +58,10 @@ export async function createStage(host, o = {}) {
     const d = length(screenUV.sub(0.5)), vig = float(1).sub(smoothstep(0.42, 0.95, d).mul(0.28));
     return warm.mul(vig);
   });
+  // the normals the AO works from are the solid things' only: what writes no depth (smoke, fire, shields, rings, water) leaves
+  // those behind it as they are. (GEP 2026-12-22: "black squares appear on either explosions or deaths": each smoke or flame
+  // card wrote its own over its whole square, empty corners too, and the AO found them at odds with the ground's depth)
+  const solidNormal = Fn(builder => vec4(normalView, builder.material.depthWrite ? 1 : 0));
   function buildPipe(level) {
     if (pipe) { pipe.dispose && pipe.dispose(); pipe = null; }
     aoNode = bloomNode = null;
@@ -66,7 +70,7 @@ export async function createStage(host, o = {}) {
     const sp = pass(scene, camera);
     let col;
     if (level >= 2) {
-      sp.setMRT(mrt({ output, normal: normalView }));
+      sp.setMRT(mrt({ output, normal: solidNormal() }).setBlendMode('normal', new THREE.BlendMode(THREE.NormalBlending)));
       const c = sp.getTextureNode('output'), n = sp.getTextureNode('normal'), dep = sp.getTextureNode('depth');
       aoNode = ao(dep, n, camera); aoNode.resolutionScale = 0.5;
       aoNode.radius.value = 0.55; aoNode.distanceExponent.value = 1.6; aoNode.thickness.value = 6; aoNode.scale.value = 1.05; aoNode.samples.value = 12;
