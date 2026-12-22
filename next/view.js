@@ -4,19 +4,21 @@
 // the GPU from a few numbers per copy (rig.js), so hundreds of soldiers cost a handful of draws.
 import * as THREE from 'three/webgpu';
 import { createStage, LEVELS } from './stage.js';
-import { rigMaterial, Pools, Pool, fogTex, U as RU } from './rig.js';
+import { atlasStart, atlasTick, atlasStats } from './atlas.js';
+import { rigMaterial, usesPage, Pools, Pool, fogTex, U as RU } from './rig.js';
 import { unitGeometry, unitBob, unitScale, raceKey, raceTwin, rootsGeometry } from './units.js';
 import { SKIN, loadSkins, skinFor, animate, startAttack, seatAt, packState } from './skins.js';
-import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, ballistaGeometry, HAS_TURRET } from './buildings.js';
+import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, navyGeometry, ballistaGeometry, HAS_TURRET, NAVY_KEYS } from './buildings.js';
 import { BLD, loadBlds, bldModel, bldGeometry, bldMaterial, bldExtra } from './blds.js';
-import { seaBuildingGeometry, quayGeometry } from './naval.js';
+import { seaBuildingGeometry, quayGeometry, hasPier, PIER_X, moored, mooredGeometry } from './naval.js';
 import { shipModel, shipGeometry, hullLength } from './ships.js';
 import { createMachines } from './machines.js';
 import { createWorld } from './world.js';
-import { createFx } from './fx.js';
+import { createFx, RAMP } from './fx.js';
+import { createVeils } from './veil.js';
 import { createSfx } from './sfx.js';
 import { Kit, F, M, P, col } from './kit.js';
-import { uniform, normalize, cameraPosition, positionWorld, normalWorld, pow, float, abs, dot, sin } from 'three/tsl';
+import { abs, cameraPosition, dot, mix, normalize, normalWorld, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
 
 const HALF = Math.PI / 2, TAU = Math.PI * 2;
 const TEAM = [[0.05, 0.2, 0.72], [0.72, 0.06, 0.035]]; // linear: a clear blue and a clear red once lit and tone-mapped
@@ -42,7 +44,7 @@ export async function createView(host, overlay, S, opt = {}) {
   } catch (e) { /* unknown */ }
   GPU.soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(GPU.name);
   let level = saved.level != null ? saved.level : GPU.soft ? 0 : 3, auto = saved.auto != null ? !!saved.auto : true;
-  st.setLevel(level);
+  st.setLevel(level); atlasStart(level);
 
   // ---------------------------------------------------------------- materials, pools, world, effects
   const mat = { inf: rigMaterial({ bob: 0.35 }), cav: rigMaterial({ bob: 0.7 }), still: rigMaterial({}) };
@@ -100,13 +102,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // that fits its footprint, not the low-poly armour's (which shrinks by def.scale)
   const skinDiscR = (d, sk) => d.cls === 'arm' || (sk.h || 0) >= 3 ? Math.round(clamp((d.r || 8) * 0.85, 6, 16) / unitScale(d) * 2) / 2 : discR(d);
   const wctx = { S, TR, fx: null }, world = createWorld(st, wctx);
-  const noise = (() => { // the particles' puff texture (same noise as the ground's grain)
-    const n = 128, d = new Uint8Array(n * n * 4); let a = 7; const r = () => (a = (a * 16807) % 2147483647) / 2147483647;
-    const g = []; for (let i = 0; i < 64; i++) g.push(r());
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u = i / n * 8, v = j / n * 8, x = Math.floor(u), y = Math.floor(v), tx = u - x, ty = v - y, at = (p, q) => g[((q & 7) * 8 + (p & 7))]; const k = (j * n + i) * 4; d[k] = d[k + 1] = d[k + 2] = 255 * ((at(x, y) * (1 - tx) + at(x + 1, y) * tx) * (1 - ty) + (at(x, y + 1) * (1 - tx) + at(x + 1, y + 1) * tx) * ty); d[k + 3] = 255; }
-    const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
-  })();
-  const fx = createFx(scene, noise, mat.still);
+  const fx = createFx(scene, mat.still);
   wctx.fx = fx; if (mach) mach.fx = fx; fx.groundY = (x, z) => world.hS(x + S.W / 2, z + S.MID);
   // combat sounds (sfx.js): played from the same events, placed by where the camera looks
   const sfx = opt.sfx === false ? null : createSfx(S, { map: () => world.map, mine: e => e.side === ME });
@@ -163,19 +159,7 @@ export async function createView(host, overlay, S, opt = {}) {
   const dashTex = canvasTex((x, C) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 2 * C, 2 * C); }, 8);
   const cellTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.05)'; x.fillRect(6, 6, 2 * C - 12, 2 * C - 12); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 4; x.strokeRect(6, 6, 2 * C - 12, 2 * C - 12); }, 64); // a cell of the lock grid
   const tileTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(8, 8, 2 * C - 16, 2 * C - 16); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 5; x.setLineDash([22, 10]); x.strokeRect(8, 8, 2 * C - 16, 2 * C - 16); }, 128);
-  // Aegis veil domes
-  const domeGeo = new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, HALF);
-  const domes = new Map();
-  // the veil: a faint honeycomb glass, clear where you look straight through it, bright at its rim
-  function domeMat() {
-    const k = uniform(1), c = uniform(new THREE.Color('#8fd0ff'));
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-    const v = normalize(cameraPosition.sub(positionWorld)), rim = pow(float(1).sub(abs(dot(normalWorld, v))), 2.5);
-    const hex = sin(positionWorld.x.mul(0.35)).mul(sin(positionWorld.z.mul(0.35).add(positionWorld.y.mul(0.3)))).abs().pow(18);
-    m.colorNode = c.mul(rim.mul(0.55).add(hex.mul(0.12)).add(0.015).mul(k)); m.toneMapped = false;
-    m.userData = { k, c };
-    return m;
-  }
+  const veils = createVeils(OV, S.VEIL_H || 0.75); // Aegis veils, ward pylons' domes, the barriers round units
   // lance beams
   const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), beams = [];
 
@@ -561,8 +545,8 @@ export async function createView(host, overlay, S, opt = {}) {
     // a soldier's death clip (when it plays one): thrown off its feet by a blast, else the usual pick
     if (c0.skin && c0.sa && !c0.sa.dc && style === 'thrown') { const pre = (c0.skin.style && c0.skin.style.pre) || ''; const cl = (c0.skin.pk && c0.skin.pk.clips) || SKIN.clips; if (cl && cl[pre + 'death2']) c0.sa.dc = pre + 'death2'; } // (the clips of the skin's own Age pack)
     if (style === 'thrown') { // flung from the blast's middle (or back from where it faced), harder the closer and bigger
-      let dx = boom ? u.x - boom.x : -Math.cos(r.yaw), dy = boom ? u.y - boom.y : Math.sin(r.yaw); const L = Math.hypot(dx, dy) || 1;
-      if (L < 0.5) { const a = Math.random() * TAU; dx = Math.cos(a); dy = Math.sin(a); }
+      let dx = boom ? u.x - boom.x : -Math.cos(r.yaw), dy = boom ? u.y - boom.y : Math.sin(r.yaw);
+      if (Math.hypot(dx, dy) < 0.5) { const a = Math.random() * TAU; dx = Math.cos(a); dy = Math.sin(a); }
       const f = boom ? clamp(1.25 - Math.hypot(u.x - boom.x, u.y - boom.y) / (boom.r * 1.6 + 6), 0.35, 1) * clamp(Math.sqrt(boom.dmg / 150), 0.7, 1.8) : 0.6, v = rnd(26, 40) * f / Math.sqrt(massOf(u));
       c0.vx = dx / Math.hypot(dx, dy) * v; c0.vz = dy / Math.hypot(dx, dy) * v; c0.vh = rnd(24, 38) * f; c0.spin = rnd(5, 9) * (Math.random() < 0.5 ? -1 : 1); c0.ch = 0.3;
       // which way it lands on its back: away from the blast, as the model faces
@@ -735,10 +719,24 @@ export async function createView(host, overlay, S, opt = {}) {
   // models with no team colour of their own get a banner in it (sim units from the middle, height)
   const BANNERS = { 'hum:quarry': [[16, 14, 13]], 'elf:quarry': [[16, 14, 13]], 'dwf:quarry': [[16, 14, 11]], 'elf:healingspring': [[12.5, 12.5, 12]], 'elf:thorngrove': [[19, -18, 13]],
     ...Object.fromEntries(['hum', 'elf', 'dwf', 'orc'].map(r => [r + ':trebuchet', [[-17, 9, 14]]])), 'elf:greenbowrange': [[16, -15, 13]] };
+  // what a shore building stands on: the Age's painted quay and pier (pack a<age>-works), and the ship it builds moored there, in
+  // its race's own model once that is in. null: that pack is still on its way
+  const dockPools = (own, age, def, race, flip) => {
+    const quay = bldModel('all', 'quay', null, age), pier = bldModel('all', 'pier', null, age); if (!quay || !pier) return null;
+    const f = flip ? ':f' : '', m = moored(own, def), out = [pools.still.get('quay:' + age + f, () => ({ geo: bldGeometry(quay, null, { turn: flip }), mat: bldMaterial(quay) }))];
+    if (hasPier(own)) out.push(pools.still.get('pier:' + age + f, () => ({ geo: bldGeometry(pier, null, { turn: flip, at: [PIER_X, 0, 0] }), mat: bldMaterial(pier) })));
+    if (m) {
+      const sm = shipModel(age, race, m.unit);
+      out.push(sm ? pools.still.get('moor:' + own + ':' + sm.id + f, () => ({ geo: shipGeometry(sm, hullLength(unitGeometry(m.unit, S.UNITS[m.unit], race)) * m.s, [m.x, -1.2, flip ? -m.z : m.z]), mat: sm.mat }))
+        : pools.still.get('moor:' + own + f, () => mooredGeometry(own, m, flip)));
+    }
+    return out;
+  };
   const bldPool = (key, age, def, race = 'hum', own = key, flip = false) => {
-    if (def && def.sea) { // a shore building: its race's own model (pack a<age>-sea) on the low-poly quay, pier and moored ship;
-      // until that pack is in (or with no model), the low-poly one (naval.js)
-      const sm = bldModel(race, own, key, age);
+    if (def && def.sea) { // a shore building: its race's own model (pack a<age>-sea) on its dock; until those packs are in (or
+      // with no model), the low-poly quay, pier and ship, and the low-poly building (naval.js)
+      const sm = bldModel(race, own, key, age), dock = sm && dockPools(own, age, def, race, flip);
+      if (dock) { const p = pools.still.get('sbd:' + sm.key + ':' + own + ':' + race + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, null, { at: [0, 1.2, 0] }), mat: bldMaterial(sm) })); p.also = dock; if (sm.d.smoke && !p.smoke) p.smoke = sm.d.smoke.map(q => [q[0], q[1] + 1.2, q[2]]); return p; }
       if (sm) return pools.still.get('sbm:' + sm.key + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, quayGeometry(own, age, def, flip), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) }));
       return pools.still.get('sb:' + own + ':' + age + ':' + race + (flip ? ':f' : ''), () => seaBuildingGeometry(own, age, race, def, flip));
     }
@@ -748,7 +746,7 @@ export async function createView(host, overlay, S, opt = {}) {
       const p = pools.still.get('bp:' + mdl.key, () => { // a tower keeps its low-poly gun, standing on the model's top
         const gun = BLD.models.get('gear:ballista'); // (the real ballista on its post, turning as the turret; else the low-poly one)
         const t = crew && cw.gun === 'ballista' && age === 1 ? (gun ? bldExtra(gun, mdl.d.turret, M.TURRET) : ballistaGeometry(mdl.d.turret))
-          : mdl.d.turret && mdl.d.gun == null && HAS_TURRET.has(key) && (!crew || cw.gun) ? turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret) : BANNERS[mdl.key] ? bannerGeometry(BANNERS[mdl.key]) : null;
+          : mdl.d.turret && mdl.d.gun == null && HAS_TURRET.has(key) && (!crew || cw.gun) ? turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret) : NAVY_KEYS.has(own) ? navyGeometry(age) : BANNERS[mdl.key] ? bannerGeometry(BANNERS[mdl.key]) : null;
         return { geo: bldGeometry(mdl, t), mat: bldMaterial(mdl) };
       });
       if (mdl.d.smoke && !p.smoke) p.smoke = mdl.d.smoke; // chimney mouths (the bake finds them)
@@ -835,8 +833,8 @@ export async function createView(host, overlay, S, opt = {}) {
   // The building being placed (GEP 2026-12-21: "show the building model on the cursor"): its own model, see-through, on the spot
   // the panel's ghost locks on to (o.place.at), as big as it will stand; glowing faintly where it fits, dark where it does not.
   const ghostMat = src => {
-    const m = src.clone();
-    m.transparent = true; m.depthWrite = false; m.opacity = 0.72;
+    const m = src.clone(); if (src.userData.page) usesPage(m, src.userData.page);
+    m.transparent = true; m.side = THREE.FrontSide; m.opacity = 0.72; // (its outside only, and that hiding its far side: not its insides through its roof)
     if (src.opacityNode) { m.opacityNode = src.opacityNode.mul(0.72); m.alphaTest = 0.05; }
     return m;
   };
@@ -847,6 +845,7 @@ export async function createView(host, overlay, S, opt = {}) {
     for (const at of pl.ats) {
       const src = bldPool(def.base || pl.key, def.age, def, ownerRace(who, def), pl.key, !!def.sea && seaFlip(ME, at.y));
       const gp = pools.ghost.get(src.key, () => ({ geo: src.src, mat: ghostMat(src.mat) }));
+      gp.also = src.also && src.also.map(q => pools.ghost.get(q.key, () => ({ geo: q.src, mat: ghostMat(q.mat), o: { order: -1 } }))); // (its dock first)
       gp.put(X(at.x), 0, Z(at.y), ME ? Math.PI : 0, bs, 0, 0, 0, c[0], c[1], c[2], at.ok ? 0.1 + 0.08 * Math.sin(clock * 4) : 0, 0, 0, at.ok ? 0 : 0.7, 1e5);
     }
   }
@@ -870,7 +869,7 @@ export async function createView(host, overlay, S, opt = {}) {
     for (const p of g.projs) {
       if (!p.w) continue;
       const kind = p.w.proj, t = clamp(1 - p.life / p.max, 0, 1);
-      if (!kind || kind === 'beam') continue;
+      if (!kind || kind === 'beam' || kind === 'bullet') continue; // (a bullet: its tracer flies from the 'fire' event)
       if (g.fog && !o.seeable({ side: p.side, x: p.sx + (p.tx - p.sx) * t, y: p.sy + (p.ty - p.sy) * t, kind: 'proj' })) continue;
       const d = Math.hypot(p.tx - p.sx, p.ty - p.sy);
       if (kind === 'torpedo') { // runs just under the surface, a line of foam behind it
@@ -887,11 +886,14 @@ export async function createView(host, overlay, S, opt = {}) {
       const a = pos(t), b = pos(Math.min(1, t + 0.02));
       const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
       const th = Math.acos(clamp(dy / L, -1, 1)), yw = Math.atan2(dx, dz);
-      if (kind === 'bullet') { if (Math.random() < 0.6) fx.tracer(a[0], a[1], a[2], dx / L * 300, dy / L * 300, dz / L * 300, 0.03, '#ffe2a0', 0.9); continue; }
       const key = kind === 'shell' && !p.w.minRange && (p.att && p.att.age === 1) ? 'ball' : kind === 'arrow' && /javelin/i.test(p.w.name || '') ? 'javelin' : PROJ[kind] ? kind : 'shell';
       projPool(key).put(a[0], a[1], a[2], yw, kind === 'bomb' ? 1.3 : 1, 0, 0, 0, 1, 1, 1, 0, 0, th / HALF, 0, 1e5);
-      if (o.fxDt > 0 && (kind === 'rocket' || (kind === 'shell' && p.w.minRange && Math.random() < 0.4))) fx.smoke(a[0] - dx / L * 3, a[1] - dy / L * 3, a[2] - dz / L * 3, kind === 'rocket' ? 0.5 : 0.35, 0.45);
-      if (kind === 'plasma' && o.fxDt > 0) fx.fire(a[0], a[1], a[2], 1, 0.5);
+      if (!(o.fxDt > 0)) continue;
+      const bx = a[0] - dx / L * 4, by = a[1] - dy / L * 4, bz = a[2] - dz / L * 4;
+      if (kind === 'rocket' || kind === 'plasma') { // fire at its tail, a line of smoke behind it: puffs a few paces apart, however fast it flies
+        const go = Math.min(t * d, d / p.max * o.fxDt), n = Math.min(16, Math.floor(go / 2.8 + Math.random()));
+        for (let i = 0; i < n; i++) { const w = (i + Math.random()) / n * go, qx = bx - dx / L * w, qy = by - dy / L * w, qz = bz - dz / L * w; if (kind === 'rocket') fx.trail(qx, qy, qz, -dx / L * 14, -dy / L * 14, -dz / L * 14, 1.1); else fx.trail(qx, qy, qz, 0, 0, 0, 1.3, [0.42, 0.56, 0.8], RAMP.plasma); }
+      } else if (kind === 'shell' && p.w.minRange && Math.random() < o.fxDt * 24) fx.smoke(bx, by, bz, 0.35, 0.45);
     }
   }
   // ICBMs, orbital lances, plasma salvos
@@ -905,7 +907,7 @@ export async function createView(host, overlay, S, opt = {}) {
         const p = S.icbmPos(k, f), q = S.icbmPos(k, Math.min(1, f + 0.01)), a = [X(p.x), p.h + f * world.hS(k.tx, k.ty), Z(p.y)], b = [X(q.x), q.h, Z(q.y)];
         const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
         projPool('icbm').put(a[0], a[1], a[2], Math.atan2(dx, dz), 1.4, 0, 0, 0, 1, 1, 1, 0, 0, Math.acos(clamp(dy / L, -1, 1)) / HALF, 0, 1e5);
-        if (o.fxDt > 0) { fx.fire(a[0], a[1], a[2], 2, 1.6); fx.smoke(a[0], a[1], a[2], 2, 0.6); }
+        for (let n = o.fxDt * 90, q = 0; n > 0; n--, q++) { if (n < 1 && Math.random() > n) break; const w = 22 + q * 5; fx.trail(a[0] - dx / L * w, a[1] - dy / L * w, a[2] - dz / L * w, -dx / L * 40, -dy / L * 40, -dz / L * 40, 3.4, null, RAMP.fire, 2.4); } // a tongue of fire and a thick white column behind it
         strikeMarks.push([k.tx, k.ty, k.r || 110, '#ff5a3a', (0.45 + 0.35 * Math.sin(clock * (6 + 10 * f))) * Math.min(1, f * 4)]);
       } else if (k.kind === 'orbital') {
         const rr = (k.r || 130) * (1.5 - f * 0.5);
@@ -1047,22 +1049,32 @@ export async function createView(host, overlay, S, opt = {}) {
     fx.light(x, y, z, '#9fdcff', 6, 480, 0.9); fx.addShake(0.8);
   }
   function lance(x, z, y0 = 0) {
-    const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicNodeMaterial({ color: new THREE.Color('#bfe6ff'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
-    m.position.set(x, (900 + y0) / 2, z); m.scale.set(9, 900 - y0, 9); OV.add(m); beams.push({ m, age: 0, life: 0.7 });
+    const mt = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const face = abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld)))); mt.colorNode = vec4(mix(vec3(0.2, 0.55, 1), vec3(0.95, 0.99, 1), smoothstep(0.45, 0.8, face)), smoothstep(0, 0.75, face)); // a white core in a blue sheath, soft at its sides
+    const m = new THREE.Mesh(beamGeo, mt);
+    m.position.set(x, (900 + y0) / 2, z); m.scale.set(13, 900 - y0, 13); OV.add(m); beams.push({ m, age: 0, life: 0.7 });
   }
   function drawDomes(g, o, dt) {
-    const live = new Set();
+    veils.begin();
     for (const b of g.buildings) {
-      if (!b.alive || !b.def || !b.def.shield || !o.seeable(b)) continue;
-      live.add(b.id);
-      let d = domes.get(b.id);
-      if (!d) { const m = new THREE.Mesh(domeGeo, domeMat()); const R = b.def.shield.radius; m.position.set(X(b.x), 0, Z(b.y)); m.scale.set(R, R * (S.VEIL_H || 0.75), R); m.renderOrder = 8; OV.add(m); d = { m, flash: 0, R, x: b.x, y: b.y }; domes.set(b.id, d); }
-      d.flash = Math.max(0, d.flash - dt * 2.5);
-      const f = b.shMax ? b.sh / b.shMax : 0, u = d.m.material.userData;
-      d.m.visible = f > 0 || d.flash > 0; u.k.value = 0.25 + 0.75 * f + 2.5 * d.flash;
-      u.c.value.set(d.flash > 0.5 && f <= 0 ? '#ff8a6a' : '#8fd0ff');
+      const d = b.alive && b.def; if (!d || !(d.shield || d.ward) || !(b.shMax > 0) || !o.seeable(b)) continue;
+      veils.put(b.id, X(b.x), Z(b.y), d.shield ? d.shield.radius : d.ward.r, clamp(b.sh / b.shMax, 0, 1));
     }
-    for (const [id, d] of domes) if (!live.has(id)) { OV.remove(d.m); d.m.material.dispose(); domes.delete(id); }
+    for (const u of g.units) { // a healer's barrier (gold) or a mage's ward (blue) round a unit
+      if (!(u.wardT > g.t) || !(u.ward > 0) || !u.alive || !o.seeable(u)) continue;
+      const r = objs.get(u.id); if (!r) continue;
+      const [ux, uy] = drawnAt(u), R = Math.max(7.5, (u.r || 5) * 1.25), y = u.fly ? r.alt || 0 : u.sea ? world.water + 2 : world.hU(ux, uy) + R * 0.55;
+      veils.bubble(X(ux), y, Z(uy), R, clamp(u.ward / (u.wardMax || u.ward), 0, 1) * Math.min(1, (u.wardT - g.t) * 3), u.wardK === 1);
+    }
+    veils.end(dt);
+  }
+  // a dome breaks: every tile flares red and drops out, splinters of light rain down where it stood
+  function veilBreak(id, at) {
+    veils.flare(id, 1, true); if (!veils.get(id)) return;
+    for (let i = 0; i < 46; i++) { const p = veils.spot(id); fx.emit({ x: p[0], y: p[1], z: p[2], vx: rnd(-14, 14), vy: rnd(-4, 22), vz: rnd(-14, 14), grav: 70, gy: 0.5, drag: 0.4, life: rnd(0.7, 1.5), s0: rnd(1.8, 3.4), s1: 0.6, c0: [1, 0.62, 0.35], c1: [1, 0.2, 0.08], a0: 1, a1: 0.1, str: 2.2 }); }
+    for (let i = 0; i < 7; i++) { const p = veils.spot(id); fx.crackle(p[0], p[1], p[2], rnd(16, 30), 2, RAMP.fire); }
+    if (at) fx.light(at[0], at[1] + 10, at[2], '#ff9a6a', 3, 260, 0.5);
+    fx.addShake(0.4);
   }
 
   // ---------------------------------------------------------------- tiles, selection, aims, cover rings
@@ -1113,6 +1125,12 @@ export async function createView(host, overlay, S, opt = {}) {
   }
 
   // ---------------------------------------------------------------- events -> effects
+  // how high the target of a shot stands (an aircraft where it flies): the unit nearest to where the shot goes
+  function targetY(e) {
+    const p = objs.get(e.id).o, t = p && (p.aim || (p.ws && p.ws[0] && p.ws[0].target)); if (!t || !t.alive || Math.abs(t.x - e.tx) + Math.abs(t.y - e.ty) > 30) return 0;
+    if (t.fly) return (objs.get(t.id) || {}).alt || S.altOf(t) * ALT;
+    return t.kind === 'building' ? world.hU(t.x, t.y) + 9 : t.sea ? world.water + 4 : world.hU(t.x, t.y) + (t.cls === 'arm' ? 7 : t.cls === 'cav' ? 10 : 6);
+  }
   function onEvent(e, see) {
     if (!e || !game) return;
     world.onEvent(e, see);
@@ -1124,14 +1142,19 @@ export async function createView(host, overlay, S, opt = {}) {
         if (!vis) break;
         const sh = r && r.o, fly = sh && sh.fly, y0 = fly ? r.alt : sh && sh.sea ? world.water + 4 : world.hU(e.x, e.y) + (sh && sh.kind === 'building' ? 14 : 7);
         const dx = e.tx - e.x, dy = e.ty - e.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uz = dy / L;
-        const mx = X(e.x) + ux * 8, mz = Z(e.y) + uz * 8, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
+        const len = sh && (sh.cls === 'arm' || sh.cls === 'veh') && !fly ? (sh.r || 8) + 3 : 8, mx = X(e.x) + ux * len, mz = Z(e.y) + uz * len, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
+        const ty = e.proj === 'beam' || e.proj === 'bullet' || e.type === 'energy' ? (objs.get(e.id) && targetY(e)) || world.hU(e.tx, e.ty) + 5.5 : y0, rise = clamp((ty - y0) / L, -1.2, 1.2);
         if (e.proj === 'beam' || e.type === 'energy') {
-          const ty = world.hU(e.tx, e.ty) + 6, c = e.type === 'aa' ? '#9fe8ff' : '#ff6a4a';
+          const c = e.type === 'aa' ? '#7fd8ff' : '#ff5a3a', rp = e.type === 'aa' ? RAMP.plasma : RAMP.fire;
           beam(mx, y0, mz, X(e.tx), ty, Z(e.ty), c, e.big ? 3 : 1.8);
-          fx.flash(X(e.tx), ty, Z(e.ty), c, 6, 0.12);
+          fx.muzzle(mx, y0, mz, ux, uz, e.big ? 1.4 : 0.8, false, rise, rp, false);
+          fx.strike(X(e.tx), ty, Z(e.ty), 'ping', e.big ? 9 : 5, rp); fx.flash(X(e.tx), ty, Z(e.ty), c, e.big ? 9 : 6, 0.12);
         } else if (e.proj === 'bullet' || e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'flak') {
-          fx.muzzle(mx, y0, mz, ux, uz, e.big || e.proj === 'shell' ? 2.2 : 1, age <= 2);
-          if (e.proj === 'bullet') { const ty = world.hU(e.tx, e.ty) + 5; const k = 1 / 0.09; fx.tracer(mx, y0, mz, (X(e.tx) - mx) * k, (ty - y0) * k, (Z(e.ty) - mz) * k, 0.09, '#ffe2a0', 0.9); }
+          fx.muzzle(mx, y0, mz, ux, uz, e.big || e.proj === 'shell' ? 2.2 : 1, age <= 2, e.proj === 'bullet' ? rise : e.proj === 'flak' ? 0.8 : 0.06);
+          if (e.proj === 'bullet') { // its tracer, there when the sim says it lands
+            let T = L / 900; for (let i = game.projs.length - 1; i >= 0; i--) { const p = game.projs[i]; if (p.src && p.src.id === e.id && p.w.proj === 'bullet') { T = p.life; break; } }
+            const k = 1 / (T = Math.max(0.05, T)); fx.dart(mx, y0, mz, (X(e.tx) - mx) * k, (ty - y0) * k, (Z(e.ty) - mz) * k, T, e.big ? 11 : 7.5, age <= 2 ? RAMP.powder : RAMP.fire);
+          }
           if (e.proj === 'shell' && (e.big || age >= 2)) fx.addShake(0.08);
         }
         break;
@@ -1144,7 +1167,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (!vis || e.x == null) break;
         if (e.block === 'shoal') { fx.splash(X(e.x), world.water, Z(e.y), 1); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 6, 0.8); break; } // a torpedo run aground on the shallows
         if (e.cls === 'ship' || e.cls === 'sub') { // a hit on a hull: at the waterline
-          if (Math.random() < 0.6) { const y = world.water + 2; if (e.type === 'torp') fx.splash(X(e.x), world.water, Z(e.y), 1); else if (e.type === 'pen' || e.type === 'blast' || e.type === 'energy') { fx.spark(X(e.x), y + 1, Z(e.y), 3, 26); fx.smoke(X(e.x), y + 2, Z(e.y), 0.6, 0.4, 1); } else fx.spark(X(e.x), y + 1, Z(e.y), 2, 20, '#ffeec4'); }
+          if (Math.random() < 0.6) { const y = world.water + 2; if (e.type === 'torp') fx.splash(X(e.x), world.water, Z(e.y), 1); else if (e.type === 'pen' || e.type === 'blast' || e.type === 'energy') { fx.strike(X(e.x), y + 1, Z(e.y), 'metal', 9, e.type === 'energy' ? RAMP.plasma : RAMP.fire); fx.spark(X(e.x), y + 1, Z(e.y), 3, 26); fx.smoke(X(e.x), y + 2, Z(e.y), 0.6, 0.4, 1); } else fx.spark(X(e.x), y + 1, Z(e.y), 2, 20, '#ffeec4'); }
           break;
         }
         // a melee blow landing (the swing's impact frame lines up with the hit): steel on armour strikes a few sparks, a blow
@@ -1152,8 +1175,8 @@ export async function createView(host, overlay, S, opt = {}) {
         if (e.melee) {
           if (e.a || Math.random() > 0.6) break;
           const y = world.hU(e.x, e.y) + (e.cls === 'cav' ? 12 : 7.5), x = X(e.x) + rnd(-1.5, 1.5), z = Z(e.y) + rnd(-1.5, 1.5);
-          if (e.deflect || e.cls === 'hinf' || e.cls === 'cav' || e.cls === 'arm' || e.cls === 'veh') { fx.spark(x, y, z, 2, 22, '#ffeec4'); fx.flash(x, y, z, '#fff2d0', 2.2, 0.05); }
-          else fx.dust(x, y, z, 0.7, 0.3);
+          if (e.deflect || e.cls === 'hinf' || e.cls === 'cav' || e.cls === 'arm' || e.cls === 'veh') { fx.strike(x, y, z, 'ping', 4.2); fx.spark(x, y, z, 2, 22, '#ffeec4'); }
+          else fx.strike(x, y, z, 'flesh', 2.6);
           break;
         }
         // a shot landing: on the side it came from, at the hull's or the chest's height (an aircraft where it flies)
@@ -1164,20 +1187,21 @@ export async function createView(host, overlay, S, opt = {}) {
         const heavy = e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'ball' || e.proj === 'plasma' || e.proj === 'vesper' || (e.proj === 'beam' && e.dmg > 300) || (e.proj === 'bolt' && armour);
         if (heavy && armour) { // a penetrator on armour: a bright strike, a spray of sparks, a puff of smoke (a glance throws them off)
           const k = clamp(Math.sqrt((e.dmg || 200) / 400), 0.6, 1.8), c = e.type === 'energy' ? '#bfe6ff' : '#ffe2a8';
-          fx.flash(x, y, z, c, (e.deflect ? 5 : 8) * k, 0.07); fx.spark(x, y, z, e.deflect ? 7 : 5, (e.deflect ? 70 : 45) * k, e.type === 'energy' ? '#bfe6ff' : '#ffd890');
+          fx.flash(x, y, z, c, (e.deflect ? 5 : 8) * k, 0.07); fx.strike(x, y, z, e.deflect ? 'ping' : 'metal', (e.deflect ? 9 : 12) * k, e.type === 'energy' ? RAMP.plasma : e.deflect ? RAMP.steel : RAMP.fire);
+          fx.spark(x, y, z, e.deflect ? 7 : 5, (e.deflect ? 70 : 45) * k, e.type === 'energy' ? '#bfe6ff' : '#ffd890');
           if (!e.deflect) { fx.smoke(x, y + 1, z, 0.6 * k, 0.5, 1); if (k > 1.1) fx.light(x, y + 12, z, '#ffb070', 0.8 * k, 50, 0.15); }
-        } else if (heavy) { const k = clamp(Math.sqrt((e.dmg || 200) / 400), 0.5, 1.4); fx.flash(x, y, z, '#ffd8a0', 5 * k, 0.07); fx.dust(x, y, z, 2 * k, 0.45); fx.spark(x, y, z, 3, 30); }
-        else if (armour) { if (Math.random() < 0.45) fx.spark(x, y, z, e.deflect ? 3 : 2, 34, '#ffe6b0'); } // bullets on armour: a spark or two
-        else if (e.a) { if (Math.random() < 0.5) { fx.spark(x, y, z, 2, 28); fx.smoke(x, y, z, 0.3, 0.35, 1); } }
-        else if (Math.random() < 0.35) fx.dust(x, y - 3, z, 0.8, 0.3); // on cloth and leather: a little dust
+        } else if (heavy) { const k = clamp(Math.sqrt((e.dmg || 200) / 400), 0.5, 1.4); fx.flash(x, y, z, '#ffd8a0', 5 * k, 0.07); fx.strike(x, y, z, 'metal', 8 * k, e.type === 'energy' ? RAMP.plasma : RAMP.fire); fx.dust(x, y, z, 2 * k, 0.45); fx.spark(x, y, z, 3, 30); }
+        else if (armour) { if (Math.random() < 0.45) { fx.strike(x, y, z, 'ping', e.deflect ? 5 : 4); fx.spark(x, y, z, e.deflect ? 3 : 2, 34, '#ffe6b0'); } } // bullets on armour: a glint and a spark or two
+        else if (e.a) { if (Math.random() < 0.5) { fx.strike(x, y, z, 'ping', 5, RAMP.fire); fx.spark(x, y, z, 2, 28); fx.smoke(x, y, z, 0.3, 0.35, 1); } }
+        else if (Math.random() < 0.35) fx.strike(x, y - 2, z, 'flesh', 3); // on cloth and leather: a little dust
         break;
       }
       case 'boom': {
         if (e.x != null && e.type !== 'aa') blastKnock(e); // (who stands round it is shoved; who dies in it is thrown)
         if (!vis || e.x == null) break;
         const x = X(e.x), z = Z(e.y), y = surf(e.x, e.y);
-        if (e.type === 'aa') { // a flak burst: a flash and a puff of black smoke in the air, splinters
-          const h = y + 40; fx.flash(x, h, z, '#ffc070', 7, 0.07); for (let i = 0; i < 3; i++) fx.smoke(x + rnd(-3, 3), h + rnd(-2, 2), z + rnd(-3, 3), 0.7, 0.65, 1); fx.spark(x, h, z, 4, 40); break;
+        if (e.type === 'aa') { // a flak burst: a small fireball and a puff of black smoke in the air, splinters
+          fx.airburst(x, y + 40, z, clamp((e.r || 14) / 14, 0.7, 1.8)); break;
         }
         if (e.type === 'pierce') { fx.dust(x, y + 1, z, 2, 0.4); break; }
         const k = clamp((e.r || 14) / 14, 0.6, 4) * clamp(Math.sqrt((e.dmg || 100) / 200), 0.6, 1.6);
@@ -1192,27 +1216,36 @@ export async function createView(host, overlay, S, opt = {}) {
       }
       case 'zap': case 'fork': {
         if (!vis) break;
-        const pts = e.pts || [[e.x, e.y]];
-        if (pts.length > 1) for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; beam(X(a[0] ?? a.x), world.hU(a[0] ?? a.x, a[1] ?? a.y) + 8, Z(a[1] ?? a.y), X(b[0] ?? b.x), world.hU(b[0] ?? b.x, b[1] ?? b.y) + 8, Z(b[1] ?? b.y), '#a8d8ff', 1.6); }
-        else fx.spark(X(e.x), world.hU(e.x, e.y) + 6, Z(e.y), 6, 30, '#bfe6ff');
+        const at = i => [X(e.pts[i]), world.hU(e.pts[i], e.pts[i + 1]) + 8, Z(e.pts[i + 1])]; // (pts: x, y, x, y... from the caster on)
+        if (e.pts) for (let i = 2; i < e.pts.length; i += 2) { const a = at(i - 2), b = at(i); fx.bolt(a, b, 11); fx.crackle(b[0], b[1], b[2], 9, 2); } // forked lightning, from one to the next
+        else { // a thunderbolt out of the sky
+          const b = [X(e.x), world.hS(e.x, e.y) + (e.a || 0) * ALT + 3, Z(e.y)];
+          fx.bolt([b[0] + rnd(-30, 30), b[1] + 230, b[2] - 20], b, 30); fx.crackle(b[0], b[1] + 4, b[2], 14, 3); fx.spark(b[0], b[1] + 3, b[2], 6, 40, '#bfe6ff'); fx.flash(b[0], b[1] + 3, b[2], '#a8d8ff', 16, 0.12); fx.light(b[0], b[1] + 16, b[2], '#9fdcff', 2, 110, 0.16);
+        }
         break;
       }
       case 'heal': case 'massheal': if (vis && e.x != null) fx.motes(X(e.x), (e.fleet ? Math.max(world.hU(e.x, e.y), world.water) : world.hU(e.x, e.y)) + 2, Z(e.y), e.k === 'massheal' ? 16 : 5, '#c8ffa8', e.k === 'massheal' ? 10 : 6); break;
       case 'root': if (vis && e.x != null) { const R = e.r || 40; for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.tracer(X(px), world.hU(px, py) + 0.5, Z(py), 0, rnd(6, 14), 0, rnd(0.5, 0.9), i % 3 ? '#9fd060' : '#e07ab0', 1.1); } world.mark(e.x, e.y, R * 0.9, 'moss'); } break; // an Elf Thorn-weaver's roots burst from the ground
-      case 'emp': if (vis && e.x != null) for (let i = 0; i < 40; i++) { const a = i / 40 * TAU; fx.tracer(X(e.x), world.hU(e.x, e.y) + 6, Z(e.y), Math.cos(a) * 160, 0, Math.sin(a) * 160, 0.5, '#9fd8ff', 2); } break;
+      case 'emp': if (vis && e.x != null) {
+        const R = e.r || 90, x = X(e.x), z = Z(e.y), y = world.hU(e.x, e.y); // a wave of blue light over the ground, and arcs crackling where it passed
+        fx.wave(x, y, z, R * 0.3, R * 2.2, 0.55); fx.ring(x, y, z, R * 0.4, R * 2.3, 0.5, 0.9, '#7fc8ff', true); fx.groundGlow(x, y, z, R * 1.7, '#5fb4ff', 0.6, 0.4); fx.flash(x, y + 10, z, '#cfeaff', R * 0.5, 0.18);
+        for (let i = 0; i < 16; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.crackle(X(px), world.hU(px, py) + 5, Z(py), rnd(9, 18), 2, RAMP.plasma, 0.1 + q / R * 0.35); }
+      } break;
       case 'built': if (vis && e.x != null) for (let i = 0; i < 8; i++) fx.dust(X(e.x) + rnd(-14, 14), 2, Z(e.y) + rnd(-14, 14), 6, 0.45); break;
       case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } fx.addShake(0.6); } break;
       case 'treefall': if (vis && e.x != null) fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.4); break;
       case 'wallbreak': case 'crush': if (vis && e.x != null) { fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.5); fx.chunks(X(e.x), world.hS(e.x, e.y) + 3, Z(e.y), 4, 10, ['#a39c8d', '#8f877a', '#6b4a30']); } break;
-      case 'domehit': { const d = domes.get(e.id); if (d) d.flash = 1; if (e.x != null) { fx.flash(X(e.x), e.h || 40, Z(e.y), e.broke ? '#ffb08a' : '#a8dcff', 40, 0.3); if (e.kind === 'orbital' || e.kind === 'lance') lance(X(e.x), Z(e.y), e.h || 0); } break; }
-      case 'domebreak': case 'wardbreak': { const d = domes.get(e.id); if (d) d.flash = 1; break; }
+      case 'domehit': { const p = veils.spot(e.id, X(e.x), Z(e.y)); if (p) { veils.hit(e.id, p[0], p[1], p[2], 0.4); if (vis) fx.strike(p[0], p[1], p[2], 'ping', 7, RAMP.plasma); } break; } // a shot soaked by a ward pylon's dome
+      case 'domebreak': veilBreak(e.id, [X(e.x), 40, Z(e.y)]); break;
+      case 'wardbreak': if (vis && e.x != null) { const y = world.hU(e.x, e.y) + 7 + (e.a || 0) * ALT; fx.strike(X(e.x), y, Z(e.y), 'ping', 13, RAMP.plasma); fx.spark(X(e.x), y, Z(e.y), 7, 34, '#bfe6ff'); } break; // the barrier round a unit gives way
       // the Aegis veil at work: a strike caught on its dome (veilhit), a bomb it soaked (shield) and an enemy shot fired from
       // outside that ended on it (veilshot, GEP 2026-12-21) light the dome up where they met it; a veil that breaks flares red
       case 'veilhit': {
-        const d = domes.get(e.id); if (d) d.flash = 1;
-        if (!vis || e.x == null) break;
-        const x = X(e.x), y = e.h || 0, z = Z(e.y), c = e.broke ? '#ffb08a' : '#a8dcff';
-        fx.flash(x, y, z, c, e.kind === 'icbm' ? 90 : 55, 0.35); fx.spark(x, y, z, 14, 90, c);
+        if (e.x == null) break;
+        const x = X(e.x), y = e.h || 0, z = Z(e.y), c = e.broke ? '#ffb08a' : '#a8dcff', big = e.kind === 'icbm' ? 1.6 : 1;
+        veils.hit(e.id, x, y, z, 3.4 * big, e.broke); if (e.broke) veilBreak(e.id, [x, y, z]);
+        if (!vis) break;
+        fx.flash(x, y, z, c, 55 * big, 0.3); fx.strike(x, y, z, 'metal', 52 * big, e.broke ? RAMP.fire : RAMP.plasma); fx.spark(x, y, z, 14, 90, c); fx.crackle(x, y, z, 40 * big, 3);
         if (e.kind === 'orbital') lance(x, z, y);
         if (e.kind === 'icbm' && e.stop) { fx.blast(x, y, z, 3.2, { flash: '#ffd9a8' }); fx.addShake(0.5); }
         if (e.kind === 'plasma') vesperSplash(e, x, y, z);
@@ -1220,20 +1253,23 @@ export async function createView(host, overlay, S, opt = {}) {
       }
       case 'plasmafire': vesperShot(e, vis); break; // a shot of the Vesper cannon's salvo
       case 'shield': { // a bomb comes down on the dome over the spot
-        const d = domes.get(e.id); if (d) d.flash = Math.max(d.flash, e.broke ? 1 : 0.6);
-        if (!vis || !d || e.x == null) break;
-        const q = ((e.x - d.x) ** 2 + (e.y - d.y) ** 2) / (d.R * d.R), y = d.R * (S.VEIL_H || 0.75) * Math.sqrt(Math.max(0, 1 - q));
-        fx.flash(X(e.x), y, Z(e.y), e.broke ? '#ffb08a' : '#a8dcff', 34, 0.25); fx.spark(X(e.x), y, Z(e.y), 8, 60, '#bfe6ff');
+        const p = e.x != null && veils.spot(e.id, X(e.x), Z(e.y)); if (!p) break;
+        veils.hit(e.id, p[0], p[1], p[2], 1.5, e.broke); if (e.broke) veilBreak(e.id, p);
+        if (vis) { fx.blast(p[0], p[1], p[2], 0.9, { air: true, chunks: false }); fx.flash(p[0], p[1], p[2], e.broke ? '#ffb08a' : '#a8dcff', 30, 0.22); fx.spark(p[0], p[1], p[2], 8, 60, '#bfe6ff'); }
         break;
       }
       case 'veilshot': {
-        const d = domes.get(e.id); if (d) d.flash = Math.max(d.flash, e.broke ? 1 : e.big ? 0.4 : 0.2);
-        if (!vis || e.x == null) break;
+        if (e.x == null) break;
         const x = X(e.x), z = Z(e.y), y = e.h != null ? e.h : (e.a || 0) * ALT + world.hS(e.x, e.y) + 4, c = e.broke ? '#ffb08a' : '#a8dcff';
-        if (e.spell === 'bolt') beam(x, y + 260, z, x, y, z, '#bfe6ff', 2.4); // a thunderbolt from the sky, stopped on the dome's top
-        else if (e.spell && e.sx != null) beam(X(e.sx), world.hU(e.sx, e.sy) + 8, Z(e.sy), x, y, z, '#a8d8ff', 1.6); // forked lightning
-        fx.flash(x, y, z, c, e.broke ? 60 : e.big ? 24 : 15, e.broke ? 0.45 : 0.25);
-        fx.spark(x, y, z, e.broke ? 24 : e.big ? 7 : 4, e.broke ? 90 : 45, c);
+        const shell = e.big || e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'bomb' || e.proj === 'plasma';
+        veils.hit(e.id, x, y, z, e.big ? 1.2 : shell ? 0.7 : 0.18, e.broke); if (e.broke) veilBreak(e.id, [x, y, z]);
+        if (!vis) break;
+        if (e.spell === 'bolt') fx.bolt([x + rnd(-30, 30), y + 230, z - 20], [x, y, z], 30); // a thunderbolt from the sky, stopped on the dome's top
+        else if (e.spell && e.sx != null) fx.bolt([X(e.sx), world.hU(e.sx, e.sy) + 8, Z(e.sy)], [x, y, z], 12); // forked lightning
+        if (shell && !e.spell && e.type !== 'energy' && e.type !== 'pen') fx.blast(x, y, z, 0.6, { air: true, chunks: false });
+        else if (shell || Math.random() < 0.6) fx.strike(x, y, z, shell ? 'metal' : 'ping', shell ? 17 : 6, RAMP.plasma);
+        if (shell) fx.flash(x, y, z, c, e.broke ? 50 : 18, 0.2);
+        fx.spark(x, y, z, e.broke ? 24 : shell ? 6 : 2, e.broke ? 90 : 45, c);
         break;
       }
       case 'lance': case 'orbital': if (e.x != null) { lance(X(e.x), Z(e.y)); fx.blast(X(e.x), world.hS(e.x, e.y), Z(e.y), 3, { flash: '#bfe6ff', style: 'plasma' }); } break;
@@ -1242,8 +1278,10 @@ export async function createView(host, overlay, S, opt = {}) {
   function beam(x0, y0, z0, x1, y1, z1, c, size) { // a bright streak between two points (a laser, a lightning stroke)
     const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz) || 1, e = camera.matrixWorldInverse.elements;
     const vx = e[0] * dx + e[4] * dy + e[8] * dz, vy = e[1] * dx + e[5] * dy + e[9] * dz; // its length as the camera sees it
-    fx.tracer((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, dx / L * 1e-3, dy / L * 1e-3, dz / L * 1e-3, 0.12, c, size);
-    fx.stretchLast(Math.hypot(vx, vy) / size);
+    for (const [q, w, life] of [[c, size * 2.4, 0.16], ['#ffffff', size, 0.1]]) { // a coloured sheath and a white core
+      fx.tracer((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, dx / L * 1e-3, dy / L * 1e-3, dz / L * 1e-3, life, q, w);
+      fx.stretchLast(Math.hypot(vx, vy) * 1.3 / w); // (a streak fades towards its ends)
+    }
   }
   // ---------------------------------------------------------------- the effects' clock
   // The sim steps 30 times a second, so the sim time a frame brings (fxDt) comes in hops: 1/30 s on one frame and none on the
@@ -1288,7 +1326,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // ---------------------------------------------------------------- the api (same shape as view3d.js)
   const api = {
     next: true, st, world, fx, sfx,
-    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); for (const [, d] of domes) { OV.remove(d.m); } domes.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
+    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); veils.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
     onEvent,
     groundAt(x, y) { return world.hU(x, y); },
     render(g, o) {
@@ -1320,13 +1358,14 @@ export async function createView(host, overlay, S, opt = {}) {
       world.update(g, o, o.fxDt != null ? o.fxDt : dt);
       fx.step(o.fxDt || 0, camera);
       if (sfx) sfx.frame(g, o, { x: cam.tx + S.W / 2, y: cam.tz + S.MID, dist: cam.dist, h: Math.sin(cam.pitch) * cam.dist, toScreen: ndc, backdrop: !!o.backdrop }, dt);
-      for (let i = beams.length - 1; i >= 0; i--) { const b = beams[i]; b.age += o.fxDt || 0; const k = b.age / b.life; b.m.material.opacity = 0.95 * (1 - k); b.m.scale.x = b.m.scale.z = 9 * (1 + k * 0.6); if (k >= 1) { OV.remove(b.m); b.m.material.dispose(); beams.splice(i, 1); } }
+      for (let i = beams.length - 1; i >= 0; i--) { const b = beams[i]; b.age += o.fxDt || 0; const k = b.age / b.life; b.m.material.opacity = 0.95 * (1 - k); b.m.scale.x = b.m.scale.z = 13 * (1 + k * 0.6); if (k >= 1) { OV.remove(b.m); b.m.material.dispose(); beams.splice(i, 1); } }
       drawOverlays(g, o);
       const t1 = performance.now();
       try { st.render(); } catch (e) { // (a frame the renderer could not finish: on WebGPU every later one fails too and the view stays black)
         if (st.backend === 'WebGPU' && opt.onLost) { console.warn('3D view: a WebGPU frame failed', e); dead = true; opt.onLost({ reason: 'frame', message: String(e && e.message || e) }); return; }
         throw e;
       }
+      atlasTick(now, level, auto, scene, camera); // (the models' texture pages: sized by the graphics level and by what is on the map)
       const t2 = performance.now(); perf.cpu += (t1 - now - perf.cpu) * 0.1; perf.submit += (t2 - t1 - perf.submit) * 0.1;
       lastFrame = now;
     },
@@ -1363,7 +1402,7 @@ export async function createView(host, overlay, S, opt = {}) {
     probeUnit(id) { const r = objs.get(id); return r ? { clip: r.sa && r.sa.clip, t: r.sa && +r.sa.t.toFixed(3), spd: +r.spd.toFixed(2), mount: r.sm && r.sm.clip, mt: r.sm && +r.sm.t.toFixed(3), model: r.skin ? r.skin.key : null, pack: r.skin ? r.skin.pk.age : null, bank: +r.bank.toFixed(2), mach: r.mk || null, md: r.md != null ? +r.md.toFixed(1) : null, alt: +(r.alt || 0).toFixed(1), aux: +(r.aux || 0).toFixed(2), act: +(r.act || 0).toFixed(2) } : null; },
     // tests: the bodies of animated units (a flyer's falls to the ground: y, and the ground under it)
     probeCorpses() { return corpses.filter(c => c.skin).map(c => ({ model: c.skin.key, pack: c.skin.pk.age, fly: c.fly, clip: c.sa && c.sa.clip, t: +c.t.toFixed(2), sx: Math.round(c.sx), sy: Math.round(c.sy), y: +c.y.toFixed(1), ground: +world.hS(c.sx, c.sy).toFixed(1), bank: +(c.bank || 0).toFixed(2) })); },
-    stats() { const r = st.info(); let draws = 0, inst = 0, tris = 0; for (const k in pools) { const s = pools[k].stats(); draws += s.draws; inst += s.inst; tris += s.tris; } return { backend: st.backend, level, calls: r.calls, tris: r.tris, poolDraws: draws, instances: inst, poolTris: tris, fx: fx.stats(), world: world.stats(), corpses: corpses.length, rubble: rubble.length, cpuMs: +perf.cpu.toFixed(2), submitMs: +perf.submit.toFixed(2) }; },
+    stats() { const r = st.info(); let draws = 0, inst = 0, tris = 0; for (const k in pools) { const s = pools[k].stats(); draws += s.draws; inst += s.inst; tris += s.tris; } return { backend: st.backend, level, calls: r.calls, tris: r.tris, poolDraws: draws, instances: inst, poolTris: tris, fx: fx.stats(), world: world.stats(), corpses: corpses.length, rubble: rubble.length, atlas: atlasStats(), cpuMs: +perf.cpu.toFixed(2), submitMs: +perf.submit.toFixed(2) }; },
     _cam: cam
   };
   return api;

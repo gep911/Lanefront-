@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionLocal, normalLocal, positionWorld, vec3, vec4, float, int, ivec2, mix, dot, sin, cos, uv, texture, textureLoad, max, clamp, time } from 'three/tsl';
 import { seenAt, fogged } from './rig.js';
+import { ANISO } from './atlas.js';
 
 // The packs: one per Age (assets/next/skins.json = Age 1, skins-a2.json .. skins-a5.json = Ages 2-5), each self-contained: its
 // own inverse binds, clip rows, clips, atlas and models. A model knows its pack (mat, clips, skels, fps, seats, riderSeat), so
@@ -37,7 +38,7 @@ export async function loadSkins(url, age = 1) {
     animTex.magFilter = animTex.minFilter = THREE.NearestFilter; animTex.generateMipmaps = false; animTex.needsUpdate = true;
     const m = /^data:([^;]+);base64,(.*)$/.exec(P.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
     const img = await createImageBitmap(blob, { imageOrientation: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4;
+    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = ANISO;
     atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
     Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W }), clips: P.clips, fps: P.fps, skels: P.skels, page, rows: P.rows,
       seats: P.seats ? new Int16Array(unb64(P.seats).buffer) : null, riderSeat: P.riderSeat || [0, 0.6, 0] });

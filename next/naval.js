@@ -648,18 +648,27 @@ export function quayGeometry(key, age, def = {}, flip = false) {
   const ck = 'q:' + key + ':' + age + (flip ? ':f' : '');
   let g = cache.get(ck);
   if (g) return g;
-  const k = new Kit(hash('sea:' + key)), A = Math.max(1, Math.min(5, age || 1));
+  const k = new Kit(hash('sea:' + key)), A = Math.max(1, Math.min(5, age || 1)), m = moored(key, def);
   if (flip) k.sc(1, 1, -1);
-  const fort = FORT[key];
-  shore(k, A, { pier: !fort && key !== 'subpen' && key !== 'frigatedock', px: -15 });
-  if (!fort && key !== 'divecove') {
-    const ship = def.unit || null;
-    if (key === 'subpen') moor(k, ship, -10.5, Z1 + 16, 0.5);
-    else if (key === 'frigatedock') moor(k, ship, 4, Z1 + 14, 0.55);
-    else moor(k, ship, 4, Z1 + 41, (def.unit && SHIP_LEN[def.unit] > 56) ? 0.44 : (def.unit && SHIP_LEN[def.unit] > 48) ? 0.52 : 0.6);
-  }
+  shore(k, A, { pier: hasPier(key), px: PIER_X });
+  if (m) moor(k, m.unit, m.x, m.z, m.s);
   g = k.geometry(6, 0.3);
   cache.set(ck, g);
   return g;
+}
+// the painted docks (pack a<age>-works: `quay`, and `pier` along x 0) take the low-poly quay's place once they are in: whether
+// this building has a pier, where the pier runs, and the ship lying there (its middle, the waterline at y -1.2, and its scale)
+export const PIER_X = -15;
+export const hasPier = (key) => !FORT[key] && key !== 'subpen' && key !== 'frigatedock';
+export function moored(key, def = {}) {
+  const unit = def.unit; if (FORT[key] || key === 'divecove' || !SHIPS[unit]) return null;
+  if (key === 'subpen') return { unit, x: -10.5, z: Z1 + 16, s: 0.5 };
+  if (key === 'frigatedock') return { unit, x: 4, z: Z1 + 14, s: 0.55 };
+  return { unit, x: 4, z: Z1 + 41, s: SHIP_LEN[unit] > 56 ? 0.44 : SHIP_LEN[unit] > 48 ? 0.52 : 0.6 };
+}
+export function mooredGeometry(key, m, flip) { // the low-poly ship on its own, until its real model is in
+  const ck = 'm:' + key + (flip ? ':f' : ''); let g = cache.get(ck); if (g) return g;
+  const k = new Kit(hash('sea:' + key)); if (flip) k.sc(1, 1, -1);
+  moor(k, m.unit, m.x, m.z, m.s); cache.set(ck, g = k.geometry(6, 0.3)); return g;
 }
 const SHIP_LEN = { battleship: 52, monitor: 54, arsenalship: 50, cmdcruiser: 48, sanctumbarque: 46, psalterfrigate: 44, fleetcarrier: 60, supercarrier: 66, basilicacarrier: 70 };

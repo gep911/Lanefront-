@@ -1778,9 +1778,9 @@ function modsFor(P, cls, arty, champ, melee) {
 }
 const isArty = d => !!(d.weapons[0] && d.weapons[0].minRange);
 const isMelee = d => d.weapons.length > 0 && d.weapons.every(w => w.melee); // fights only hand to hand
-// Race traits that work like doctrines: Dwarf income, building speed, upgrade discount, defense reach and health; Elf defense
-// fire rate; Orc bounty and weaker defenses. Elf Material buildings (Living groves) grow from 80% to 125% of their income over
-// 5 minutes from the moment they are finished (recalc runs every 5 s for Elves to keep up).
+// Race traits that work like doctrines: Humanity and Dwarf income; Dwarf building speed, upgrade discount, defense reach and
+// health; Elf defense fire rate; Orc bounty and weaker defenses. Elf Material buildings (Living groves) grow from 85% to 125%
+// of their income over 5 minutes from the moment they are finished (recalc runs every 5 s for Elves to keep up).
 const RACE_MODS = ['income', 'build', 'upCost', 'defRange', 'defHp', 'defRof', 'bounty'];
 function groveK(s, b, g) { return g.from + (g.to - g.from) * Math.min(1, Math.max(0, s.t - (b.doneT || 0)) / g.secs); }
 function recalc(s, side) { // side: the player
@@ -5379,7 +5379,7 @@ function aiDoctrine(s, side, X, b) {
 // take in buildings worth twice its price that none of its kind guards yet (coverSpot places it there).
 function aiCounters(s, side, k) { const d = BUILDINGS[k]; return !coverR(d) ? 2 : (d.shield ? 1 : 2) + (coverSpot(s, side, d).v >= 2 * d.cost ? 1 : 0); }
 function ageAhead(X) { return X.P.age < MAX_AGE; } // an Age-up is still ahead: the discount doctrine pays
-// How many Material buildings it aims for: its level's number, and the Dwarves' two extra on top.
+// How many Material buildings it aims for: its level's number, and the Dwarves' extra one on top.
 function aiIncT(P, L) { return Math.min(incomeCap(P), L.eco + incomeCap(P) - MAX_INCOME); }
 // The Dwarf trade hall (one per player, any Age): once a few Material buildings stand and the base is not overrun.
 function aiTrade(s, side, X, want) {

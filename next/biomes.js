@@ -1,41 +1,38 @@
 // Lanefront "next" renderer: the race lands' own props (GEP 2026-12-21: "each side of the map will have the biome of the
 // player"). TRELLIS.2 models made on GEP's PC (batches p-17, p-18): orc, elf and dwarf village houses, each race's trees,
-// rocks and crags, ice floes, dead reeds, windmills, ruins and such, baked by tools/next-blds/bake-biomes.py into one pack on
-// one atlas (assets/next/blds-bio.json; in the prototype artifact an asset, through next/packs.js). world.js asks bioModel()
+// rocks and crags, ice floes, dead reeds, windmills, ruins and such, baked by tools/next-blds/bake-biomes.py into a pack a race and
+// one for all (assets/next/blds-bio-orc.json, blds-bio-all.json ...; in the prototype artifact assets, through next/packs.js): a map
+// loads only those of its own lands. world.js asks bioModel()
 // for 'orc:tree-withered' and the like, and keeps its nature-kit models until the pack is in (or if it never comes).
 //
-// The models draw with world.js's land materials (rig.js o.land: the instance colour tints, act lays snow), on this atlas.
-import * as THREE from 'three/webgpu';
+// The models draw with world.js's land materials (rig.js o.land: the instance colour tints, act lays snow), on their page.
 import { rigMaterial } from './rig.js';
-import { BLD, bldGeometry } from './blds.js';
+import { atlasPages } from './atlas.js';
+import { bldGeometry } from './blds.js';
 
-export const BIO = { ready: false, failed: false, models: new Map(), mat: null, matSnow: null, white: [0, 0], onReady: [], keys: [] };
-const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+export const BIO = { ready: false, models: new Map(), onReady: [], keys: [], packs: new Map() }; // packs: name -> its loading
 
-export async function loadBio(url) {
+// the packs of these races ('orc', 'elf'), and the shared one: those not in yet, then onReady once they all are
+export async function loadBio(base, races) {
+  const want = ['all', ...new Set(races)].filter(n => !BIO.packs.has(n)); if (!want.length) return BIO;
+  for (const n of want) BIO.packs.set(n, loadPack(new URL('blds-bio-' + n + '.json', base).href));
+  if ((await Promise.all(BIO.packs.values())).some(Boolean)) { BIO.ready = true; for (const f of BIO.onReady) f(BIO); }
+  return BIO;
+}
+async function loadPack(url) {
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
     const P = await res.json();
-    const m = /^data:([^;]+);base64,(.*)$/.exec(P.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
-    const img = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4;
-    atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
-    BIO.mat = rigMaterial({ map: atlas, normals: true, land: 'tint' });
-    BIO.matSnow = rigMaterial({ map: atlas, normals: true, land: 'snow' });
-    BIO.white = P.white || [0, 0];
-    const pack = { white: BIO.white }; // (blds.js puts a plinth's plain triangles on its model's pack's white square)
-    for (const [k, d] of Object.entries(P.models)) { BIO.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack, bio: true }); BIO.keys.push(k); }
-    BIO.ready = true;
-    for (const f of BIO.onReady) f(BIO);
-  } catch (e) { BIO.failed = true; console.warn('next view: race land props not loaded, keeping the nature kit', e); }
-  return BIO;
+    // a page: its material and its white square (blds.js puts a plinth's plain triangles there)
+    const pages = (await atlasPages(P)).map(({ map, relief }, i) => ({ mat: rigMaterial({ map, relief, normals: true, solid: true, land: 'tint' }), white: P.white[i] }));
+    for (const [k, d] of Object.entries(P.models)) { BIO.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pages[d.page], bio: true }); BIO.keys.push(k); }
+    return true;
+  } catch (e) { console.warn('next view: race land props not loaded, keeping the nature kit', e); return false; }
 }
 // 'orc:tree-withered' -> its model, or null (not baked, or the pack not in yet)
 export function bioModel(k) { return BIO.ready ? BIO.models.get('bio:' + k) || null : null; }
 // every model of a land whose name starts so ('orc', 'tree-') -> names ('tree-withered', ...)
 export function bioNames(race, prefix) { const p = 'bio:' + race + ':' + prefix; return BIO.keys.filter(k => k.startsWith(p)).map(k => k.slice(race.length + 5)); }
-// its geometry (opt as blds.js bldGeometry: a house's body or roof, stretched); extra triangles go on this pack's white square
-export function bioGeometry(mdl, extra = null, opt = null) {
-  const w = BLD.white; BLD.white = BIO.white; // (blds.js without packs reads BLD.white for them)
-  try { return bldGeometry(mdl, extra, opt); } finally { BLD.white = w; }
-}
+// its geometry (opt as blds.js bldGeometry: a house's body or roof, stretched; extra: plain triangles for the page's white square)
+export const bioGeometry = (mdl, extra = null, opt = null) => bldGeometry(mdl, extra, opt);
+export const bioMaterial = (mdl) => mdl.pack.mat;

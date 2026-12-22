@@ -12,9 +12,9 @@ import * as THREE from 'three/webgpu';
 import { texture, attribute, vec3, vec4, float, mix, positionWorld, uv, Fn, step, smoothstep, sin, time, dot, normalize, cameraPosition, pow, max } from 'three/tsl';
 import { Pool, Pools, rigMaterial, seenAt, fogged } from './rig.js';
 import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cropGeometry, propGeometry, farmsteadGeometry, HOUSE, ROOFS } from './scenery.js';
-import { Kit, P, F as KF, col, rng } from './kit.js';
+import { Kit, P, F as KF, col, rng, shade } from './kit.js';
 import { BLD, natModel, bldGeometry, bldMaterial, natMaterial, snowMaterial } from './blds.js';
-import { BIO, loadBio, bioModel, bioGeometry } from './biomes.js';
+import { BIO, loadBio, bioModel, bioGeometry, bioMaterial } from './biomes.js';
 import FNL from '../vendor/FastNoiseLite.js'; // FastNoise Lite (MIT, Jordan Peck): the ground's patches, relief, crags and far hills
 
 const VH = 1.3, WATER = -1.2, WADE = 3.4, MARGIN = 130, GD = 6, PX = 1;
@@ -241,20 +241,23 @@ export function createWorld(st, ctx) {
   // each land's own TRELLIS props (biomes.js; 'orc:tree-withered' ...), once their pack is in: what stands in for the nature kit
   // (names missing from the pack are skipped, so a land keeps its tinted kit models until its own come)
   const R3 = { human: 'hum', elf: 'elf', dwarf: 'dwf', orc: 'orc' };
-  const BIO_TREE = { orc: { pine: ['tree-deadpine'], leaf: ['tree-withered', 'tree-rustleaf', 'tree-leaning', 'tree-bog', 'tree-thorn'], old: ['tree-skeleton', 'tree-leaning', 'tree-withered'] },
+  const BIO_TREE = { human: { pine: ['tree-fir', 'tree-pine'], leaf: ['tree-linden', 'tree-elm', 'tree-maple', 'tree-birch', 'tree-poplar'], old: ['tree-beech', 'tree-linden-2', 'tree-elm'] },
+    orc: { pine: ['tree-deadpine'], leaf: ['tree-withered', 'tree-rustleaf', 'tree-leaning', 'tree-bog', 'tree-thorn'], old: ['tree-skeleton', 'tree-leaning', 'tree-withered'] },
     elf: { pine: ['tree-spire'], leaf: ['tree-moonoak', 'tree-goldleaf', 'tree-twin', 'tree-weeping', 'tree-violet', 'tree-young'], old: ['tree-ancient', 'tree-moonoak', 'tree-twin'] },
     dwarf: { pine: ['tree-snowpine', 'tree-snowfirs', 'tree-snowspruce'], leaf: ['tree-snowbirch', 'tree-snowyoung', 'tree-snowpine'], old: ['tree-snowspruce', 'tree-snowbirch'] } };
-  const BIO_SHARE = { orc: 0.7, elf: 0.6, dwarf: 0.8 }; // (the rest: the kit's trees, tinted or snowed on)
-  const BIO_ROCK = { orc: ['rock-cracked', 'rock-fangs'], elf: ['rock-mossy'], dwarf: ['rock-snowboulder', 'rock-ice', 'rock-snowboulder'] };
-  const BIO_CRAG = { orc: ['rock-spire', 'rock-fangs'], dwarf: ['rock-snowcrag', 'rock-snowboulder'] };
+  const BIO_ROCK = { orc: ['rock-cracked', 'rock-fangs'], elf: ['rock-mossy', 'rock-mossy', 'all:rock-ledge'], dwarf: ['rock-snowboulder', 'rock-ice', 'rock-snowboulder'], human: ['all:rock-boulder', 'all:rock-boulders', 'all:rock-ledge'] }; // ('all:' the models every land shares)
+  const BIO_CRAG = { orc: ['rock-spire', 'rock-fangs', 'rock-cracked'], dwarf: ['rock-snowcrag', 'rock-snowboulder', 'rock-snowcrag'], elf: ['all:rock-cliff', 'all:rock-ledge', 'all:rock-peak'], human: ['all:rock-cliff', 'all:rock-peak', 'all:rock-ledge'] };
   const BIO_HOUSE = { cottage: 'house-cottage', farmhouse: 'house-hall', barn: 'house-barn', townhouse: 'house-tower' };
   const BIO_COVER = { orc: [0.55, ['grass-dry', 'bush-thorn', 'grass-dry']], elf: [0.3, ['fern', 'bush-flower']] }; // [share of patches, plants]
-  const BIO_YARD = { orc: ['totem', 'totem'], elf: ['bush-flower', 'log-mossy', 'fern'], dwarf: ['sledge', 'brazier'], human: ['haycart', 'stook', 'vines'] };
-  const bioOf = (land, names, h) => { if (!BIO.ready || !names) return null; const ok = names.map(n => R3[land] + ':' + n).filter(k => bioModel(k)); return ok.length ? ok[Math.floor(h * ok.length) % ok.length] : null; };
+  const BIO_YARD = { orc: ['totem', 'all:crates', 'totem', 'all:barrels'], elf: ['log-mossy', 'all:beehives', 'all:barrow', 'all:table'], dwarf: ['sledge', 'brazier', 'all:woodshed', 'all:barrels'], human: ['haycart', 'stook', 'vines', 'all:woodshed', 'all:barrow', 'all:table', 'all:trough', 'all:sacks', 'all:beehives', 'all:handcart'] };
+  // the map's own yard props (terrain.js: hay, barrels, a well, a cart, a stall) as real models, what suits the land
+  const YARD_AS = { hay: ['all:hay'], barrels: ['all:barrels', 'all:crates', 'all:barrels', 'all:sacks'], well: ['all:well'], cart: ['all:cart', 'all:handcart'], stall: ['all:stall', 'all:stall-2'] };
+  const YARD_LAND = { orc: { hay: ['all:crates'], stall: ['totem'], cart: ['all:handcart'] }, dwarf: { hay: ['all:woodshed', 'all:barrels'], cart: ['all:handcart', 'sledge'], stall: ['brazier'] }, elf: { hay: ['all:barrow', 'all:beehives'] } };
+  const bioOf = (land, names, h) => { if (!BIO.ready || !names) return null; const ok = names.map(n => n.includes(':') ? n : R3[land] + ':' + n).filter(k => bioModel(k)); return ok.length ? ok[Math.floor(h * ok.length) % ok.length] : null; };
   const hash01 = (n) => ((Math.imul(n | 0, 2654435761) >>> 0) / 4294967296);
   const FAR_FARM = { human: ['windmill', 'windmill-2', 'granary', 'windmill'], orc: ['house-cottage', 'house-barn', 'house-cottage'], elf: ['house-cottage', 'house-tower', 'house-hall'], dwarf: ['house-cottage', 'house-hall', 'house-barn'] }; // far farmsteads
   const farBio = {};
-  const bioPool = (k, o) => { const m = bioModel(k); return m ? pools.get('b:' + k, () => ({ geo: bioGeometry(m), mat: BIO.mat, o })) : null; };
+  const bioPool = (k, o) => { const m = bioModel(k); return m ? pools.get('b:' + k, () => ({ geo: bioGeometry(m), mat: bioMaterial(m), o })) : null; };
   // far: a point on the far hills past the lane (their height says less about how dry they are)
   function groundColor(map, x, y, h, wet, far) {
     const w = landW(map, x, y);
@@ -635,7 +638,7 @@ export function createWorld(st, ctx) {
     const map = W.map; if (!map || !map.lands || !BIO.ready) return;
     const sig = ponds.map(pv => (pv.p.dry ? 'd' : (pv.p.stage ?? 4)) + (pv.t < 1 ? 'm' : '')).join('');
     if (sig === pondDecoSig) return; pondDecoSig = sig;
-    const put = (k, x, y, h, yaw, sc) => { const m = bioModel(k); if (!m) return; const p = pondDeco[k] || (pondDeco[k] = new Pool(grp, bioGeometry(m), BIO.mat, { cap: 64, shadow: false })); if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
+    const put = (k, x, y, h, yaw, sc) => { const m = bioModel(k); if (!m) return; const p = pondDeco[k] || (pondDeco[k] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 64, shadow: false })); if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
     for (const p of Object.values(pondDeco)) { p.begin(); p.on = 1; }
     for (const pv of ponds) {
       const p = pv.p, land = landOf(map, p.x, p.y), R = rng(pv.i * 131 + 17), c = Math.cos(p.rot), sn = Math.sin(p.rot);
@@ -745,14 +748,15 @@ export function createWorld(st, ctx) {
   const treePool = (key, fn) => pools.get('t:' + key, fn);
   // once the model pack (blds.js) is in, the lane's trees are the nature kit's painted ones (nat:pine0 ...; a burnt tree that
   // falls is one of its dead trees); until then, or without it, the low-poly ones. The stump stays low-poly.
-  let treeNat = false;
+  let treeNat = false, treeStump = null;
   const natPool = (k) => { const m = natModel(k); return m ? pools.get('n:' + k, () => ({ geo: bldGeometry(m), mat: natMaterial(m) })) : null; }; // (tint + snow per tree: its land)
   BIO.onReady.push(() => { if (W.map && W.map.lands) { buildTrees(W.map); treeActive = true; buildHouses(W.map); buildStatic(W.map); pondDecoSig = ''; if (W.decorK >= 0) { buildDecor(W.map, W.decorK); buildCover(W.map, W.decorK); } } });
   BLD.onReady.push(() => { treeActive = true; if (W.map) { buildHouses(W.map); buildStatic(W.map); if (W.decorK >= 0) { buildDecor(W.map, W.decorK); buildCover(W.map, W.decorK); } } });
   function buildTrees(map) {
+    pools.begin(); pools.end(); // (the last match's lands: their trees are not among this one's, so nothing else would empty them)
     trees = map.trees.map(t => {
       const land = landOf(map, t.x, t.y), h = hash01(t.id), lk = treeLook(land, h, t.id);
-      const bio = BIO_TREE[land] && hash01(t.id * 7 + 1) < BIO_SHARE[land] ? bioOf(land, BIO_TREE[land][t.kind], hash01(t.id * 13 + 5)) : null; // (its land's own tree)
+      const bio = BIO_TREE[land] ? bioOf(land, BIO_TREE[land][t.kind], hash01(t.id * 13 + 5)) : null; // (its land's own tree)
       return bio ? { t, v: (t.id * 7 + 3) % TREE_V[t.kind] || 0, fall: 0, bio: 'bio:' + bio, tint: TINT1, mode: 0, snow: 0 } : { t, v: (t.id * 7 + 3) % TREE_V[t.kind] || 0, fall: 0, m: lk.m, tint: lk.tint, mode: lk.mode, snow: lk.snow };
     });
     treeActive = true;
@@ -768,7 +772,11 @@ export function createWorld(st, ctx) {
       P_[k + v] = treePool(k + v, () => treeGeometry(k, v)); P_[k + v + 'b'] = treePool(k + v + 'b', () => treeGeometry(k, v, { burnt: true }));
     }
     if (nat) for (const tv of trees) if (tv.bio && !P_[tv.bio]) { const bp = bioPool(tv.bio.slice(4)); if (bp) P_[tv.bio] = bp; }
-    const stump = treePool('stump', () => treeGeometry('stump', 0));
+    // burnt trees left standing, and stumps: the props' own once they are in (b: 'burnt' already comes charred, so less soot on it)
+    const bs = nat && BIO.ready ? ['all:tree-burnt', 'all:tree-dead'].map(k => bioPool(k)).filter(Boolean) : []; bs.forEach((p, i) => { P_['snag' + i] = p; });
+    const snag = (t, v) => bs.length ? 'snag' + (t.id % bs.length) : t.kind + v + 'b', soot = (t) => bs.length ? (t.id % bs.length ? 0.7 : 0.3) : nat ? 0.62 : 0.9;
+    const stump = (nat && BIO.ready && bioPool('all:stump')) || treePool('stump', () => treeGeometry('stump', 0));
+    if (stump !== treeStump) { if (treeStump) { treeStump.begin(); treeStump.end(); } treeStump = stump; }
     for (const k in P_) P_[k].begin(); stump.begin();
     snags = [];
     for (const tv of trees) {
@@ -777,12 +785,12 @@ export function createWorld(st, ctx) {
         let ch = tv.sc || 0; if (t.fire != null) { ch = Math.max(ch, Math.min(0.8, (now - t.fire) / BURN_T)); active = true; }
         P_[pk].put(x, y, z, t.rot || 0, t.s, 0, md, sn, tn[0], tn[1], tn[2], 0, 0, 0, ch, 1e5);
       } else if (t.how === 'burn' && !tv.top) { // burnt out: a charred dead tree left standing (until a blast or a vehicle knocks it down)
-        P_[t.kind + tv.v + 'b'].put(x, y, z, t.rot || 0, t.s * (nat ? 0.92 : 1), 0, 0, 0, 1, 1, 1, 0, 0, 0, nat ? 0.62 : 0.9, 1e5);
+        P_[snag(t, tv.v)].put(x, y, z, t.rot || 0, t.s * (nat ? 0.92 : 1), 0, 0, 0, 1, 1, 1, 0, 0, 0, soot(t), 1e5);
         snags.push(tv);
       } else {
         const t0 = tv.top ? tv.top.t : (t.downT || 0), fa = tv.top ? tv.top.a : (t.fallA || 0), u = clamp((now - t0) / (tv.top ? 1.4 : 1.1), 0, 1); if (u < 1) active = true;
         const burnt = t.how === 'burn', fall = u * u;
-        (burnt ? P_[t.kind + tv.v + 'b'] : P_[pk]).put(x, y + (t.how === 'crush' ? -0.6 : 0), z, Math.PI / 2 - fa, t.s * (t.how === 'crush' ? 0.9 : burnt && nat ? 0.92 : 1), 0, burnt ? 0 : md, burnt ? 0 : sn, burnt ? 1 : tn[0], burnt ? 1 : tn[1], burnt ? 1 : tn[2], 0, 0, fall, burnt ? (nat ? 0.62 : 0.9) : t.how === 'blast' ? Math.max(0.35, tv.sc || 0) : Math.max(0.1, tv.sc || 0), 1e5);
+        (burnt ? P_[snag(t, tv.v)] : P_[pk]).put(x, y + (t.how === 'crush' ? -0.6 : 0), z, Math.PI / 2 - fa, t.s * (t.how === 'crush' ? 0.9 : burnt && nat ? 0.92 : 1), 0, burnt ? 0 : md, burnt ? 0 : sn, burnt ? 1 : tn[0], burnt ? 1 : tn[1], burnt ? 1 : tn[2], 0, 0, fall, burnt ? soot(t) : t.how === 'blast' ? Math.max(0.35, tv.sc || 0) : Math.max(0.1, tv.sc || 0), 1e5);
         if (t.how !== 'crush') stump.put(x, y, z, t.rot || 0, t.s, 0, 0, 0, 1, 1, 1, 0, 0, 0, burnt ? 0.8 : 0, 1e5);
       }
     }
@@ -843,11 +851,22 @@ export function createWorld(st, ctx) {
     if (hv.land !== 'human') { const bk = bioOf(hv.land, [BIO_HOUSE[hv.h.style] || 'house-cottage'], 0), bm = bk && bioModel(bk); if (bm && bm.d.split != null) return { mdl: bm, tgt: st[1], bio: true }; } // (its race's own house)
     const mdl = natModel(st[0]); return mdl && mdl.d.split != null ? { mdl, tgt: st[1] } : null;
   }
+  // the plinth: courses of cut stone round a mortar core, the top course wide enough to show as flagstones round the walls
+  function stonePlinth(kp, w, h, d, y, c) {
+    const n = Math.max(1, Math.round(h / 2.1)), rh = h / n, out = 0.3; kp.box(w, h - 0.12, d, 0, y, 0, shade(c, 0.6));
+    for (let r = 0; r < n; r++) for (const [L, D, ry] of [[w, d, 0], [w, d, Math.PI], [d, w, Math.PI / 2], [d, w, -Math.PI / 2]]) {
+      const m = Math.max(2, Math.round(L / 4)), bw = L / m, deep = r === n - 1 ? 2.6 : 0.8, off = r % 2 ? 0.5 : 0;
+      for (let i = -off; i < m; i++) {
+        const a = Math.max(i, 0) * bw, b = Math.min(i + 1, m) * bw; if (b - a < 0.6) continue;
+        kp.push().rot(0, ry, 0).box(b - a - 0.22, rh - 0.18, deep, (a + b) / 2 - L / 2, y + r * rh + 0.09, D / 2 + out - deep / 2, shade(c, kp.r(0.84, 1.12))).pop();
+      }
+    }
+  }
   function rtsHouse(hv, hm, k) {
     const h = hv.h, d = hm.mdl.d, s = Math.min(h.w / d.size[0], h.d / d.size[1]) * 1.04;
     const sx = Math.min(h.w / d.size[0] * 1.04, s * 1.22), sz = Math.min(h.d / d.size[1] * 1.04, s * 1.22), sy = Math.max(s, Math.min(hm.tgt / d.top, s * 1.3)), sc = [sx, sy, sz];
     const W2 = d.size[0] * sx / 2, D2 = d.size[1] * sz / 2, kp = new Kit(h.id * 7 + 3);
-    kp.box(W2 * 1.8, hv.fd + 0.6, D2 * 1.8, 0, -hv.fd, 0, HOUSE[h.style] ? HOUSE[h.style].sill : '#9c927f');
+    stonePlinth(kp, W2 * 1.8, hv.fd + 0.6, D2 * 1.8, -hv.fd, HOUSE[h.style] ? HOUSE[h.style].sill : '#9c927f');
     const G = hm.bio ? bioGeometry : bldGeometry, geo = G(hm.mdl, kp.geometry(), { part: 'b', scale: sc }), roof = k < 2 ? G(hm.mdl, null, { part: 'r', scale: sc }) : null, top = d.top * sy;
     return { geo, roof, top, rts: true, fire: [[0, top * 0.55, 0], [W2 * 0.5, top * 0.45, D2 * 0.3], [-W2 * 0.45, top * 0.5, -D2 * 0.25]] };
   }
@@ -858,7 +877,7 @@ export function createWorld(st, ctx) {
       if (hm) {
         if (!hv.models[k]) hv.models[k] = rtsHouse(hv, hm, k);
         const geo = part === 'r' ? hv.models[k].roof : hv.models[k].geo; if (!geo) return null;
-        hv.pools[key] = new Pool(grp, geo, hm.bio ? BIO.mat : hv.snow ? snowMaterial(hm.mdl) : bldMaterial(hm.mdl), { cap: 1 }); // (snow on the roofs in the dwarves' highlands)
+        hv.pools[key] = new Pool(grp, geo, hm.bio ? bioMaterial(hm.mdl) : hv.snow ? snowMaterial(hm.mdl) : bldMaterial(hm.mdl), { cap: 1 }); // (snow on the roofs in the dwarves' highlands)
         return hv.pools[key];
       }
       if (!hv.models[k]) hv.models[k] = houseGeometry(hv.h, k, hv.fd);
@@ -956,7 +975,7 @@ export function createWorld(st, ctx) {
     for (const p of rockP) p.begin(); for (const p of Object.values(rockP.bio)) p.begin();
     map.rocks.forEach((r, i) => {
       const land = landOf(map, r.x, r.y), bk = bioOf(land, BIO_ROCK[land], hash01(i * 31 + 7)); // (its land's own boulders: red and cracked, mossy, snowed on)
-      if (bk && !rockP.bio[bk]) { const m = bioModel(bk); rockP.bio[bk] = new Pool(grp, bioGeometry(m), BIO.mat, { cap: 32 }); rockP.bio[bk].begin(); }
+      if (bk && !rockP.bio[bk]) { const m = bioModel(bk); rockP.bio[bk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 32 }); rockP.bio[bk].begin(); }
       const rl = bk ? AS_IS : ROCK_LOOK[land], tn = rl.tint, rp = (v) => bk ? rockP.bio[bk] : rockP[v % 4]; // (red in the badlands, snowed on in the highlands)
       if (!r.broken) { rp(r.kind | 0).put(X(r.x), hS(r.x, r.y) - r.r * 0.15, Z(r.y), r.rot % 6.283, r.r * 1.05, 0, rl.mode, rl.snow, tn[0], tn[1], tn[2], 0, 0, 0, 0, 1e5); return; }
       const RB = rng(i * 977 + 13);
@@ -1005,8 +1024,8 @@ export function createWorld(st, ctx) {
       for (let i = 0; i < n; i++) {
         const x = m.bx0 + R() * (m.bx1 - m.bx0), y = m.by0 + R() * (m.by1 - m.by0), q = TR.mtnQ(m, x, y); if (q > 1.05 || q < 0.15) continue;
         const s = (q > 0.8 ? 5 + R() * 6 : 8 + R() * 10) * (0.7 + 0.5 * (1 - q));
-        const bk = (mland === 'orc' ? i % 3 === 0 : i % 3 !== 2) && bioOf(mland, BIO_CRAG[mland], hash01(m.id * 977 + i)); // (its land's own crags: one in three red spires or fangs, two in three snowed-in tors)
-        if (bk) { const bp = bioCrags[bk] || (bioCrags[bk] = new Pool(grp, bioGeometry(bioModel(bk)), BIO.mat, { cap: 64 })); if (!bp.n) bp.begin(); bp.put(X(x), hS(x, y) - s * 0.3, Z(y), R() * 6.283, s * 0.95, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); cragN++; continue; }
+        const bk = bioOf(mland, BIO_CRAG[mland], hash01(m.id * 977 + i)); // (its land's own crags: red spires and fangs, snowed-in tors)
+        if (bk) { const bp = bioCrags[bk] || (bioCrags[bk] = new Pool(grp, bioGeometry(bioModel(bk)), bioMaterial(bioModel(bk)), { cap: 64 })); if (!bp.n) bp.begin(); bp.put(X(x), hS(x, y) - s * 0.3, Z(y), R() * 6.283, s * 0.95, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); cragN++; continue; }
         crags[i % 3].put(X(x), hS(x, y) - s * 0.35, Z(y), R() * 6.283, s * cragK, 0, ml.mode, ml.snow, mt[0], mt[1], mt[2], 0, 0, 0, 0, 1e5); cragN++;
       }
     }
@@ -1021,7 +1040,7 @@ export function createWorld(st, ctx) {
       const bioR = {};
       for (const r of map.ruins) {
         const land = landOf(map, r.x, r.y), bk = land !== 'human' && bioOf(land, ['ruin'], 0); // (an orc, elf or dwarf ruin in its land)
-        if (bk) { const m = bioModel(bk), bp = bioR[bk] || (bioR[bk] = new Pool(grp, bioGeometry(m), BIO.mat, { cap: 16 })); if (!bp.n) bp.begin(); bp.put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / m.d.size[0], r.d / m.d.size[1]) * 1.1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); continue; }
+        if (bk) { const m = bioModel(bk), bp = bioR[bk] || (bioR[bk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 16 })); if (!bp.n) bp.begin(); bp.put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / m.d.size[0], r.d / m.d.size[1]) * 1.1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); continue; }
         rp[r.style === 'tower' ? 1 : 0].put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / 48, r.d / 32), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
       }
       for (const p of rp) { p.end(); staticPool.push(p); }
@@ -1048,8 +1067,8 @@ export function createWorld(st, ctx) {
           let clear = TR.typeAt(map, x, y) === TR.OPEN; // (its whole footprint on open ground, not across a road's edge, a field or the next house)
           for (let q = 0; q < 4 && clear; q++) clear = TR.typeAt(map, x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85) === TR.OPEN && !inFarm(x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85);
           if (!clear) continue;
-          const p = yp[bk] || (yp[bk] = new Pool(grp, bioGeometry(bm), BIO.mat, { cap: 32 })); if (!p.n) p.begin();
-          p.put(X(x), hS(x, y) - 0.1, Z(y), rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+          const p = yp[bk] || (yp[bk] = new Pool(grp, bioGeometry(bm), bioMaterial(bm), { cap: 32 })); if (!p.n) p.begin();
+          p.put(X(x), hS(x, y) - 0.1, Z(y), rot, sc, 0, 0, land === 'dwarf' && bk.startsWith('all:') ? 0.8 : 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // (snowed on in the highlands)
         }
       }
       // hedgerows along one or both long sides of the crop fields in Humanity's farmland
@@ -1066,7 +1085,7 @@ export function createWorld(st, ctx) {
           for (let j = 0; j < n; j++) {
             const lx = n === 1 ? 0 : -f.w / 2 + seg / 2 + j * (f.w - seg) / (n - 1), x = f.x + lx * c - ly * sn, y = f.y + lx * sn + ly * c;
             if (TR.typeAt(map, x, y) !== TR.OPEN) continue;
-            const p = yp['hum:hedge'] || (yp['hum:hedge'] = new Pool(grp, bioGeometry(hm), BIO.mat, { cap: 64 })); if (!p.n) p.begin();
+            const p = yp['hum:hedge'] || (yp['hum:hedge'] = new Pool(grp, bioGeometry(hm), bioMaterial(hm), { cap: 64 })); if (!p.n) p.begin();
             p.put(X(x), hS(x, y) - 0.2, Z(y), -f.rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
           }
         }
@@ -1075,7 +1094,11 @@ export function createWorld(st, ctx) {
     }
     // yard props
     const propP = {};
-    for (const pr of map.props) { const p = propP[pr.kind] || (propP[pr.kind] = new Pool(grp, propGeometry(pr.kind), still, { cap: 16 })); p.put(X(pr.x), hS(pr.x, pr.y), Z(pr.y), -pr.rot, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); }
+    for (const [i, pr] of map.props.entries()) {
+      const land = map.lands ? landOf(map, pr.x, pr.y) : 'human', bk = map.lands && bioOf(land, (YARD_LAND[land] || {})[pr.kind] || YARD_AS[pr.kind], hash01(i * 53 + map.seed));
+      if (bk) { const bm = bioModel(bk), p = propP[bk] || (propP[bk] = new Pool(grp, bioGeometry(bm), bioMaterial(bm), { cap: 32 })); p.put(X(pr.x), hS(pr.x, pr.y) - 0.1, Z(pr.y), -pr.rot, 1, 0, 0, land === 'dwarf' && bk.startsWith('all:') ? 0.8 : 0, 1, 1, 1, 0, 0, 0, 0, 1e5); continue; }
+      const p = propP[pr.kind] || (propP[pr.kind] = new Pool(grp, propGeometry(pr.kind), still, { cap: 16 })); p.put(X(pr.x), hS(pr.x, pr.y), Z(pr.y), -pr.rot, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+    }
     for (const p of Object.values(propP)) { p.end(); staticPool.push(p); }
   }
 
@@ -1129,7 +1152,7 @@ export function createWorld(st, ctx) {
     for (const c of cover) {
       if (c.gone) continue;
       let p = coverPools[c.kind];
-      if (!p) { const bio = c.kind.startsWith('bio:'), m = bio ? bioModel(c.kind.slice(4)) : natModel(c.kind); if (!m) continue; p = coverPools[c.kind] = new Pool(grp, bio ? bioGeometry(m) : bldGeometry(m), bio ? BIO.mat : natMaterial(m), { cap: 256, shadow: false }); p.begin(); }
+      if (!p) { const bio = c.kind.startsWith('bio:'), m = bio ? bioModel(c.kind.slice(4)) : natModel(c.kind); if (!m) continue; p = coverPools[c.kind] = new Pool(grp, bio ? bioGeometry(m) : bldGeometry(m), bio ? bioMaterial(m) : natMaterial(m), { cap: 256, shadow: false }); p.begin(); }
       const tn = c.tint || TINT1; p.put(X(c.x), hS(c.x, c.y) - 0.15, Z(c.y), c.rot, c.s, 0, c.mode || 0, c.snow || 0, tn[0], tn[1], tn[2], 0, 0, 0, c.ch, 1e5);
     }
     for (const p of Object.values(coverPools)) p.end();
@@ -1166,7 +1189,7 @@ export function createWorld(st, ctx) {
       const x = x0 + R() * (x1 - x0), y = y0 + R() * (y1 - y0); if (decorForest(x, y) > 0.05 || (x > -80 && x < S.W + 80 && y > -MARGIN - 60 && y < S.H + MARGIN + 60)) continue;
       const h = farH(map, x, y), lr = map.lands ? landOf(map, x, y) : 'human';
       const fk = BIO.ready && map.lands && R() < (lr === 'human' ? 0.12 : lr === 'elf' ? 0.12 : 0.1) ? bioOf(lr, FAR_FARM[lr], R()) : null; // (its land's own: a windmill or granary, an orc hut, a dwarf hall)
-      if (fk) { const m = bioModel(fk), p = farBio[fk] || (farBio[fk] = new Pool(grp, bioGeometry(m), BIO.mat, { cap: 96 })); if (!p.n) p.begin(); p.put(X(x), h - 1, Z(y), R() * 6.283, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); }
+      if (fk) { const m = bioModel(fk), p = farBio[fk] || (farBio[fk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 96 })); if (!p.n) p.begin(); p.put(X(x), h - 1, Z(y), R() * 6.283, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); }
       else if (R() < 0.35 && (lr === 'human' || lr === 'elf')) decorPools[8 + ((R() * 3) | 0)].put(X(x), h - 1, Z(y), R() * 6.283, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
       else decorPools[11].put(X(x), h - 2, Z(y), R() * 6.283, 6 + R() * 10, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
     }
@@ -1185,7 +1208,7 @@ export function createWorld(st, ctx) {
     setSeen(f) { seenFn = f; },
     build(s) {
       const map = s.map || emptyMap(); W.map = map; W.real = s.map; W.game = s; W.marks = []; craters = 0; clods = []; clodDirty = true;
-      if (map.lands && !BIO.ready && !BIO.failed && !BIO.loading) { BIO.loading = true; loadBio(new URL('../assets/next/blds-bio.json', import.meta.url).href); } // (the race lands' props)
+      if (map.lands) loadBio(new URL('../assets/next/', import.meta.url).href, map.lands.map(l => R3[l]).filter(Boolean)); // (the race lands' props)
       for (const p of map.ponds) delete p._lvl;
       W.ages = [1, 1];
       buildHeights(map);

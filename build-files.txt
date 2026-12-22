@@ -10,6 +10,7 @@ ui.js
 next/audio.js
 next/music.js
 net.js
+next/atlas.js
 next/biomes.js
 next/blds.js
 next/buildings.js
@@ -23,7 +24,9 @@ next/sfx.js
 next/ships.js
 next/skins.js
 next/stage.js
+next/toon.js
 next/units.js
+next/veil.js
 next/view.js
 next/world.js
 vendor/FastNoiseLite.js
@@ -34,6 +37,7 @@ assets/next/blds-a1-dwf.json
 assets/next/blds-a1-elf.json
 assets/next/blds-a1-hq.json
 assets/next/blds-a1-sea.json
+assets/next/blds-a1-works.json
 assets/next/blds-a2-all.json
 assets/next/blds-a2-dwf.json
 assets/next/blds-a2-elf.json
@@ -41,6 +45,7 @@ assets/next/blds-a2-hq.json
 assets/next/blds-a2-hum.json
 assets/next/blds-a2-orc.json
 assets/next/blds-a2-sea.json
+assets/next/blds-a2-works.json
 assets/next/blds-a3-all.json
 assets/next/blds-a3-dwf.json
 assets/next/blds-a3-elf.json
@@ -48,6 +53,7 @@ assets/next/blds-a3-hq.json
 assets/next/blds-a3-hum.json
 assets/next/blds-a3-orc.json
 assets/next/blds-a3-sea.json
+assets/next/blds-a3-works.json
 assets/next/blds-a4-all.json
 assets/next/blds-a4-dwf.json
 assets/next/blds-a4-elf.json
@@ -55,6 +61,7 @@ assets/next/blds-a4-hq.json
 assets/next/blds-a4-hum.json
 assets/next/blds-a4-orc.json
 assets/next/blds-a4-sea.json
+assets/next/blds-a4-works.json
 assets/next/blds-a5-all.json
 assets/next/blds-a5-dwf.json
 assets/next/blds-a5-elf.json
@@ -62,9 +69,15 @@ assets/next/blds-a5-hq.json
 assets/next/blds-a5-hum.json
 assets/next/blds-a5-orc.json
 assets/next/blds-a5-sea.json
-assets/next/blds-bio.json
+assets/next/blds-a5-works.json
+assets/next/blds-bio-all.json
+assets/next/blds-bio-dwf.json
+assets/next/blds-bio-elf.json
+assets/next/blds-bio-hum.json
+assets/next/blds-bio-orc.json
 assets/next/blds-index.json
 assets/next/blds.json
+assets/next/fx.json
 assets/next/machines-a2.json
 assets/next/machines-a3.json
 assets/next/machines-a4.json

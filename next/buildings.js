@@ -248,7 +248,19 @@ function econ(k, s, d, key) {
 }
 // support (doctrines) and faith
 const FAITH_SIZE = { temple: 0.8, abbey: 0.95, church: 1.0, cathedral: 1.15, basilica: 1.3 };
-const NAVY_KEYS = new Set(['harborguild', 'admiralty', 'navaloffice', 'fleetcommand', 'fleetreliquary']); // sim NAVY_B
+// a signal mast with its yard and pennants, foot at (x, y, z); an anchor on a plinth, broad side to the front
+function mast(k, A, x, y, z, h = 17) {
+  const c = A >= 3 ? P.steel : P.timberD, f = A >= 3 ? ME : 0, b = y + h - 4.5;
+  k.beam([x, y, z], [x, y + h, z], 0.5, c, f); k.beam([x, b, z - 5], [x, b, z + 5], 0.32, c, f);
+  hangBanner(k, x, b - 0.2, z - 3.6, 3.4, 1.6); hangBanner(k, x, b - 0.2, z + 3.6, 3.4, 1.6); flag(k, x, y + h, z, 3, 3.6);
+}
+function anchor(k, A, x, z, base) { // shank, stock, ring, arms and flukes
+  const c = A === 5 ? P.brass : P.ironD;
+  k.box(2.6, 0.8, 4.2, x, 0, z, base); k.beam([x, 0.8, z], [x, 8.4, z], 0.42, c, ME); k.box(0.5, 0.5, 4.6, x, 7.2, z, P.timberD);
+  k.torus(0.9, 0.22, x, 9.2, z, c, 8, ME, { rz: PI / 2 });
+  for (const b of [-1, 1]) { k.beam([x, 1.6, z], [x, 3.6, z + b * 2.8], 0.36, c, ME); k.cone(0.5, 1.3, x, 3.4, z + b * 2.9, c, 4, ME, { rx: -b * 0.5 }); }
+}
+export const NAVY_KEYS = new Set(['harborguild', 'admiralty', 'navaloffice', 'fleetcommand', 'fleetreliquary']); // sim NAVY_B
 function church(k, s, size) {
   const A = s.age, sz = size;
   if (A === 1) { // a small stone temple: columns round a fire
@@ -273,14 +285,10 @@ function support(k, s, d, key) {
     crates(k, -12, 10, 3, A >= 3 ? P.olive : P.plank); return;
   }
   if (NAVY_KEYS.has(key)) { // the ships' support building: an office with a signal mast and pennants, and an anchor by its door
-    const top = hall(k, s, 22, 15, A === 5 ? 11 : 9, {}), sp = A >= 3 ? P.steel : P.timberD, mx = -7, mz = -3;
-    k.beam([mx, top, mz], [mx, top + 17, mz], 0.5, sp, A >= 3 ? ME : 0); k.beam([mx, top + 12.5, mz - 5], [mx, top + 12.5, mz + 5], 0.32, sp, A >= 3 ? ME : 0); // mast and yard
-    hangBanner(k, mx, top + 12.3, mz - 3.6, 3.4, 1.6); hangBanner(k, mx, top + 12.3, mz + 3.6, 3.4, 1.6); flag(k, mx, top + 17, mz, 3, 3.6); // signal pennants
+    const top = hall(k, s, 22, 15, A === 5 ? 11 : 9, {}), mx = -7, mz = -3;
+    mast(k, A, mx, top, mz);
     if (A === 3) antenna(k, mx + 4, mz + 4, 9, top); else if (A === 4) dish(k, mx + 6, top, mz + 5, 2.6, 1); else if (A === 5) { brazier(k, 13.5, -6, 0, s); skull(k, 12.2, top - 2, 0, 1.2); }
-    const ax = 13.6, az = 5.4, ac = A === 5 ? P.brass : P.ironD; // the anchor: shank, stock, ring, arms and flukes, broad side to the front
-    k.box(2.6, 0.8, 4.2, ax, 0, az, s.base); k.beam([ax, 0.8, az], [ax, 8.4, az], 0.42, ac, ME); k.box(0.5, 0.5, 4.6, ax, 7.2, az, P.timberD);
-    k.torus(0.9, 0.22, ax, 9.2, az, ac, 8, ME, { rz: PI / 2 });
-    for (const b of [-1, 1]) { k.beam([ax, 1.6, az], [ax, 3.6, az + b * 2.8], 0.36, ac, ME); k.cone(0.5, 1.3, ax, 3.4, az + b * 2.9, ac, 4, ME, { rx: -b * 0.5 }); }
+    anchor(k, A, 13.6, 5.4, s.base);
     if (A <= 2) { k.cyl(0.7, 0.7, 2, 11, 0, -6.5, P.timberD, 6); k.torus(0.9, 0.3, 11, 2.2, -6.5, P.rope, 8); } else crates(k, 9, -9, 2, A >= 3 ? P.olive : P.plank); // a bollard with rope, or stores
     return;
   }
@@ -485,6 +493,8 @@ export function ballistaGeometry(at) {
   return k.geometry();
 }
 export function bannerGeometry(spots) { const k = new Kit(11); for (const [x, z, h] of spots) flag(k, x, 0, z, h || 13, 5.5); return k.geometry(); }
+// what tells the ships' support building from the shore building whose model it stands in (blds.js NAVY_HALL)
+export function navyGeometry(age) { const k = new Kit(12); mast(k, age, -15, 0, 14, 36); anchor(k, age, 18, 13, (AGE_STYLE[age] || AGE_STYLE[1]).base); return k.geometry(); }
 export function rubbleGeometry(age, big) {
   const s = AGE_STYLE[age] || AGE_STYLE[1], k = new Kit(hash('rubble' + age + big)), n = big ? 40 : 18, R = big ? 26 : 15;
   k.cyl(R, R * 0.7, 2.2, 0, 0, 0, shade(s.stoneD, 0.8), 9);

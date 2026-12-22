@@ -8,6 +8,7 @@
 // ship and race it has no model for, the view keeps the low-poly ship (naval.js).
 import * as THREE from 'three/webgpu';
 import { rigMaterial } from './rig.js';
+import { atlasPages } from './atlas.js';
 
 const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
@@ -26,13 +27,10 @@ async function loadPack(age) {
     const res = await fetch(new URL('../assets/next/ships-a' + age + '.json', import.meta.url).href);
     if (!res.ok) throw new Error(res.status);
     const J = await res.json();
-    const m = /^data:([^;]+);base64,(.*)$/.exec(J.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
-    // premultiplyAlpha none: the atlas's alpha marks the team paint, its colour must come through as painted
-    const img = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; atlas.premultiplyAlpha = false;
-    atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
-    P.mat = rigMaterial({ map: atlas, normals: true });
-    for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: d.id || k, d, posQ: J.posQ, mat: P.mat, geo: new Map() });
+    // one atlas, or (an Age whose sharper textures need more room) several pages, each model naming its page
+    const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, plates: true }));
+    P.mat = mats[0];
+    for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: d.id || k, d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
     P.state = 'ready';
   } catch (e) { P.state = 'failed'; if (String(e.message) !== '404') console.warn('next view: ship models of Age ' + age + ' not loaded, keeping the low-poly ships', e); }
 }
@@ -47,15 +45,15 @@ export function shipModel(age, race, key) {
 }
 
 // the mesh, scaled to `len` (the low-poly hull's length): int16 positions, int8 normals, uint16 uvs, rgba8 colours (alpha =
-// flags), indices. Every vertex still (rig code 0).
-export function shipGeometry(mdl, len) {
-  const k = Math.round(len * 100) / 100;
+// flags), indices. Every vertex still (rig code 0). at: moved there (a ship moored at its yard's pier)
+export function shipGeometry(mdl, len, at = null) {
+  const k = Math.round(len * 100) / 100 + (at ? '@' + at : '');
   if (mdl.geo.has(k)) return mdl.geo.get(k);
   const u8 = unb64(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
   const sc = len / Math.max(1e-3, mdl.d.size[0]);
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), vc = new Float32Array(nv * 4);
-  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q * sc; o += 6; }
+  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q * sc + (at ? at[c] : 0); o += 6; }
   for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) nor[i * 3 + c] = dv.getInt8(o + c) / 127; o += 3; }
   for (let i = 0; i < nv; i++) { uvs[i * 2] = dv.getUint16(o, true) / 65535; uvs[i * 2 + 1] = dv.getUint16(o + 2, true) / 65535; o += 4; }
   for (let i = 0; i < nv; i++, o += 4) { for (let c = 0; c < 3; c++) vc[i * 4 + c] = lin[u8[o + c]]; vc[i * 4 + 3] = u8[o + 3]; }

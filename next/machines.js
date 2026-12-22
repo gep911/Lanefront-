@@ -14,6 +14,7 @@
 // view keeps the low-poly one (units.js).
 import * as THREE from 'three/webgpu';
 import { rigMaterial, Pools } from './rig.js';
+import { atlasPages } from './atlas.js';
 
 export const MACH = { packs: new Map(), models: new Map() };
 const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
@@ -29,13 +30,10 @@ async function loadPack(age, url) {
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
     const P = await res.json();
-    const m = /^data:([^;]+);base64,(.*)$/.exec(P.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
-    // premultiplyAlpha none: the atlas's alpha marks the team colour, its colour must come through as painted
-    const img = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; atlas.premultiplyAlpha = false;
-    atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
-    pk.mat = rigMaterial({ map: atlas, normals: true, legs: true });
-    for (const [k, d] of Object.entries(P.models)) MACH.models.set(k, { key: k, d, pk, posQ: P.posQ, geo: null, far: null });
+    // the atlas: one page, or (an Age whose sharper textures need more room) several, each model naming its near and far copy's page
+    const mats = (await atlasPages(P)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, legs: true, solid: true, plates: true }));
+    pk.mat = mats[0]; pk.mats = mats;
+    for (const [k, d] of Object.entries(P.models)) MACH.models.set(k, { key: k, d, pk, posQ: P.posQ, geo: null, far: null, mat: mats[d.page || 0] || mats[0], farMat: mats[d.farpage || 0] || mats[0] });
     pk.ready = true;
   } catch (e) { pk.failed = true; console.warn('next view: machine models for Age ' + age + ' not loaded, keeping the low-poly ones', e); }
 }
@@ -86,7 +84,7 @@ export function createMachines(scene, ctx) {
     if (!pk.ready) return null;
     return MACH.models.get(u.key) || (d.base && MACH.models.get(d.base)) || null;
   }
-  const poolOf = (mdl, far) => pools.get((far ? 'mf:' : 'm:') + mdl.key, () => ({ geo: far ? (mdl.far || (mdl.far = geometry(mdl, true))) : (mdl.geo || (mdl.geo = geometry(mdl, false))), mat: mdl.pk.mat }));
+  const poolOf = (mdl, far) => pools.get((far ? 'mf:' : 'm:') + mdl.key, () => ({ geo: far ? (mdl.far || (mdl.far = geometry(mdl, true))) : (mdl.geo || (mdl.geo = geometry(mdl, false))), mat: far ? mdl.farMat || mdl.pk.mat : mdl.mat || mdl.pk.mat }));
   // a point of the model (sim px, model space) in the world, for a copy at x, y, z turned yaw, scaled s (rig.js rotY)
   const at = (p, x, y, z, yaw, s) => { const c = Math.cos(yaw), n = Math.sin(yaw); return [x + (p[0] * c + p[2] * n) * s, y + p[1] * s, z + (p[2] * c - p[0] * n) * s]; };
   const rnd = (a, b) => a + Math.random() * (b - a);

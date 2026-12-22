@@ -6,7 +6,7 @@
 // (the enemy). It draws with the same instanced material as the low-poly buildings (rig.js rigMaterial, with the atlas), so the
 // build cut, the fall, the char and the team colour work the same; the vertex flags say which parts take the team colour
 // (the RTS pack's roofs and flags; on the orc set, the red cloth in its texture). Until the pack has loaded, or for any building
-// it has no model for (walls, mines, the towers that turn a gun), the view keeps the low-poly model (buildings.js).
+// it has no model for, the view keeps the low-poly model (buildings.js).
 //
 // Ages 2-5: TRELLIS.2 models (made on GEP's PC from painted reference pictures; tools/next-blds/trellis-clean.py cuts them to
 // game size), one pack per Age and race (assets/next/blds-a2-hum.json ... and blds-a2-all.json for the shared buildings and the
@@ -14,19 +14,12 @@
 // time a building needs one of its models, and until it is in, that building keeps its low-poly model.
 import * as THREE from 'three/webgpu';
 import { rigMaterial } from './rig.js';
+import { atlasPage, atlasPages } from './atlas.js';
 
 export const BLD = { ready: false, failed: false, models: new Map(), mat: null, matSmooth: null, matLeaf: null, onReady: [], index: new Map(), packs: new Map(), url: null };
 const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 
-async function atlasTexture(P) {
-  const m = /^data:([^;]+);base64,(.*)$/.exec(P.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
-  // premultiplyAlpha none: the atlas's alpha marks team cloth, its colour must come through as painted
-  const img = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-  const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 4; atlas.premultiplyAlpha = false;
-  atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
-  return atlas;
-}
 export async function loadBlds(url) {
   BLD.url = url;
   // the Ages 2-5 packs' index (none yet: those Ages keep their low-poly buildings)
@@ -34,16 +27,23 @@ export async function loadBlds(url) {
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
     const P = await res.json();
-    const atlas = await atlasTexture(P);
+    const painting = P.kit && atlasPages(P.kit); // (all the pages at once)
+    const atlas = await atlasPage(P.atlas, { fixed: true }); // (its leaf cards count on the page's size)
     BLD.mat = rigMaterial({ map: atlas, grain: 0.2 });         // flat-coloured models: faceted, like the low-poly ones, with a faint mottle
-    BLD.matSmooth = rigMaterial({ map: atlas, normals: true }); // painted models: their own smooth normals
+    BLD.matSmooth = rigMaterial({ map: atlas, normals: true, painted: true }); // painted models: their own smooth normals
     BLD.matLeaf = rigMaterial({ map: atlas, normals: true, leafMip: Math.max(P.aw || 4096, P.ah || 4096) }); // trees: leaf cards that stay full far off
     BLD.white = P.white || [0, 0];
     // the same three for scenery in a race's land (rig.js o.land): tinted by the instance colour, snow by its act; houses keep
     // their roof (team) colour and only take the snow
     BLD.land = { mat: rigMaterial({ map: atlas, grain: 0.2, land: 'tint' }), matSmooth: rigMaterial({ map: atlas, normals: true, land: 'tint' }), matLeaf: rigMaterial({ map: atlas, normals: true, leafMip: Math.max(P.aw || 4096, P.ah || 4096), land: 'tint' }) };
-    BLD.snow = { mat: rigMaterial({ map: atlas, grain: 0.2, land: 'snow' }), matSmooth: rigMaterial({ map: atlas, normals: true, land: 'snow' }) };
-    for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ });
+    BLD.snow = { mat: rigMaterial({ map: atlas, grain: 0.2, land: 'snow' }), matSmooth: rigMaterial({ map: atlas, normals: true, painted: true, land: 'snow' }) };
+    // the RTS kit's models have plain colours; their painting (wood grain, stone courses, shingles) is on pages of its own
+    // (tools/next-blds/paint-kit.py): multiplied over the colours, so every race's recolour shares it
+    const K = P.kit, kit = !K ? [] : (await painting).map(({ map, relief }, i) => {
+      const of = (o) => rigMaterial({ map, relief, normals: true, gain: K.gain, ...o }); let tint = null, snow = null; // (made when first asked for)
+      return { mat: of(), get tint() { return tint || (tint = of({ land: 'tint' })); }, get snow() { return snow || (snow = of({ land: 'snow' })); }, white: K.white[i] };
+    });
+    for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pg: d.kit != null ? kit[d.kit] : undefined });
     BLD.ready = true;
     for (const f of BLD.onReady) f(BLD);
   } catch (e) { BLD.failed = true; console.warn('next view: building models not loaded, keeping the low-poly ones', e); }
@@ -57,9 +57,13 @@ function loadPack(name) {
   (async () => {
     try {
       const res = await fetch(new URL('blds-' + name + '.json', BLD.url)); if (!res.ok) throw new Error(res.status + ' ' + name);
-      const P = await res.json(), atlas = await atlasTexture(P);
-      pk.mat = rigMaterial({ map: atlas, normals: true }); pk.matFlat = rigMaterial({ map: atlas, grain: 0.2 }); pk.white = P.white || [0, 0];
-      for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pk });
+      // one atlas page, or (a pack whose sharper textures need more room) several, each model naming its page: a page = its two
+      // materials (with the page's relief) and its white square
+      const P = await res.json(), many = Array.isArray(P.atlas);
+      const look = P.gain ? { gain: P.gain } : { painted: true, solid: true }; // (gain: plain colours under a painted page, like the kit's: works.py)
+      const pages = (await atlasPages(P)).map(({ map, relief }, i) => ({ mat: rigMaterial({ map, relief, normals: true, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true }), white: (many ? P.white && P.white[i] : P.white) || [0, 0] }));
+      Object.assign(pk, pages[0]); pk.pages = pages;
+      for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pk, pg: pages[d.page || 0] || pages[0] });
       pk.ready = true;
     } catch (e) { pk.failed = true; console.warn('next view: building pack ' + name + ' not loaded, keeping the low-poly ones', e); }
   })();
@@ -74,12 +78,16 @@ function byKey(k) {
 // the model for a building of this race: its own key first (elf:windspire), then the Humanity building it stands in for
 // (elf:magecollege); the HQ is race:hq (an Age 1 TRELLIS model, a1:dwf:axehall, before those once its pack is in). Ages 2-5: a2:elf:galespire, then a2:elf:<base>, then the shared one (a2:all:exchange);
 // the HQ is a2:elf:hq. null: draw the low-poly one (also while the model's pack is on its way).
+// The ships' support buildings stand inland in the hall of one of their race's shore buildings of the Age, with a signal mast and an
+// anchor (buildings.js navyGeometry)
+const NAVY_HALL = { harborguild: 'wharf', admiralty: 'sloopyard', navaloffice: 'corvetteyard', fleetcommand: 'cruiserdock', fleetreliquary: 'tithequay' };
 export function bldModel(race, own, base, age) {
   if (!BLD.ready) return null;
+  own = NAVY_HALL[own] || own;
   const r = race || 'hum';
   if (age === 1) { // a TRELLIS model of its own (the Dwarves' buildings, four Elf halls: a1:dwf:axehall), else the free models'
     const t = byKey('a1:' + r + ':' + (own || 'hq')); if (t) return t;
-    return BLD.models.get(r + ':' + (own || 'hq')) || (base && base !== own ? BLD.models.get(r + ':' + base) : null) || null;
+    return BLD.models.get(r + ':' + (own || 'hq')) || (base && base !== own ? BLD.models.get(r + ':' + base) : null) || byKey('a1:all:' + own) || null; // (all: the moat, the stakes ...)
   }
   const a = 'a' + age + ':';
   for (const k of own == null ? [a + r + ':hq'] : [a + r + ':' + own, base && base !== own ? a + r + ':' + base : null, a + 'all:' + own]) {
@@ -98,7 +106,7 @@ function decode(mdl) {
   for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q; o += 6; }
   if (what & 1) for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) nor[i * 3 + c] = dv.getInt8(o + c) / 127; o += 3; }
   if (what & 2) for (let i = 0; i < nv; i++) { uvs[i * 2] = dv.getUint16(o, true) / 65535; uvs[i * 2 + 1] = dv.getUint16(o + 2, true) / 65535; o += 4; }
-  else { const W = (mdl.pack || BLD).white; for (let i = 0; i < nv; i++) { uvs[i * 2] = W[0]; uvs[i * 2 + 1] = W[1]; } }
+  else { const W = (mdl.pg || mdl.pack || BLD).white; for (let i = 0; i < nv; i++) { uvs[i * 2] = W[0]; uvs[i * 2 + 1] = W[1]; } }
   const vc = colours(u8, o, nv); o += nv * 4;
   const idx = big ? new Uint32Array(ni) : new Uint16Array(ni);
   for (let i = 0; i < ni; i++) { if (big) { idx[i] = dv.getUint32(o, true); o += 4; } else { idx[i] = dv.getUint16(o, true); o += 2; } }
@@ -106,8 +114,8 @@ function decode(mdl) {
 }
 function colours(u8, o, nv) { const vc = new Float32Array(nv * 4); for (let i = 0; i < nv; i++, o += 4) { for (let c = 0; c < 3; c++) vc[i * 4 + c] = lin[u8[o + c]]; vc[i * 4 + 3] = u8[o + 3]; } return vc; }
 // extra: more triangles to add (a Kit geometry: position, vcol, rig; non-indexed), e.g. the archer that turns on a tower
-// opt (a house in the world, not cached): part 'b' (the body) or 'r' (the roof) of a model baked with a roof split, and
-// scale [x, y, z] (stretched to the house's footprint; normals follow)
+// opt (not cached): a house in the world: part 'b' (the body) or 'r' (the roof) of a model baked with a roof split, and
+// scale [x, y, z] (stretched to the house's footprint; normals follow); a dock: at [x, y, z] (moved there), turn (half round)
 export function bldGeometry(mdl, extra = null, opt = null) {
   if (mdl.geo && !extra && !opt) return mdl.geo;
   const base = mdl.d.like ? BLD.models.get(mdl.d.like) : mdl, r = decode(base), sy = mdl.d.sy || 1;
@@ -118,6 +126,7 @@ export function bldGeometry(mdl, extra = null, opt = null) {
     nor = Float32Array.from(nor, (v, i) => v / S[i % 3]); for (let i = 0; i < nv; i++) { const l = Math.hypot(nor[i * 3], nor[i * 3 + 1], nor[i * 3 + 2]) || 1; nor[i * 3] /= l; nor[i * 3 + 1] /= l; nor[i * 3 + 2] /= l; }
   }
   const at = (opt && opt.at) || null; // (a shore building stands up on its quay's deck)
+  if (opt && opt.turn) { const half = (v, i) => i % 3 === 1 ? v : -v; pos = Float32Array.from(pos, half); nor = Float32Array.from(nor, half); }
   if (at) pos = Float32Array.from(pos, (v, i) => v + at[i % 3]);
   if (opt && opt.part && mdl.d.split != null) idx = opt.part === 'r' ? idx.slice(mdl.d.split) : idx.slice(0, mdl.d.split);
   let rig = new Float32Array(nv * 4); // every vertex still (no moving parts); trees sway (M.SWAY 8, more the higher up)
@@ -130,7 +139,7 @@ export function bldGeometry(mdl, extra = null, opt = null) {
     const cat = (a, b) => { const o = new a.constructor(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
     const en = new Float32Array(n * 3), eu = new Float32Array(n * 2), ei = new Uint32Array(n), A = new THREE.Vector3(), B = new THREE.Vector3(), Cc = new THREE.Vector3();
     for (let t = 0; t < n; t += 3) { A.fromArray(P, t * 3); B.fromArray(P, t * 3 + 3); Cc.fromArray(P, t * 3 + 6); B.sub(A); Cc.sub(A); B.cross(Cc).normalize(); for (let k = 0; k < 3; k++) en.set([B.x, B.y, B.z], (t + k) * 3); }
-    const W = (mdl.pack || BLD).white; // (the white square of the model's own atlas)
+    const W = (mdl.pg || mdl.pack || BLD).white; // (the white square of the model's own atlas)
     for (let i = 0; i < n; i++) { eu[i * 2] = W[0]; eu[i * 2 + 1] = W[1]; ei[i] = nv + i; }
     pos = cat(pos, P); nor = cat(nor, en); uvs = cat(uvs, eu); vc = cat(vc, C); rig = cat(rig, G); idx = cat(Uint32Array.from(idx), ei); nv += n;
   }
@@ -162,9 +171,9 @@ export function bldExtra(mdl, at, part = 0) {
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('vcol', new THREE.BufferAttribute(C, 4)); g.setAttribute('rig', new THREE.BufferAttribute(G, 4));
   return g;
 }
-export const bldMaterial = (mdl) => mdl.pack ? (mdl.d.flat ? mdl.pack.matFlat : mdl.pack.mat) : mdl.d.flat ? BLD.mat : mdl.d.leaves ? BLD.matLeaf : BLD.matSmooth;
+export const bldMaterial = (mdl) => mdl.d.kit != null ? mdl.pg.mat : mdl.pack ? (mdl.d.flat ? (mdl.pg || mdl.pack).matFlat : (mdl.pg || mdl.pack).mat) : mdl.d.flat ? BLD.mat : mdl.d.leaves ? BLD.matLeaf : BLD.matSmooth;
 // scenery in a race's land: instance colour = tint, act = snow (natMaterial); a house: act = snow only (snowMaterial)
-export const natMaterial = (mdl) => mdl.d.flat ? BLD.land.mat : mdl.d.leaves ? BLD.land.matLeaf : BLD.land.matSmooth;
-export const snowMaterial = (mdl) => mdl.d.flat ? BLD.snow.mat : BLD.snow.matSmooth;
+export const natMaterial = (mdl) => mdl.d.kit != null ? mdl.pg.tint : mdl.d.flat ? BLD.land.mat : mdl.d.leaves ? BLD.land.matLeaf : BLD.land.matSmooth;
+export const snowMaterial = (mdl) => mdl.d.kit != null ? mdl.pg.snow : mdl.d.flat ? BLD.snow.mat : BLD.snow.matSmooth;
 // a nature model (trees, boulders: nat:pine0 ...) for world.js, or null until the pack has loaded
 export function natModel(k) { return BLD.ready ? BLD.models.get('nat:' + k) || null : null; }

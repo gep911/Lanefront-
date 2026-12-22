@@ -11,19 +11,22 @@
    Every race climbs the same five Ages and shares the combat rules, defenses, walls, mines, support, economy, strikes, faith
    and intel posts. What is its own: the units and the buildings that send them (every role in every Age, with gaps and
    extras per race), its HQ recruit and two commanders per Age, and the race traits:
-     Humanity  Adaptable: perks 20% cheaper at the HQ's perk market, support doctrines 15% cheaper. Levy: HQ recruits 15% over the
-               spawner price instead of 30%. Three new melee buildings (Trench raider, Breacher, Glaive templar).
+     Humanity  Steady taxes: +10% income. Adaptable: perks 20% cheaper at the HQ's perk market, support doctrines 15%
+               cheaper. Levy: HQ recruits 15% over the spawner price instead of 30%. Three new melee buildings (Trench
+               raider, Breacher, Glaive templar).
      Orcs      Thick hide: soldiers, riders and living beasts +30% health. Second wind: 2% health per second, all the
                time, in a fight too. Blood price: melee blows heal the striker by 10% of the damage. Bloodrush: Orc
                melee runs 40% faster over the last 100 before it strikes. Spoils: kills pay 10% more of the victim's cost. Armor never above
                Humanity's. Defenses and walls 15% less health and 10% cheaper. Units 5-17% dearer, more where nonstop
-               healing tipped the fights (WIND_COST, Cleaver brute, Scattergunner, Ironmaw).
+               healing tipped the fights (WIND_COST, Cleaver brute, Scattergunner, Ironmaw), and trained slower to match
+               (fairCycle).
      Elves     Slight (15% less health), Swift (12% faster), Quick hands (15% faster attacks), Light-footed (10% of aimed
                shots miss elf soldiers and riders; blasts, splash, spells and blows always land), Long bows. Living
-               groves: Material buildings start at 80% and grow to 125% over 5 minutes. Defenses fire 15% faster.
+               groves: Material buildings start at 85% and grow to 125% over 5 minutes. Defenses fire 15% faster.
      Dwarves   Short legs (ground units 15% slower), Stout (8% less damage taken), Gunwrights (artillery and defenses reach
-               15% further), Deep mines (+20% income, 2 more Material buildings), Master builders (build 30% faster,
-               upgrades 10% cheaper), defenses and walls +15% health, the Trade hall. Units 10-20% dearer.
+               15% further), Deep mines (+5% income, 1 more Material building), Master builders (build 30% faster,
+               upgrades 10% cheaper), defenses and walls +15% health, the Trade hall. Units 10-20% dearer,
+               and trained slower to match (fairCycle).
    From World War on every melee unit of every race sprints the last 120 before contact at 1.6x speed.
    Fighting for their home (GEP 2026-12-21, against snowballing; `home` below, the rule in sim.js homeTick): in the quarter of
    the field next to its own base, and in the base, a unit gets its race's buff: Humanity +25% damage, Orcs +25% health, Elves
@@ -54,20 +57,20 @@ const RUSH = { r: 100, k: 1.4 };        // Orc Bloodrush (Ages 1-2): 1.4x speed 
 const SPRINT = { r: 120, k: 1.6 };      // every melee unit from World War on
 
 const RACES = {
-  human: { name: 'Humanity', adj: 'Human', perkK: 0.8, docK: 0.85, musterK: 1.15, home: { dmg: 0.25 },
+  human: { name: 'Humanity', adj: 'Human', income: 0.1, perkK: 0.8, docK: 0.85, musterK: 1.15, home: { dmg: 0.25 },
     eras: ['', 'Medieval', 'Gunpowder', 'World War', 'Modern', 'Techgothic'], hq: null,
-    traits: ['Adaptable: perks 20% cheaper, doctrines 15% cheaper', 'Levy: HQ recruits cost 15% over the spawner price instead of 30%', 'Fighting for their home: +25% damage near their own base'] },
+    traits: ['Steady taxes: +10% income', 'Adaptable: perks 20% cheaper, doctrines 15% cheaper', 'Levy: HQ recruits cost 15% over the spawner price instead of 30%', 'Fighting for their home: +25% damage near their own base'] },
   orc: { name: 'Orcs', adj: 'Orc', bounty: 0.1, defHp: -0.15, defCost: 0.9, musterK: 1.3, home: { hp: 0.25 },
     eras: ['', 'Warband', 'Blackpowder horde', 'Furnace', 'Steelhide', 'Bloodforge'], hq: ['', 'War camp', 'Powder camp', 'Furnace camp', 'Steelhide hold', 'Bloodforge throne'],
     traits: ['Thick hide: soldiers, riders and beasts +30% health', 'Second wind: heal 2% per second, even in a fight', 'Blood price: melee blows heal 10% of the damage',
       'Bloodrush: melee runs 40% faster over the last stretch', 'Spoils: kills pay 10% more', 'Defenses and walls: 15% less health, 10% cheaper', 'Fighting for their home: +25% health near their own base'] },
-  elf: { name: 'Elves', adj: 'Elf', defRof: 0.15, musterK: 1.3, grove: { from: 0.8, to: 1.25, secs: 300 }, home: { rof: 0.25 },
+  elf: { name: 'Elves', adj: 'Elf', defRof: 0.15, musterK: 1.3, grove: { from: 0.85, to: 1.25, secs: 300 }, home: { rof: 0.25 },
     eras: ['', 'Greenwood', 'Moonsilver', 'Aether', 'Lumen', 'Starweave'], hq: ['', 'Heart-tree', 'Moon-tree', 'Aether-tree', 'Lumen-tree', 'Star-tree'],
     traits: ['Swift: 12% faster', 'Quick hands: 15% faster attacks', 'Light-footed: 10% of aimed shots miss soldiers and riders', 'Slight: 15% less health',
-      'Living groves: Material buildings grow from 80% to 125% over 5 minutes', 'Defenses fire 15% faster', 'Fighting for their home: +25% attack speed near their own base'] },
-  dwarf: { name: 'Dwarves', adj: 'Dwarf', income: 0.2, incomeCap: 2, build: 0.3, upCost: 0.1, defRange: 0.15, defHp: 0.15, musterK: 1.3, home: { armor: 0.5 },
+      'Living groves: Material buildings grow from 85% to 125% over 5 minutes', 'Defenses fire 15% faster', 'Fighting for their home: +25% attack speed near their own base'] },
+  dwarf: { name: 'Dwarves', adj: 'Dwarf', income: 0.05, incomeCap: 1, build: 0.3, upCost: 0.1, defRange: 0.15, defHp: 0.15, musterK: 1.3, home: { armor: 0.5 },
     eras: ['', 'Stonehold', 'Blackpowder hold', 'Steam', 'Deepcore', 'Coreforge'], hq: ['', 'Hold gate', 'Powder gate', 'Steam gate', 'Deepcore gate', 'Coreforge gate'],
-    traits: ['Deep mines: +20% income, 2 more Material buildings', 'Master builders: build 30% faster, upgrades 10% cheaper', 'Gunwrights: artillery and defenses reach 15% further',
+    traits: ['Deep mines: +5% income, 1 more Material building', 'Master builders: build 30% faster, upgrades 10% cheaper', 'Gunwrights: artillery and defenses reach 15% further',
       'Stout: units take 8% less damage', 'Short legs: ground units 15% slower', 'Defenses and walls +15% health', 'Trade hall: caravans pay Material every second', 'Fighting for their home: +50% armor near their own base (20% less damage)'] }
 };
 const RACE_KEYS = ['human', 'orc', 'elf', 'dwarf'];
@@ -850,6 +853,16 @@ function autoBlurb(d, base) {
   return `${RACES[d.race].adj} counterpart of the ${base.name}. ${TRAIT_LINE[d.race]}`.trim();
 }
 
+// A match never charges for the units a spawner sends: only the building's price and its training time do. Orc and Dwarf units
+// are dearer because they are tougher, but they came as fast as Humanity's, so the difference was free (2026-12-22: Humanity
+// lost most Hard matches to the Orcs). So their spawners' training time follows the price: Humanity's time x how much dearer
+// the unit is, over how much dearer its building is, in steps of 0.5 s. Nearly all of them got slower, by 3-10% as a rule. Elf
+// units are frail for their price, so they keep Humanity's times.
+const FAIR = { orc: true, dwarf: true };
+function fairCycle(u, cost, hu, hCost) { // u, cost: the race's unit and its building's price; hu, hCost: Humanity's
+  return Math.round(hu.cycle * (u.cost / hu.cost) / (cost / hCost) * 2) / 2;
+}
+
 // The race's spawners and scout posts as BUILDINGS entries. B: sim.js BUILDINGS (the Humanity buildings they copy from).
 function buildings(B, U) {
   const out = {};
@@ -863,6 +876,7 @@ function buildings(B, U) {
     if (L.keep) d.keep = L.keep;
     if (L.info) d.info = L.info;
     if (next) d.next = next;
+    if (FAIR[race] && d.cat === 'spawner' && !u.support && U[L.unit]) u.cycle = fairCycle(u, d.cost, U[L.unit], L.cost);
     out[key] = d;
   }
   for (const k in EXTRA) out[k] = clone(EXTRA[k]);

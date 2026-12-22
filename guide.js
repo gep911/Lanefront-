@@ -155,13 +155,15 @@ function tips(S, g, pl, k, mem) {
   // saving: from a minute before the Age is due, or as long before as the price takes at this income (up to two minutes)
   const ahead = age < S.MAX_AGE ? Math.min(120, Math.max(60, (S.ageUpCost(g, pl) - mat) / Math.max(1, myInc))) : 0;
   const lim = Math.max(600, 45 * myInc) * (was.has('idle') ? 0.8 : 1), saving = age < S.MAX_AGE && !P.research && (t > AGE_DUE[age] - ahead || foeAge > age);
+  // with every Material building up and an Age still ahead, a full bank is most likely the next Age's price: a tip, no warning
+  const banking = incB.length >= cap && age < S.MAX_AGE && !P.research, much = mat > lim * 3 && !banking;
   if (mat > lim && !saving && !out.some(x => x.id === 'age')) {
     const ecoB = incB.filter(b => b.cons == null && b.age === age && S.upgradeCost(b) != null).sort((a, b) => S.upgradeCost(a) - S.upgradeCost(b))[0];
     const why = incB.length < cap && incKey && free ? [`build ${plural(2, name(incKey))} (${incB.length} of ${cap})`, { build: incKey }]
       : !atCap && prod < need * 1.2 && free ? ['add unit buildings', { tab: 'spawner' }]
       : ecoB ? [`upgrade your ${plural(2, ecoB.def.name)}`, { open: ecoB.id }] : ['upgrade your best unit buildings', null];
     const ageNote = age < S.MAX_AGE && !P.research ? ` Or keep it for Age ${age + 1} (${num(S.ageUpCost(g, pl))}).` : '';
-    add('idle', mat > lim * 3 ? 72 : 58, mat > lim * 3 ? 'warn' : 'tip', `${num(round(mat, 50))} Material unspent`,
+    add('idle', much ? 72 : 58, much ? 'warn' : 'tip', `${num(round(mat, 50))} Material unspent`,
       `Material in the bank does nothing. Spend it: ${why[0]}.${ageNote}`, why[1]);
   }
 

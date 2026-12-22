@@ -5,7 +5,7 @@
 // lift, tumble, aside). The vertex shader moves the model's parts (legs, arms, turret, rotors, banners, swaying leaves)
 // from those numbers, so hundreds of soldiers cost the CPU one small buffer upload a frame and the GPU a handful of draws.
 import * as THREE from 'three/webgpu';
-import { dFdx, dFdy, log2, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, mx_noise_float, normalize, cross, cameraPosition } from 'three/tsl';
+import { frontFacing, dFdx, dFdy, log2, sqrt, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, mx_noise_float, normalize, cross, cameraPosition, positionView, normalView } from 'three/tsl';
 
 // ---------------------------------------------------------------- fog of war (shared by every material)
 // A small greyscale map of what this side sees (1 seen, 0 not), sampled by world x/z. fogXf maps world x/z to its uv.
@@ -25,6 +25,16 @@ export const fogged = Fn(([c, k]) => {
   return mix(dim, c, k);
 });
 
+// the relief's normal at this pixel: x along the way u grows on the surface, y along v, both across the model's own normal. They come
+// from how position and uv change from pixel to pixel, so the packs carry no tangents and a part may turn, stretch or mirror.
+// Tilts under lo are dropped and those up to hi softened: the faint waves the modelling left on flat plates and walls
+const reliefNormal = Fn(([tex, lo, hi]) => {
+  const st = uv(), h = vec2(st.x.mul(0.5), st.y), r = vec2(tex.sample(h).bias(float(-0.5)).r, tex.sample(h.add(vec2(0.5, 0))).bias(float(-0.5)).r).mul(255 / 127).sub(128 / 127), g = r.mul(smoothstep(lo, hi, r.length()));
+  const N = normalView, q0 = dFdx(positionView), q1 = dFdy(positionView), s0 = dFdx(st), s1 = dFdy(st), c1 = cross(q1, N), c0 = cross(N, q0);
+  const T = c1.mul(s0.x).add(c0.mul(s1.x)), B = c1.mul(s0.y).add(c0.mul(s1.y)), len = (v) => float(1).div(sqrt(max(dot(v, v), float(1e-30))));
+  return normalize(T.mul(len(T)).mul(g.x).add(B.mul(len(B)).mul(g.y)).add(N.mul(sqrt(max(float(1).sub(dot(g, g)), float(0.04))))));
+});
+
 const rotY = (v, a) => vec3(v.x.mul(cos(a)).add(v.z.mul(sin(a))), v.y, v.z.mul(cos(a)).sub(v.x.mul(sin(a))));
 const rotZ = (v, a) => vec3(v.x.mul(cos(a)).sub(v.y.mul(sin(a))), v.x.mul(sin(a)).add(v.y.mul(cos(a))), v.z);
 const rotX = (v, a) => vec3(v.x, v.y.mul(cos(a)).sub(v.z.mul(sin(a))), v.y.mul(sin(a)).add(v.z.mul(cos(a))));
@@ -35,12 +45,23 @@ const rotX = (v, a) => vec3(v.x, v.y.mul(cos(a)).sub(v.z.mul(sin(a))), v.y.mul(s
 // and such; o.leafMip: the atlas size, for leaf cards that keep their cover far away
 // o.legs: war machines (machines.js): a second pivot per vertex ('rig2': the knee, and in .w how much of the vertex is below
 // it) for walker legs (15), and the parts that turn (turret, wheels, legs) turn their normals too
+// o.painted: the team colour keeps the texture's painted light and dark (roof tiles, folds): the buildings' packs
+// o.gain: the page is only the painting (grain, joints, edges) of a model in plain colours, over them: up to `gain` times as bright
+// (tools/next-blds/paint-kit.py); the team colour takes it whole
+// o.relief: the atlas page's fine surface (atlas.js; tools/sharpbake.py relief()): the roof tiles, beams, stones and rivets that the
+// model's few thousand triangles cannot hold, as normals; o.plates: a machine's or ship's plates, kept flatter than masonry
+// o.solid: a closed shell (the TRELLIS models): through an open gate, a window or a half-built wall its inside shows, dark, not the
+// ground behind it
 // o.land (world.js scenery in a race's land, GEP 2026-12-21): 'tint' recolours the model by the instance colour as its mv says
 // (no team colour: an orc land's withered leaves and rusty rock, an elf land's golden crowns); with any value the instance's
 // act lays snow on the faces that look up (a dwarf land's snowed-in woods, rocks and houses), 0 none .. 1 thick
+// which texture page a material or texture belongs to (atlas.js: the pages in use). Not enumerable: three.js clones userData as JSON,
+// and a page leads back to its texture
+export const usesPage = (m, page) => Object.defineProperty(m.userData, 'page', { value: page, enumerable: false, configurable: true });
 export function rigMaterial(o = {}) {
   const m = new THREE.MeshStandardNodeMaterial({ flatShading: !o.normals });
-  if (o.side != null) m.side = o.side;
+  if (o.side != null) m.side = o.side; else if (o.solid) { m.side = THREE.DoubleSide; m.shadowSide = THREE.BackSide; }
+  if (o.map && o.map.userData.page) usesPage(m, o.map.userData.page);
   const iA = attribute('iA', 'vec4'), iB = attribute('iB', 'vec4'), iC = attribute('iC', 'vec4'), iD = attribute('iD', 'vec4'), iE = attribute('iE', 'vec4');
   const rg = attribute('rig', 'vec4'), vc = attribute('vcol', 'vec4'), rg2 = o.legs ? attribute('rig2', 'vec4') : null;
   const bob = float(o.bob || 0);
@@ -134,10 +155,11 @@ export function rigMaterial(o = {}) {
     return rotY(p, iA.w).mul(iB.x).add(iA.xyz);
   })();
   const fl = floor(vc.w.add(0.5)), glow = mod(floor(fl.mul(0.5)), 2), metal = mod(floor(fl.mul(0.25)), 2), hot = mod(floor(fl.mul(0.0625)), 2);
-  let team = mod(fl, 2), base = vc.xyz, heat = float(0);
+  let team = mod(fl, 2), base = vc.xyz, heat = float(0), ink = null;
   if (o.map) {
-    const tx = texture(o.map, uv());
+    const tx = o.leafMip ? texture(o.map, uv()) : texture(o.map, uv()).bias(float(-0.5)); // (half a mip sharper at normal zoom; leaf cards count their own mips)
     base = base.mul(tx.rgb);
+    if (o.gain) { base = base.mul(o.gain); ink = dot(tx.rgb, vec3(0.299, 0.587, 0.114)).mul(o.gain); }
     team = max(team, mod(floor(fl.mul(0.125)), 2).mul(clamp(float(1).sub(tx.a).div(0.45), 0, 1)));
     // vertex flag 16 (lava and forge buildings): the texture's hot texels glow, bright saturated orange (molten cracks, lit furnace
     // mouths), not gold trim (too yellow) or pale highlights
@@ -159,7 +181,7 @@ export function rigMaterial(o = {}) {
     const sx = tread.x.add(tread.z.mul(select(tread.y.lessThan(0), float(1), float(-1))));
     const l = fract(sx.mul(0.8)), plate = smoothstep(0, 0.14, l).mul(smoothstep(1, 0.78, l));
     const tl = dot(base, vec3(0.299, 0.587, 0.114));
-    base = mix(base, mix(vec3(tl, tl, tl).mul(0.55), base.mul(0.7), 0.35).mul(plate.mul(0.75).add(0.25)), tread.w);
+    base = mix(base, mix(vec3(tl, tl, tl), base, 0.5).mul(plate.mul(0.62).add(0.38)), tread.w);
   }
   if (o.land === 'tint') { // mv picks how: 0 as painted, 1 the whole model times the colour (red rock), 2 its green parts (leaves,
     // grass) take the colour's hue at their own brightness (withered, golden, silver crowns) and the rest stays as painted
@@ -167,8 +189,12 @@ export function rigMaterial(o = {}) {
     const recol = mix(base, iC.xyz.mul(lumB).mul(1.7), gm), mode = iB.z;
     base = mode.lessThan(0.5).select(base, mode.lessThan(1.5).select(base.mul(iC.xyz), recol)); team = float(0);
   }
+  if (o.relief) m.normalNode = reliefNormal(texture(o.relief), float(o.plates ? 0.08 : 0.04), float(o.plates ? 0.36 : 0.2));
   const lum = dot(base, vec3(0.299, 0.587, 0.114));
-  const tc = iC.xyz.mul(lum.mul(0.62).add(0.5));
+  // o.painted: dark painted cloth and roofs (TRELLIS's navy, 0.02 to 0.15 linear) went flat in the team colour, tiles and folds
+  // gone: there the paint's own light and dark sets how bright the team colour is (GEP 2026-12-22, blurry textures)
+  const tk = ink ? dot(vc.xyz, vec3(0.299, 0.587, 0.114)).mul(0.62).add(0.5).mul(ink) : lum.mul(0.62).add(0.5), tl = o.painted ? mix(clamp(sqrt(lum).mul(2.5).sub(0.02), 0.18, 1.1), tk, mod(fl, 2)) : tk;
+  const tc = iC.xyz.mul(tl);
   const c0 = mix(base, tc, team), ch = iD.z;
   let c0s = c0;
   if (o.land) { // the face's own normal (from the screen-space slope, turned to face the camera), nudged by a noise so the snow's edge is ragged
@@ -178,7 +204,7 @@ export function rigMaterial(o = {}) {
   }
   const c1 = mix(c0s, c0s.mul(0.16).add(vec3(0.012, 0.01, 0.008)), ch);
   const seen = seenAt(positionWorld);
-  m.colorNode = fogged(c1, seen);
+  m.colorNode = fogged(o.solid ? select(frontFacing, c1, c1.mul(0.2)) : c1, seen);
   m.emissiveNode = base.mul(glow.mul(2.6).add(heat.mul(1.6))).mul(float(1).sub(ch)).mul(seen.mul(0.7).add(0.3)).add(c0.mul(2).add(vec3(0.1, 0.085, 0.07)).mul(iC.w)); // a blow taken: it flashes brighter in its own colours (never a white ghost)
   m.roughnessNode = float(0.9).sub(metal.mul(0.42));
   m.metalnessNode = metal.mul(0.55);
@@ -219,7 +245,9 @@ export class Pool {
   }
   begin() { this.n = 0; }
   // x y z yaw | scale phase move act | r g b flash | aux fall char cut | pitch, a blown-off turret's lift, tumble, aside
+  // also: more pools drawn with every copy of this one, in its frame (a shore building's quay, pier and moored ship: view.js)
   put(x, y, z, yaw, s, ph, mv, act, r, g, b, fl, aux, fall, char, cut, pitch = 0, tLift = 0, tTurn = 0, tSide = 0) {
+    if (this.also) for (const p of this.also) p.put(x, y, z, yaw, s, ph, mv, act, r, g, b, fl, aux, fall, char, cut, pitch, tLift, tTurn, tSide);
     if (this.n >= this.cap) this._alloc(Math.ceil(this.cap * 1.6) + 8);
     const a = this.a, i = this.n++ * STRIDE;
     a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = yaw;
