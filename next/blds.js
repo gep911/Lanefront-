@@ -21,7 +21,7 @@ const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 
 export async function loadBlds(url) {
-  BLD.url = url;
+  BLD.url = url; BLD.loading = true; BLD.failed = false;
   // the Ages 2-5 packs' index (none yet: those Ages keep their low-poly buildings)
   fetch(new URL('blds-index.json', url)).then(r => r.ok ? r.json() : null).then(I => { if (I) for (const [pk, keys] of Object.entries(I.packs)) for (const k of keys) BLD.index.set(k, pk); }).catch(() => {});
   try {
@@ -47,6 +47,7 @@ export async function loadBlds(url) {
     BLD.ready = true;
     for (const f of BLD.onReady) f(BLD);
   } catch (e) { BLD.failed = true; console.warn('next view: building models not loaded, keeping the low-poly ones', e); }
+  BLD.loading = false;
   return BLD;
 }
 

@@ -52,11 +52,13 @@ async function grey(b64, w, h) { // a grey picture's bytes (createImageBitmap fr
   const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h); if (im.close) im.close();
   return x.getImageData(0, 0, w, h).data;
 }
+let kept = null; // the sheet stays: a view that takes over from one whose graphics device was lost has it from its first frame
 export async function loadSheet(url) {
+  if (kept && kept.url === url) return kept;
   const doc = await (await fetch(url)).json(), [w, h] = doc.size, v = await grey(doc.v, w, h), d = await grey(doc.d, w, h), o = new Uint8Array(w * h * 2);
   for (let i = 0, n = w * h; i < n; i++) { o[i * 2] = v[i * 4]; o[i * 2 + 1] = d[i * 4]; }
   const t = new THREE.DataTexture(o, w, h, THREE.RGFormat, THREE.UnsignedByteType); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
-  return { tex: t, w, h, sheets: doc.sheets };
+  return (kept = { url, tex: t, w, h, sheets: doc.sheets });
 }
 
 // ---------------------------------------------------------------- the cards

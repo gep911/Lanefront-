@@ -18,8 +18,9 @@ export const ANISO = 16;
 const IDLE = 60000, SMALL = 1 / 8, SETTLE = 8000;
 // megabytes of full pages at a time (a browser tells of 8 GB of memory at most, and only some tell at all)
 const BUDGET = (navigator.deviceMemory || 8) >= 8 ? 1200 : 700;
+const BLANK = 1e-3, TINY = 256; // BLANK: p.k of a page whose picture is not in; TINY: the size (px) of the small copy each page keeps in main memory
 const pages = [];
-let half = false, since = 0, last = 0, busy = false;
+let half = false, since = 0, last = 0, busy = false, bringing = 0;
 
 const unb64 = (s) => { if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s); const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 // premultiplyAlpha none: the pages' alpha marks what takes the team colour, the colour under it must come through as painted
@@ -37,6 +38,8 @@ const worth = (p, now) => p.fixed ? 1 : now - p.used > IDLE ? SMALL : half || p.
 // put the page on the card at scale k (the old picture stays until the new one is ready)
 async function put(p, k) {
   const [img, got] = await picture(p.blob, k);
+  // a small copy stays in main memory (256 KB a page): what the models wear until the page is back when the graphics device goes away
+  if (!p.tiny && img.width > TINY) p.tiny = await createImageBitmap(img, { ...OPT, resizeWidth: TINY, resizeHeight: Math.max(1, Math.round(TINY * img.height / img.width)), resizeQuality: 'medium' }).catch(() => null);
   if (!p.mb) p.mb = img.width * img.height / got / got * (p.tex.format === THREE.RedFormat ? 1 : 4) * 4 / 3 / 1e6; // (at full size, with its smaller copies)
   if (p.k) p.tex.dispose(); // (another size: the texture is made anew)
   p.k = got; p.want = k; p.tex.image = img; p.tex.needsUpdate = true;
@@ -54,7 +57,7 @@ function page(url, o) {
   const p = { tex, blob: new Blob([unb64(m[2])], { type: m[1] }), fixed: !!o.fixed, k: 0, want: 0, used: performance.now(), relief: null, of: o.of ? o.of.userData.page : null, near: 0, far: false, mb: 0 };
   Object.defineProperty(tex.userData, 'page', { value: p, enumerable: false }); if (o.of) o.of.userData.page.relief = p;
   // uploaded: the decoded copy can go (its size stays, for whoever asks the texture)
-  tex.onUpdate = () => { const i = tex.image; if (i && i.close) { tex.image = { width: i.width, height: i.height }; i.close(); } };
+  tex.onUpdate = () => { const i = tex.image; if (i && i.close && i !== p.tiny) { tex.image = { width: i.width, height: i.height }; i.close(); } };
   if (last && !p.fixed) p.far = (p.of ? p.of.far : pages.reduce((a, q) => a + q.mb * q.k * q.k, 0) > BUDGET * 0.85); // (little room left: half size to begin with)
   return p;
 }
@@ -68,11 +71,27 @@ export function atlasPages(P, o = {}) {
   }));
 }
 // a view starts on graphics level `level`. Pages from a view before it (the graphics device was lost, WebGL 2 takes over) have
-// no picture left to upload: a grey dot until atlasTick has put each back
+// no picture left to upload: their small copy (a grey dot if there is none) until it is decoded again. All of them at once, a few
+// side by side, and those on screen first: grey dots put back one a tick left models grey for half a minute (GEP 2026-12-22)
 export function atlasStart(level) {
   half = level <= 1; since = last = 0; busy = false;
-  for (const p of pages) { const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = '#8a857c'; x.fillRect(0, 0, 1, 1); p.tex.dispose(); p.tex.image = c; p.tex.needsUpdate = true; p.k = 1e-3; p.want = 0; p.used = performance.now(); }
+  for (const p of pages) {
+    const i = p.tex.image; let c = p.tiny;
+    if (!c) { c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = '#8a857c'; x.fillRect(0, 0, 1, 1); }
+    p.tex.dispose(); p.tex.image = c; p.tex.needsUpdate = true; p.k = BLANK; p.want = 0; p.wait = p.fails = 0; if (i && i.close && i !== c) i.close();
+  }
+  const left = pages.slice(), me = ++bringing; // (p.used still tells which were drawn last before the device went)
+  const bring = async () => {
+    while (left.length && me === bringing) {
+      let b = 0; for (let i = 1; i < left.length; i++) if (left[i].used > left[b].used) b = i;
+      const p = left.splice(b, 1)[0];
+      await put(p, worth(p, performance.now())).catch(e => failed(p, e));
+    }
+  };
+  if (left.length) Promise.all([bring(), bring(), bring(), bring()]).then(() => { if (me === bringing) bringing = 0; }); else bringing = 0;
 }
+// a page's picture would not decode or shrink (memory was short): it stays as it is and is tried again, each time after a longer wait
+function failed(p, e) { p.fails = (p.fails || 0) + 1; p.wait = performance.now() + 2000 * 2 ** Math.min(p.fails, 5); console.warn('next view: a texture page could not change size', e); }
 // once a frame (it looks twice a second): which pages are drawn, and the next one to grow or shrink. The level must hold for a
 // while before the Auto setting moves the textures with it; a level picked by hand counts at once
 export function atlasTick(now, level, auto, scene, cam) {
@@ -86,11 +105,11 @@ export function atlasTick(now, level, auto, scene, cam) {
     if (!half && cam) p.near = Math.min(p.near, nearest(o.geometry, cam));
   });
   if (!half) share(now);
-  if (busy) return;
-  const next = pages.find(p => worth(p, now) < p.want) || pages.find(p => worth(p, now) > p.want); // (room first)
+  if (busy || bringing) return;
+  const may = pages.filter(p => !(p.wait > now)), next = may.find(p => p.k === BLANK) || may.find(p => worth(p, now) < p.want) || may.find(p => worth(p, now) > p.want); // (grey ones, then room first)
   if (!next) return;
   busy = true;
-  put(next, worth(next, now)).catch(e => { next.want = worth(next, now); console.warn('next view: a texture page could not change size', e); }).finally(() => { busy = false; });
+  put(next, worth(next, now)).then(() => { next.fails = 0; }, e => failed(next, e)).finally(() => { busy = false; });
 }
 // how near the closest copy in a pool's mesh (rig.js Pool) stands to the camera, of those before it
 const eye = new THREE.Vector3(), look = new THREE.Vector3();
@@ -113,6 +132,6 @@ function share(now) {
 // for tests and the performance readout: pages by size, and the megabytes on the graphics card (with their smaller copies)
 export function atlasStats() {
   const o = { pages: pages.length, full: 0, half: 0, small: 0, mb: 0, open: 0 };
-  for (const p of pages) { const i = p.tex.image; o[p.k >= 1 ? 'full' : p.k >= 0.5 ? 'half' : 'small']++; o.mb += i ? i.width * i.height * (p.tex.format === THREE.RedFormat ? 1 : 4) * 4 / 3 / 1e6 : 0; if (i && i.close) o.open++; }
+  for (const p of pages) { const i = p.tex.image; o[p.k >= 1 ? 'full' : p.k >= 0.5 ? 'half' : 'small']++; o.mb += i ? i.width * i.height * (p.tex.format === THREE.RedFormat ? 1 : 4) * 4 / 3 / 1e6 : 0; if (i && i.close && i !== p.tiny) o.open++; }
   o.mb = Math.round(o.mb); return o;
 }

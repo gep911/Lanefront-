@@ -10,6 +10,7 @@ import { unitGeometry, unitBob, unitScale, raceKey, raceTwin, rootsGeometry } fr
 import { SKIN, loadSkins, skinFor, animate, startAttack, seatAt, packState } from './skins.js';
 import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, navyGeometry, ballistaGeometry, HAS_TURRET, NAVY_KEYS } from './buildings.js';
 import { BLD, loadBlds, bldModel, bldGeometry, bldMaterial, bldExtra } from './blds.js';
+import { BIO } from './biomes.js';
 import { seaBuildingGeometry, quayGeometry, hasPier, PIER_X, moored, mooredGeometry } from './naval.js';
 import { shipModel, shipGeometry, hullLength } from './ships.js';
 import { createMachines } from './machines.js';
@@ -64,10 +65,11 @@ export async function createView(host, overlay, S, opt = {}) {
     due.sort((a, b) => (b === maxAge) - (a === maxAge) || (skinQ.want.has(b) - skinQ.want.has(a)) || b - a); // the Age in play first
     skinQ.busy = true; loadSkins(skinUrl(due[0]), due[0]).finally(() => { skinQ.busy = false; nextSkinPack(maxAge); });
   }
-  if (!skinQ.off) { skinQ.busy = true; loadSkins(skinUrl(1), 1).finally(() => { skinQ.busy = false; nextSkinPack(maxAgeOf(game)); }); }
+  // (a view that takes over from one whose graphics device was lost finds the packs in memory and does not load them again)
+  if (!skinQ.off && !/ready|loading/.test(packState(1))) { skinQ.busy = true; loadSkins(skinUrl(1), 1).finally(() => { skinQ.busy = false; nextSkinPack(maxAgeOf(game)); }); }
   pools.ghost = new Pools(scene, null, { shadow: false, receive: false, order: 6 }); // the building being placed, see-through (drawGhost)
   // real building models (blds.js): the same, for the buildings
-  if (opt.blds !== false) loadBlds(new URL('../assets/next/blds.json', import.meta.url).href);
+  if (opt.blds !== false && !BLD.ready && !BLD.loading) loadBlds(new URL('../assets/next/blds.json', import.meta.url).href);
   const SKIN_S = 7.2; // sim pixels per metre: a 1.8 m soldier stands 13 px, like the low-poly ones
   // near soldiers get the full model, far ones (or every one on the two lowest graphics levels) the light copy
   const SKIN_FAR2 = 460 * 460;
@@ -1392,7 +1394,7 @@ export async function createView(host, overlay, S, opt = {}) {
     quality(q, a) { if (q != null) setLevel(q >= 2 ? 4 : q >= 1 ? 3 : 2, a); return LEVELS[level].post; },
     gpu() { return { name: GPU.name, soft: GPU.soft, backend: st.backend }; },
     gfx(l, a) { if (l != null) setLevel(l, a); return { level, auto, post: LEVELS[level].post, pixelRatio: st.pixelRatio(), avg: +frameAvg.toFixed(1), backend: st.backend }; },
-    dispose() { dead = true; for (const [t, ev, f, c] of L) t.removeEventListener(ev, f, c); try { renderer.dispose(); } catch (e) { /* lost already */ } st.canvas.remove(); },
+    dispose() { dead = true; for (const [t, ev, f, c] of L) t.removeEventListener(ev, f, c); BLD.onReady.length = BIO.onReady.length = 0; st.dispose(); },
     // the soldier packs: their state by Age ('loading', 'ready', 'failed', or null: not asked for yet); loadSkinPacks([2, 3])
     // asks for those now (tests, boards), still one at a time
     skinPacks() { const o = {}; for (let n = 1; n <= 5; n++) o[n] = packState(n); return o; },

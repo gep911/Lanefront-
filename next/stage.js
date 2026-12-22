@@ -114,6 +114,13 @@ export async function createStage(host, o = {}) {
       if (L.every > 1) sun.shadow.needsUpdate = st.frame % L.every === 0;
       if (pipe) pipe.render(); else renderer.render(scene, camera);
     },
+    // three.js gives up half way when the device is already gone (its dispose() is async: nothing to catch at the call), which
+    // would keep all of WebGPU's graphics memory next to the WebGL 2 view's: the device itself is what frees it
+    dispose() {
+      const dev = renderer.backend && renderer.backend.device; renderer.onError = renderer.onDeviceLost = () => {};
+      const gone = () => { try { if (dev && dev.destroy) dev.destroy(); } catch (e) { /* gone already */ } };
+      Promise.resolve().then(() => renderer.dispose()).then(gone, gone); cv.remove();
+    },
     info() { const r = renderer.info.render; return { calls: r.drawCalls || r.calls, tris: r.triangles }; }
   };
   st.setLevel(o.level != null ? o.level : 3);

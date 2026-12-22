@@ -46,7 +46,9 @@ export async function loadSkins(url, age = 1) {
       const geoOf = (b64, tris) => {
         const g = decode(unb64(b64), P.posQ), n = g.attributes.position.count;
         // the model's hunch (d.build[2], see buildOf in the bake), the same on every vertex: the material bends the body by it
-        g.setAttribute('lean', new THREE.BufferAttribute(new Uint8Array(n).fill(Math.round(Math.min(1, ((d.build && d.build[2]) || 0) / 0.5) * 255)), 1, true));
+        // (a float: WebGPU has no one-byte vertex format in three.js 0.187, and one attribute it cannot lay out stops the whole frame, so
+        // the view went black with the first soldier on the field: GEP 2026-12-21)
+        g.setAttribute('lean', new THREE.BufferAttribute(new Float32Array(n).fill(Math.round(Math.min(1, ((d.build && d.build[2]) || 0) / 0.5) * 255) / 255), 1));
         g.userData.attrs = ['position', 'normal', 'uv', 'bi', 'bw', 'misc', 'lean']; g.userData.tris = tris; g.userData.top = d.h * 7.2 * ((d.build && d.build[0]) || 1); return g;
       };
       const mdl = { key: k, pool: age + ':' + k, pk, geo: geoOf(d.b64, d.tris), style: d.style, dwarf: d.dwarf, h: d.h, riderSeat: d.riderSeat || null, race: k.slice(0, 3), mountKey: d.mount || null, beast: !!d.beast, fly: !!d.fly, scale: d.scale || 1, build: d.build || null };
