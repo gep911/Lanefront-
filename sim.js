@@ -173,7 +173,7 @@ const UNITS = {
     blurb: 'A hydrogen dirigible that drifts over the battle and drops fire bombs on packed ranks, guns and buildings. Nothing on the ground reaches it but balloon guns; gun skiffs hunt it.' },
   skiff: { name: 'Gun skiff', age: 2, cls: 'air', fly: true, hover: true, patrol: true, hp: 200, armor: 2, speed: 55, r: 11, cost: 180, cycle: 14, look: 'skiff',
     weapons: [{ name: 'Swivel guns', type: 'aa', dmg: 14, pen: 10, range: 110, cd: 1, proj: 'bullet', air: true, airOnly: true }],
-    blurb: 'A small, fast powered airship with swivel guns. Patrols over your half of the lane and hunts balloons and war airships. Cannot fire at the ground.' },
+    blurb: 'A small, fast powered airship with swivel guns. Patrols the lane, short of the enemy base, and hunts balloons and war airships. Cannot fire at the ground.' },
   // ---- anti-air escort (GEP 2026-12-18: "a ground anti-air unit that will try to avoid the front line, but will stay close enough
   // to protect it from air attacks"). One in every Age from here on: it keeps behind its own line (escortSpot), never fights on
   // the ground, and its guns fire on the move.
@@ -193,7 +193,7 @@ const UNITS = {
     weapons: [{ name: '75 mm gun', type: 'pen', dmg: 150, pen: 85, range: 170, cd: 3.5, proj: 'shell' },
               { name: 'Coaxial MG', type: 'pierce', dmg: 5, pen: 8, range: 120, cd: 0.25, proj: 'bullet' }], blurb: '60 mm of steel. No pre-gunpowder weapon can penetrate it.' },
   fighter: { name: 'Fighter', age: 3, cls: 'air', fly: true, patrol: true, hp: 260, armor: 6, speed: 270, r: 9, cost: 260, cycle: 14, look: 'fighter',
-    weapons: [{ name: 'Wing guns', type: 'aa', dmg: 10, pen: 12, range: 130, cd: 0.15, proj: 'bullet', air: true, airOnly: true }], blurb: 'Hunts aircraft. Holds the sky over your half of the lane.' },
+    weapons: [{ name: 'Wing guns', type: 'aa', dmg: 10, pen: 12, range: 130, cd: 0.15, proj: 'bullet', air: true, airOnly: true }], blurb: 'Hunts aircraft. Holds the sky over the lane, short of the enemy base.' },
   bomber: { name: 'Dive bomber', age: 3, cls: 'air', fly: true, sortie: 1, hp: 300, armor: 6, speed: 150, r: 10, cost: 320, cycle: 16, look: 'bomber',
     weapons: [{ name: '250 kg bomb', type: 'blast', dmg: 220, pen: 70, range: 60, cd: 6, splash: 30, proj: 'bomb' }], blurb: 'Dives on armor with one heavy bomb per sortie, then flies home to rearm. Easy prey for fighters and flak.' },
   stratbomber: { name: 'Strategic bomber', age: 3, cls: 'air', fly: true, raid: true, ammo: 4, hp: 380, armor: 3, speed: 70, r: 13, cost: 400, cycle: 70, look: 'heavybomber',
@@ -1122,7 +1122,8 @@ const footKind = d => !d || d.cat === 'hq' ? 'hq' : d.sea ? 'sea' : d.cat === 'w
 // the Ages (the next-Age version a building is refitted into stands on the same ground), so the size goes by how dear the whole
 // line is: each version's price over its Age's plainest building (AGE_PLAIN), averaged; SIZE_2 and up two cells, SIZE_4 and up
 // four. So the Barracks line is one cell, the archery line (to rocket batteries) two, the Stables line (cavalry, then tanks) and
-// the Castle line a block, strikes a block. Race buildings take the size of the Humanity building in their role (def.base).
+// the Castle line a block, strikes a block. A race's line takes the size of the Humanity buildings in its roles (def.base): the
+// one most of them have, for the whole line, as its roles can change from Age to Age (bow range, then musket yard).
 // Walls, line works, mines and the HQ are not sized this way. A quay is two cells wide for 2 and 4 (the shore sets its depth).
 const AGE_PLAIN = [0, 150, 190, 250, 450, 1000], SIZE_2 = 1.9, SIZE_4 = 3;
 const BLD_R = [0, 16, 22, 22, 30]; // a building's body radius (what reaches it, what it shields) by its cells
@@ -1139,9 +1140,12 @@ function cellsOf(d) {
     CELLS = new Map();
     for (const k in BUILDINGS) { const r = find(k), m = sum[r] / n[r]; CELLS.set(k, m >= SIZE_4 ? 4 : m >= SIZE_2 ? 2 : 1); }
     CELLS.key = key;
+    const votes = {};
+    for (const k in BUILDINGS) { const b = BUILDINGS[k].base; if (b && b !== k) { const r = find(k), v = votes[r] || (votes[r] = {}), c = cellsOf(BUILDINGS[b]); v[c] = (v[c] || 0) + 1; } }
+    for (const k in BUILDINGS) { const b = BUILDINGS[k].base, v = b && b !== k && votes[find(k)]; if (v) CELLS.set(k, [4, 2, 1].reduce((m, c) => (v[c] || 0) > (v[m] || 0) ? c : m)); }
   }
   const k = CELLS.key.get(d), base = d.base && BUILDINGS[d.base];
-  return base && base !== d ? cellsOf(base) : CELLS.get(k) || 1;
+  return CELLS.get(k) || (base && base !== d ? cellsOf(base) : 1);
 }
 // half the width (across the lane) and half the depth (along it) of the ground a building covers
 function footHalf(d) {
@@ -1436,6 +1440,7 @@ function createGame(opts) {
     const hq = addBuilding(s, P.id, null, null);
     hq.x = P.side === 0 ? HQ_X : W - HQ_X; hq.y = LANE_MID + P.base * BASE_DY;
   }
+  if (s.mode === 'match') for (const P of s.players) recalc(s, P.id); // race traits (the Dwarves' income) count from the first second
   if (s.test) { hqOf(s, 1).immortal = true; testMidWall(s, 1); s.ai.next = TEST_GAP; } // the test room: its HQ cannot fall, the middle wall from the start
   return s;
 }
@@ -1911,7 +1916,7 @@ const FAITHS = {
           fe('Gilded halo', 'The ward turns aside 2% more shots (6% in all)', [{ ward: 0.02 }]),
           fe('Hallowed walls', 'Buildings, walls and the HQ turn aside 5% more shots', [{ wardB: 0.05 }])],
       3: [fe('Dawn\'s mercy', 'Units heal 0.6% of their health per second', [{ regen: 0.006 }]),
-          fe('Brighter halo', 'The ward turns aside 3% more shots (7% in all)', [{ ward: 0.03 }]),
+          fe('Brighter halo', 'The ward turns aside 3% more shots', [{ ward: 0.03 }]),
           fe('Sanctuary', 'HQ +20% health; buildings repair 0.3% of their health per second', [{ hqHp: 0.2, repair: 0.003 }])],
       4: [fe('Shining plate', '+15% armor for all units', [{ armor: 0.15 }]),
           fe('Radiant walls', 'Buildings, walls and the HQ turn aside 8% more shots', [{ wardB: 0.08 }]),
@@ -1976,7 +1981,7 @@ const FAITHS = {
       2: [fe('Ancestral muster', 'Soldiers and riders rise 5% more often (30% in all)', [{ cls: F_LIVE, rise: 0.05 }]),
           fe('Family regiments', 'Infantry: +10% health', [{ cls: F_INF, hp: 0.1 }]),
           fe('Village levies', 'Infantry is produced 12% faster', [{ cls: F_INF, rate: 0.12 }])],
-      3: [fe('Honored dead', 'Soldiers and riders rise 10% more often (35% in all)', [{ cls: F_LIVE, rise: 0.1 }]),
+      3: [fe('Honored dead', 'Soldiers and riders rise 10% more often', [{ cls: F_LIVE, rise: 0.1 }]),
           fe('Kinship', 'Infantry: +15% health', [{ cls: F_INF, hp: 0.15 }]),
           fe('Many hands', 'Infantry is produced 20% faster', [{ cls: F_INF, rate: 0.2 }])],
       4: [fe('Unbroken line', 'The risen stand up with full health', [{ riseHp: 0.5 }]),
@@ -2017,7 +2022,7 @@ function devote(s, side, b, key) {
   if (!off) return P.age < MAX_AGE ? 'The next Age opens new tenets' : 'Every tenet is chosen';
   if (P.mat < off.cost) return 'Not enough Material';
   if (off.kind === 'pick') {
-    if (!FAITHS[key]) return 'Choose a religion first';
+    if (!Object.prototype.hasOwnProperty.call(FAITHS, key)) return 'Choose a religion first'; // (an order from the network can name anything)
     P.faith = { key, t: {}, at: s.t };
   } else {
     const m = /^(\d):(\d)$/.exec(String(key || ''));
@@ -2487,7 +2492,7 @@ function callCommander(s, side, key) {
 }
 // Calls off a hero in training: its full price goes back to whoever paid it.
 function cancelHero(s, side, kind) {
-  const P = s.players[side], tr = heroTraining(s, side, kind);
+  const P = s.players[side], tr = HERO_KINDS.includes(kind) ? heroTraining(s, side, kind) : null; // (an order from the network can name anything)
   if (!tr) return 'Nothing is training';
   P.train[kind] = null;
   if (P.purse && tr.k !== P.cur && P.purse[tr.k] != null) P.purse[tr.k] += tr.cost; else P.mat += tr.cost;
@@ -2978,10 +2983,10 @@ function ageUp(s, side) {
   P.mat -= c; P.research = AGE_TIME[P.age];
   return null;
 }
-function finishAge(s, side) {
+function finishAge(s, side) { // side: the player
   const P = s.players[side];
   P.age++; P.research = 0;
-  const hq = s.buildings.find(b => b.hq && b.side === side);
+  const hq = hqOf(s, side); // its own HQ (on the 2v2 island a side has two)
   if (hq) {
     const frac = hq.hp / hq.maxHp, n = mkStructure(s, side, null, null, P.age);
     Object.assign(hq, { def: n.def, age: P.age, armor: n.armor, maxHp: n.maxHp, hp: n.maxHp * frac, weapons: n.weapons, ws: n.ws, hqHpM: 1 });
@@ -5450,7 +5455,7 @@ function aiAct(s, side, X) {
   // Material buildings: all eleven early (Normal and Easy keep fewer, built more slowly at first)
   const incT = aiIncT(P, L);
   if (me.inc < (L.ecoGap ? Math.min(incT, 1 + Math.floor(t / L.ecoGap)) : incT) && !overrun) { const r = want(ofAge('econ', d => d.income)[0]); if (r === 1) return true; if (r === -1) return false; }
-  // two perks each Age (a slot left unused is lost at the next Age-up, so they come before the Age-up below)
+  // two perks each Age (a slot left unused stays open, but prices rise with the Age, so they come before the Age-up below)
   if (!overrun) { const r = aiBuyPerk(s, side, X, false); if (r === 1) return true; if (r === -1) return false; }
   if (aiTrade(s, side, X, want) === 1) return true;
   // Anti-air the moment the enemy shows aircraft: fighters for the lane, guns for the base

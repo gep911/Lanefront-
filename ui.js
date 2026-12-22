@@ -1328,7 +1328,7 @@ function hint() {
   const h = $('bhint');
   let t = '';
   if (aim && aimTargets().length) { const a = S.aimOf(aim.b); t = `Aiming <b>${esc(aim.group && aim.group.length > 1 ? aim.group.length + ' × ' + aim.b.def.name : aim.b.def.name)}</b> · radius <b>${Math.round(a.r)}</b> · click any spot on the map${aimTargets().length > 1 ? ' · drag a path to spread them along it' : ''} · scroll to zoom · Esc cancels`; }
-  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water' : ''}: it locks on the grid · hold Alt to place off the grid${lineKey(place) ? ' · drag to lay a line' : ''} · hold Shift to keep placing · Esc or right-click to stop`;
+  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water' : ''}${lineKey(place) ? ' · drag to lay a line' : ''} · Alt: off the grid · Shift: keep placing · Esc or right-click: stop`;
   else if (menuSpot()) t = 'Pick what to build here, in the panel or the bar below · Esc closes';
   else if (g && several()) { const n = picked().length; if (n > 1) t = `<b>${n}</b> buildings selected · Shift-click a building to add or remove it · Esc clears`; }
   h.hidden = !t; if (h.dataset.t !== t) { h.innerHTML = t; h.dataset.t = t; }
@@ -1954,7 +1954,7 @@ function weaponTable(ws) {
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? 'patrols the sky over your half of the lane' : U.sortie ? `${U.sortie} bomb${U.sortie > 1 ? 's' : ''} per sortie, then rearms at its field` : U.raid ? 'flies straight for its target, bombs it and flies home' : 'flies'),
+  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `${U.sortie} bomb${U.sortie > 1 ? 's' : ''} per sortie, then rearms at its field` : U.raid ? 'flies straight for its target, bombs it and flies home' : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -3094,7 +3094,7 @@ function spreadAlong(P, n) {
   return out;
 }
 function launchIn(b) { // seconds to this building's next launch (strike or bomber); Infinity while it is still being built
-  const P = g.players[ME];
+  const P = g.players[MEP];
   if (b.cons != null) return Infinity;
   if (b.def.strike) return (S.strikeCycle(b) - b.timer) / Math.max(0.05, P.ratio);
   return b.def.unit ? (1 - b.prog) * (b.def.cat === 'strike' ? S.raidCycle(b) : S.UNITS[b.def.unit].cycle) / Math.max(0.05, P.rate) : Infinity;

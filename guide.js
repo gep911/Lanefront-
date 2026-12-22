@@ -185,7 +185,7 @@ function tips(S, g, pl, k, mem) {
   }
 
   // ---- threats: enemies in the base with no defenses, aircraft with no anti-air, strike buildings with no counter ----
-  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_W - (S.BACK || 0) + 160; // (from the HQ: as before the room behind the base)
+  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_W - (S.BACK || 0) + 160 && Math.abs(u.y - hq.y) < 380; // (from the HQ: as before the room behind the base; my own base's rows, not my ally's on the 2v2 island)
   const nearV = seenFoes.filter(u => nearHq(u) && !u.def.scout && !u.def.support && !aaW(u.def)).reduce((a, u) => a + u.cost, 0);
   const homeV = g.units.filter(u => u.alive && own(u) && nearHq(u) && !u.def.scout && !u.def.support).reduce((a, u) => a + u.cost, 0);
   const guns = mine.filter(b => b.def.cat === 'defense' && b.def.weapons && !aaW(b.def));
@@ -202,7 +202,7 @@ function tips(S, g, pl, k, mem) {
   const kinds = new Set(foeStrikes.map(d => d.strike ? d.strike.kind : 'bombers'));
   for (const kind of kinds) {
     const [has, ctr, what] = kind === 'icbm' ? [mine.some(b => b.def.abm), ofAge('defense', d => d.abm)[0], 'ICBM silo']
-      : kind === 'orbital' ? [mine.some(b => b.def.shield && !b.hq), ofAge('defense', d => d.shield)[0], 'orbital lance array'] // the Age 5 HQ's own veil only covers the HQ
+      : kind === 'orbital' || kind === 'plasma' ? [mine.some(b => b.def.shield && !b.hq), ofAge('defense', d => d.shield)[0], kind === 'plasma' ? 'Vesper plasma cannon' : 'orbital lance array'] // the Age 5 HQ's own veil only covers the HQ
       : [myAA, aaKey || fKey, 'bomber wing'];
     if (has) continue;
     add('strike-' + kind, 76, 'warn', `Enemy ${what} scouted`,
@@ -213,7 +213,7 @@ function tips(S, g, pl, k, mem) {
     'There is no room left on your land up to the build line. Grow by upgrades now: levels, and older buildings to your Age. Selling a weak building frees its ground.');
 
   // ---- seeing the enemy, and support buildings once the army is going ----
-  const foeHq = g.buildings.find(b => b.hq && b.side === foe);
+  const foeHq = g.buildings.find(b => b.hq && b.alive && b.side === foe);
   const scouted = foeHq && ((!g.fog || S.visible(g, side, foeHq)) || (memo && memo.has(foeHq.id)));
   const scoutKey = cheapest(ofAge('intel', d => d.unit));
   if (t > 120 && !scouted && !mine.some(b => b.def.cat === 'intel') && scoutKey)

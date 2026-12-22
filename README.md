@@ -13,7 +13,7 @@ own; destroy the enemy HQ to win.
 2. One player presses **Play online**, types a name and presses **Host**. They get a 5-letter room code and an invite link
    (**Copy invite link**).
 3. Friends open the invite link (or press **Play online** and type the code), type a name and press **Join**.
-4. The host puts players and AIs (Easy, Normal or Hard) on the Blue and Red teams, up to 4 players and 4 seats per team, and
+4. The host puts players and AIs (Easy, Normal, Hard or Expert) on the Blue and Red teams, up to 4 players and 2 seats per team, and
    presses **Start match**.
 
 **Practice vs AI** sets up the same teams offline. If someone is told their game is a different version, the site was just
@@ -28,7 +28,7 @@ It only holds the built game for GitHub Pages: the game's scripts, the 3D view's
 (`assets/next/`) and music (`assets/music/`), copied by `tools/publish-pages.js` from the game's development repository
 (three.js comes from the jsDelivr CDN). Don't edit them here: the next build replaces them. `build-files.txt` lists what the build wrote.
 
-Current build: Lanefront online build aab1be5, 2026-12-21.
+Current build: Lanefront online build 4f868b6, 2026-12-22.
 
 ## Credits
 
