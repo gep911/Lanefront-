@@ -3203,9 +3203,29 @@ document.addEventListener('pointerdown', e => { if (e.target.closest('button')) 
 document.addEventListener('pointerup', () => setTimeout(() => { pressing = false; }, 60), true);
 document.addEventListener('pointercancel', () => { pressing = false; }, true);
 let uiT = 0;
-const SIM_MS = 16; // battle steps a frame may take before the rest wait (see frame)
+const SIM_MS = 16; // battle steps a frame may take before the rest wait (see simFrame)
+// The battle, the picture and the panels each run on their own, and the next frame is asked for whatever happens: a fault in one
+// of them used to end the loop, so the whole game stood still for good (GEP 2026-12-22: "stable enough with lots of units"). A
+// fault is still thrown for the console (and the tests), once for each kind, outside the loop.
+const FAULTS = new Map(); // what went wrong -> how often
+function guard(what, f, a, b) {
+  try { return f(a, b); } catch (e) {
+    const k = what + ': ' + (e && e.message || e), n = (FAULTS.get(k) || 0) + 1; FAULTS.set(k, n);
+    if (n === 1) { console.warn('Lanefront: a fault in the ' + what + ', going on'); setTimeout(() => { throw e; }); }
+  }
+}
 function frame(ts) {
-  const raw = Math.min(1, (ts - last) / 1000 || 0), dt = Math.min(0.1, raw); last = ts;
+  try {
+    const raw = Math.min(1, (ts - last) / 1000 || 0), dt = Math.min(0.1, raw); last = ts;
+    const simDt = guard('battle', simFrame, dt) || 0;
+    guard('effects', eventFrame, simDt);
+    lastDt = dt; lastFx = simDt; lastRaw = raw;
+    guard('picture', drawFrame, dt, simDt);
+    uiT -= raw; // real time: the countdowns keep up when frames are slow
+    if (uiT <= 0) { uiT = 0.25; guard('panels', panelFrame); }
+  } finally { requestAnimationFrame(frame); } // (last: three.js clears its counters in a callback of its own, which has to stay ahead of this one)
+}
+function simFrame(dt) { // -> seconds of battle played
   let simDt = 0;
   if (NET()) { const t0 = g.t; Net.frame(dt); simDt = isPaused() ? 0 : g.winner || g.result ? dt : Math.max(0, Math.min(0.25, g.t - t0)); } // online: the host's ticks drive the battle
   else if (!paused && !g.winner && !g.result) {
@@ -3219,33 +3239,34 @@ function frame(ts) {
       if (acc >= 1 / 30 && performance.now() - t0 > SIM_MS) { acc = Math.min(acc, 2 / 30); break; }
     }
   } else if (!paused) simDt = dt; // let smoke settle after the battle ends
-  for (const e of g.events) { if (e.k === 'alert') showAlert(e); else V3 ? View3D.onEvent(e, evSeen) : FX.onEvent(e, evSeen); }
-  g.events.length = 0;
+  return simDt;
+}
+function eventFrame(simDt) {
+  const E = g.events.slice(); g.events.length = 0; // (emptied first: one that throws is not met again)
+  for (const e of E) { if (e.k === 'alert') showAlert(e); else V3 ? View3D.onEvent(e, evSeen) : FX.onEvent(e, evSeen); }
   if (!V3) FX.update(simDt);
-  lastDt = dt; lastFx = simDt; lastRaw = raw;
+}
+function drawFrame(dt, simDt) {
   covered = !!V3 && COVERS.some(id => { const el = $(id); return el && !el.hidden; });
   if (!covered) { coverDt = coverFx = 0; draw(); }
   else { coverDt += dt; coverFx += simDt; if (coverDt >= COVER_EVERY) { lastDt = Math.min(0.25, coverDt); lastFx = coverFx; coverDt = coverFx = 0; draw(); } }
-  uiT -= raw; // real time: the countdowns keep up when frames are slow
-  if (uiT <= 0) {
-    uiT = 0.25;
-    if (!pressing) { hud(); if (menu) renderMenu(); } // never swap buttons out from under a press
-    if (sel && !sel.alive) { sel = null; }
-    if (aim && (!aimTargets().length || g.winner || g.result)) endAim(true);
-    renderInfo();
-    if ((g.winner || g.result) && !lastOver) {
-      lastOver = true; menu = null; setPlace(null); $('over').hidden = false;
-      if (g.winner) {
-        const ws = g.winner === 'draw' ? -1 : g.winner === 'player' ? 0 : 1, team = g.players.length > 2;
-        const lost = side => S.teamOf(g, side).reduce((a, Q) => a + Q.lost, 0); // (the island map: both bases of a side)
-        $('overT').textContent = ws < 0 ? 'Draw' : ws === ME ? 'Victory' : 'Defeat';
-        $('overP').textContent = `Match time ${Math.floor(g.t / 60)}:${String(Math.floor(g.t % 60)).padStart(2, '0')}. Units lost: ${team ? 'your team' : 'you'} ${lost(ME)}, enemy ${lost(FOE())}.`;
-        $('overB').textContent = NET() ? (Net.isHost() ? 'Back to the lobby' : 'Room') : 'New match'; $('overM').textContent = NET() ? 'Leave' : 'Main menu';
-      }
-      else { const left = g.units.filter(u => u.alive); $('overT').textContent = g.result === 'draw' ? 'Draw' : (g.result === 'blue' ? 'Blue wins' : 'Red wins'); $('overP').textContent = `${left.length} ${left.length === 1 ? 'unit' : 'units'} left standing after ${g.t.toFixed(0)}s.`; $('overB').textContent = 'Run again'; }
+}
+function panelFrame() {
+  if (!pressing) { hud(); if (menu) renderMenu(); } // never swap buttons out from under a press
+  if (sel && !sel.alive) { sel = null; }
+  if (aim && (!aimTargets().length || g.winner || g.result)) endAim(true);
+  renderInfo();
+  if ((g.winner || g.result) && !lastOver) {
+    lastOver = true; menu = null; setPlace(null); $('over').hidden = false;
+    if (g.winner) {
+      const ws = g.winner === 'draw' ? -1 : g.winner === 'player' ? 0 : 1, team = g.players.length > 2;
+      const lost = side => S.teamOf(g, side).reduce((a, Q) => a + Q.lost, 0); // (the island map: both bases of a side)
+      $('overT').textContent = ws < 0 ? 'Draw' : ws === ME ? 'Victory' : 'Defeat';
+      $('overP').textContent = `Match time ${Math.floor(g.t / 60)}:${String(Math.floor(g.t % 60)).padStart(2, '0')}. Units lost: ${team ? 'your team' : 'you'} ${lost(ME)}, enemy ${lost(FOE())}.`;
+      $('overB').textContent = NET() ? (Net.isHost() ? 'Back to the lobby' : 'Room') : 'New match'; $('overM').textContent = NET() ? 'Leave' : 'Main menu';
     }
+    else { const left = g.units.filter(u => u.alive); $('overT').textContent = g.result === 'draw' ? 'Draw' : (g.result === 'blue' ? 'Blue wins' : 'Red wins'); $('overP').textContent = `${left.length} ${left.length === 1 ? 'unit' : 'units'} left standing after ${g.t.toFixed(0)}s.`; $('overB').textContent = 'Run again'; }
   }
-  requestAnimationFrame(frame);
 }
 window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, runScenario, setPlace, placeAt, ghost: () => ghost, grid: () => gridCells(), openScreen, openBuilding, startAim, endAim, aim: () => aim, // debug/test hook
   me: () => ME, seat: () => MYSEAT, act, startGame, endOnline, remap, toast, // online (net.js)
@@ -3253,6 +3274,7 @@ window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, run
   bar: { slotsOf, barTabs, barFit, BAR }, // fixed build bar slots (bar-slots.js)
   openTitle: () => { $('screen').hidden = false; $('resumeB').hidden = !started; }, closeTitle: () => { $('screen').hidden = true; } };
 LF.bars = { actOf, barH }; // the activity bars' check (activity-bars.js)
+LF.faults = FAULTS; // what the frame loop caught (soak.js)
 LF.minimap = mmProbe; // the minimap's check
 // A battle runs behind the title screen; New match starts a fresh one.
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;

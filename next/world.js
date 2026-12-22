@@ -380,9 +380,12 @@ export function createWorld(st, ctx) {
   // and rims are only thrown up on ground that is still whole.
   function dent(x, y, r, depth) {
     if (!W.HG || craters > 1500) return;
-    craters++;
     const n = W.gnx + 1, i0 = Math.max(0, Math.floor((x - r * 1.45) / GD)), i1 = Math.min(W.gnx, Math.ceil((x + r * 1.45) / GD));
     const j0 = Math.max(0, Math.floor((y - r * 1.45 + MARGIN) / GD)), j1 = Math.min(W.gny, Math.ceil((y + r * 1.45 + MARGIN) / GD));
+    // (a plane shot down past the edge of the ground: nothing to dig. Its rows would come out negative in flushDents, and WebGPU
+    // throws on that in the middle of the frame: the picture went black and the view had to start again)
+    if (!(i1 >= i0 && j1 >= j0)) return;
+    craters++;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const k = j * n + i; if (W.WL[k] === W.WL[k] && wetAt(i * GD, j * GD - MARGIN)) continue;
       const d = Math.hypot(i * GD - x, j * GD - MARGIN - y) / r; if (d >= 1.45) continue;

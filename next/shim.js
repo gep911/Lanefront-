@@ -2,8 +2,8 @@
    page's import map). It is the game's only view: the classic one (view3d.js) was taken out on 2026-12-19 and is kept on the
    branch claude/classic-view-archive.
    Loaded right before ui.js. ui.js calls View3D.init while it loads, before an ES module can be ready, so window.View3D starts
-   as a stand-in that answers at once and forwards everything to the view once its module has loaded. If the WebGPU device is
-   lost mid-game, the view starts again on WebGL 2. #webgl (or ?webgl) in the address skips WebGPU.
+   as a stand-in that answers at once and forwards everything to the view once its module has loaded. If the graphics
+   device is lost mid-game, the view starts again (relaunch below). #webgl (or ?webgl) in the address skips WebGPU.
    The sim, the rules and the interface don't depend on it: the view only draws the game state. */
 (function (root) {
 'use strict';
@@ -47,29 +47,44 @@ const shim = {
   reset() { if (ready()) real.reset(); },
   get real() { return real; }
 };
-// start the view (force: WebGL 2 even where WebGPU is there). If the WebGPU device is lost mid-game, start again on WebGL 2.
+// start the view (force: WebGL 2 even where WebGPU is there). If the graphics device is lost mid-game, start again.
 function launch(force) {
   const [stage, overlay, S] = args, url = root.LF_NEXT_URL || new URL('next/view.js', document.baseURI).href; // (the single-file build sets LF_NEXT_URL)
-  import(url).then(m => m.createView(stage, overlay, S, { forceWebGL: force, onLost: info => relaunch(info) })).then(v => {
+  const turn = ++launches; // (a view that comes up after it was given up on, or that reports its loss twice, is not the one in charge)
+  import(url).then(m => m.createView(stage, overlay, S, { forceWebGL: force, onLost: info => { if (turn === launches) relaunch(info, force); } })).then(v => {
+    if (turn !== launches) { v.dispose(); return; }
     real = v;
     if (state.side) v.setSide(state.side);
     v.covers(state.covers);
     if (state.view) v[state.view[0]].apply(v, state.view[1]);
     if (state.cam) v.camera(state.cam);
     root.dispatchEvent(new CustomEvent('lf-renderer', { detail: { mode: 'next', backend: v.gpu().backend } }));
-  }).catch(err => { if (force || !relaunching) fail(err, force); else launch(true); });
+  }).catch(err => { if (turn === launches) fail(err, force); });
 }
-let relaunching = false;
-function relaunch(info) {
-  if (relaunching) return; relaunching = true;
-  console.warn('3D view: the WebGPU device was lost, going on with WebGL 2', info);
-  const old = real; real = null;
+// The graphics device went away (the driver started again, the computer woke up, the card was busy elsewhere), or WebGPU could not
+// finish a frame. A lost WebGPU device is a passing thing: WebGPU again, the first time in ten minutes. After that, and after a
+// frame it cannot draw (it would fail the same way again), WebGL 2. A lost WebGL 2 context starts again too, as often as it
+// takes: once was all it got before, and the picture then stood still until the page was loaded again.
+const AGAIN = 6e5, losses = []; // losses: when the last ones were
+let launches = 0;
+function relaunch(info, wasWebGL) {
+  const now = Date.now(), why = info && info.reason, old = real;
+  while (losses.length && now - losses[0] > AGAIN) losses.shift();
+  losses.push(now); launches++; real = null;
+  const gl = wasWebGL || (old && old.gpu().backend !== 'WebGPU') || why === 'frame' || why === 'error' || losses.length > 1;
+  console.warn('3D view: the graphics device was lost, going on with ' + (gl ? 'WebGL 2' : 'WebGPU'), info && info.message || info);
   if (old) { try { state.cam = old.camera(); state.side = old.side(); } catch (e) { /* gone */ } try { old.dispose(); } catch (e) { /* gone */ } }
-  launch(true);
+  // (straight away; when it keeps going, a little later each time, 20 seconds at most)
+  setTimeout(launch, losses.length < 3 ? 0 : Math.min(20000, 1000 * 2 ** (losses.length - 3)), gl);
 }
-// WebGPU would not start: try WebGL 2 once; if that fails too, say why on the title screen (the game cannot be drawn)
+// the view would not start. WebGPU: try WebGL 2. WebGL 2, in a game that was being drawn: the driver may still be starting again,
+// so try some more. Else say why on the title screen (the game cannot be drawn)
+let shown = false;
+root.addEventListener('lf-renderer', e => { if (e.detail.mode === 'next') { shown = true; tries = 0; } });
+let tries = 0;
 function fail(err, wasWebGL) {
-  if (!wasWebGL && !relaunching) { relaunching = true; console.warn('3D view: could not start on WebGPU, trying WebGL 2', err); launch(true); return; }
+  if (!wasWebGL) { console.warn('3D view: could not start on WebGPU, trying WebGL 2', err); launch(true); return; }
+  if (shown && tries++ < 8) { console.warn('3D view: could not start again, trying once more', err); setTimeout(launch, 1000 * tries, true); return; }
   dead = true;
   console.error('3D view: could not start', err);
   root.dispatchEvent(new CustomEvent('lf-renderer', { detail: { mode: 'none', error: String(err && err.message || err) } }));
