@@ -6,7 +6,8 @@ import * as THREE from 'three/webgpu';
 import { pass, mrt, output, normalView, vec2, vec3, vec4, float, uniform, mix, dot, max, min, clamp, smoothstep, length, screenUV, screenCoordinate, texture, reference, interleavedGradientNoise, vogelDiskSample, acesFilmicToneMapping, Fn } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { AIR, mistNode } from './air.js';
+import { AIR } from './air.js';
+import { mistNode } from './mist.js';
 import { WARM } from './rig.js';
 
 // Graphics levels, the same five the old view had (ui.js shows them as Lowest..High and Auto moves between them):

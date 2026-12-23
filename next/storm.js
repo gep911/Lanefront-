@@ -1,9 +1,9 @@
 // Lanefront "next" renderer: the storm over the battle (GEP 2026-12-22: "storm; lightning and gusts"). It moves the numbers in
 // air.js and draws what the wind and the sky throw about:
 // - gusts: patches of racing air, no two alike: anywhere in the view, small or (seldom) wide, now one alone, now a few in a row,
-//   each with its own way, speed and strength. Trees, grass and flags bend under one (rig.js), the grass shines (world.js), pale
-//   wisps race over whatever it crosses, roofs and paving too (air.js), smoke is swept along (fx.js, toon.js), and leaves and low
-//   scud fly with it. None with reduced motion.
+//   each with its own way, speed and strength. Trees, grass and flags bend under one (rig.js), the grass pales a little
+//   (world.js), smoke is swept along (fx.js, toon.js), leaves fly with it. What shows the wind is a few fine lines (wind.js), well
+//   apart from each other: some with every gust, and one now and then anywhere in the view. None with reduced motion.
 // - lightning: now a glow inside the clouds, now a stroke that comes down outside the lane or on a mountain. The mist lights up round it, the whole
 //   field for a tenth of a second, with shadows thrown from the stroke. Never where soldiers fight (a mage's bolt means something
 //   there), never behind the menus, and with the system's reduced-motion setting only a slow, faint glow.
@@ -12,6 +12,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, cameraProjectionMatrix, cameraViewMatrix, exp, float, max, normalize, uniform, varying, vec2, vec3, vec4, Fn } from 'three/tsl';
 import { AIR, WIND } from './air.js';
 import { STORM } from './stage.js';
+import { createWindLines, past, rocksOf } from './wind.js';
 import { Pool } from './rig.js';
 import { Kit, F, col } from './kit.js';
 
@@ -80,20 +81,40 @@ export function createStorm(st, c) {
   fx.wind[0] *= 1.5; fx.wind[1] *= 1.5; AIR.calm.value = CALM_WIND; still();
   const X = x => x - S.W / 2, Z = y => y - S.MID, gy = (x, z) => world.ground(x + S.W / 2, z + S.MID);
   const landOf = (x, z) => { const m = world.map, T = S.Terrain || window.LanefrontTerrain; return (m && m.lands && T && T.landAt && T.landAt(m, x + S.W / 2, z + S.MID)) || 'human'; };
+  const snowAt = (x, z) => { const u = x + S.W / 2, yard = S.BUILD_X || S.BASE_W; return u > yard && u < S.W - yard && landOf(x, z) === 'dwarf' ? 1 : 0; }; // (a base's yard is swept)
+  let rocks = [], rocksFor = null; const rocksNow = () => { if (rocksFor !== world.map) { rocksFor = world.map; rocks = rocksOf(world.map, -S.W / 2, -S.MID); } return rocks; }; // (the wind goes round them)
+  const lines = createWindLines(scene, gy, snowAt, rocksNow), due = [], near = []; let lineIn = rnd(0.5, 2); // the lines' waiting list; where the last ones went
   const _v = new THREE.Vector3(), onScreen = (x, y, z) => { _v.set(x, y, z).project(camera); return _v.z < 1 ? _v : null; };
 
   function still() { for (const g of gusts) { g.on = false; g.is.x = 0; g.at.x = -1e6; } AIR.blows.value = 0; }
+  // how clear of the other lines a spot is (lines run beside each other sooner than after each other)
+  const clear = (x, z, c0, s0) => { let far = 1e9; for (const q of near) { const rx = x - q.x, rz = z - q.z; far = Math.min(far, Math.hypot((rx * c0 + rz * s0) * 0.45, rz * c0 - rx * s0)); } return far; };
+  // a line of wind with its middle at (x, z), heading a: well clear of the others, or none at all
+  function line(cam, x, z, a, k) {
+    const d = Math.min(cam.dist, 2200), long = d * rnd(0.28, 0.6), c0 = Math.cos(a), s0 = Math.sin(a), life = rnd(1.8, 3.2);
+    if (clear(x, z, c0, s0) < d * 0.085 || past(rocksNow(), x, z, c0, s0).q < 1.12) return false;
+    near.push({ x, z, t: life * 0.8 });
+    lines.add(x, z, a, long, life, { k, high: rnd(9, 20) * clamp(d / 520, 0.7, 2.4), curl: Math.random() < 0.16 }); return true;
+  }
+  // one anywhere in the view, where there is the most room for it
+  function breeze(cam) {
+    const a = Math.atan2(WIND[1], WIND[0]) + rnd(-0.3, 0.3), c0 = Math.cos(a), s0 = Math.sin(a), d = Math.min(cam.dist, 2200), F = AIR.focus.value; let best = null;
+    for (let i = 0; i < 6; i++) { const u = rnd(-0.56, 0.56) * d, v = rnd(-0.36, 0.5) * d, x = cam.tx + F.z * v - F.w * u, z = cam.tz + F.w * v + F.z * u, far = past(rocksNow(), x, z, c0, s0).q < 1.12 ? -1 : clear(x, z, c0, s0); if (!best || far > best.far) best = { x, z, far }; }
+    line(cam, best.x, best.z, a, rnd(0.8, 1.1));
+  }
   // how far the view reaches round where the camera looks
   const viewR = cam => Math.min(1500, cam.dist * 0.75);
   // a new gust somewhere in the view (o: tests: { k strength, wide, x, z } )
   function gust(cam, o = {}) {
     const g = gusts.find(q => !q.on); if (!g) return null;
-    const R = viewR(cam), big = Math.random() < 0.08, wide = o.wide || clamp(R * (big ? rnd(0.45, 0.6) : 0.13 + 0.3 * Math.random() ** 1.6), 38, 620), long = clamp(wide * rnd(1.7, 3.8), 130, 1300);
-    const a = Math.atan2(WIND[1], WIND[0]) + rnd(-0.5, 0.5), s = rnd(-1, 0.35) * R, w = rnd(-0.8, 0.8) * R;
+    const R = viewR(cam), big = Math.random() < 0.08, wide = o.wide || clamp(R * (big ? rnd(0.5, 0.65) : 0.18 + 0.32 * Math.random() ** 1.4), 45, 680), long = clamp(wide * rnd(1.7, 3.8), 130, 1300);
+    const a = Math.atan2(WIND[1], WIND[0]) + rnd(-0.4, 0.4), s = rnd(-1, 0.35) * R, w = rnd(-0.8, 0.8) * R;
     g.on = true; g.a = a; g.turn = rnd(-0.14, 0.14); g.v = GUST * rnd(0.6, 1.2) * clamp(Math.sqrt(cam.dist / 700), 0.5, 1.25); g.k = o.k || rnd(0.55, 1.15);
     g.t = 0; g.rise = rnd(0.25, 0.7); g.life = (rnd(0.7, 1.8) * R + long * 0.6) / g.v + g.rise;
     g.at.set(o.x != null ? o.x : cam.tx + s * WIND[0] - w * WIND[1], o.z != null ? o.z : cam.tz + s * WIND[1] + w * WIND[0], Math.cos(a), Math.sin(a)); g.is.set(0, wide, long, rnd(0, 40));
-    AIR.blows.value = blowing().length; return g;
+    AIR.blows.value = blowing().length;
+    for (let i = 0, n = 4 + Math.round(clamp(wide / R, 0, 0.6) * 10); i < n; i++) due.push({ t: g.rise * 0.6 + i * rnd(0.08, 0.3), g, w: ((i * 2.4 + 0.5) % n / n * 2 - 1) * 1.15 + rnd(-0.15, 0.15), b: rnd(0, 0.55), n: 3 }); // (its lines, side by side across it, not all at once)
+    return g;
   }
   // where a stroke comes down: outside the lane or on a mountain (no soldier stands there), on the far side of the view if it can
   // (null: nowhere in view)
@@ -138,17 +159,24 @@ export function createStorm(st, c) {
       // (what it carries lies in the gust's body, more the bigger a part of the view it fills)
       const at = back => { const w = rnd(-0.8, 0.8) * B.y, x = A.x - c0 * back - s0 * w, z = A.y - s0 * back + c0 * w; return [x, gy(x, z), z]; };
       const some = r => { r *= dt * low * B.x * clamp(B.y / R * 2.4, 0.35, 1.6); return Math.floor(r) + (Math.random() < r % 1 ? 1 : 0); };
-      for (let i = some(16); i > 0; i--) { const p = at(rnd(0.05, 0.7) * B.z), v = rnd(0.7, 1) * g.v; fx.emit({ x: p[0], y: p[1] + rnd(4, 14) * size, z: p[2], vx: c0 * v, vy: rnd(0, 4), vz: s0 * v, life: rnd(0.8, 1.5), s0: 13 * size, s1: 30 * size, a0: 0.055, a1: 0, c0: [0.55, 0.62, 0.7], c1: [0.55, 0.62, 0.7], drag: 0.5, str: 3.4, spin: 0 }); } // (scud: torn-off mist racing along the ground)
       if (cam.dist < 1500) for (let i = some(26); i > 0 && leaves.length < 90; i--) {
         const p = at(rnd(-0.05, 0.6) * B.z), cs = LEAF[landOf(p[0], p[2])] || LEAF.human;
         leaves.push({ x: p[0], y: p[1] + (Math.random() < 0.3 ? rnd(30, 75) : rnd(2, 26)), z: p[2], dx: c0, dz: s0, v: rnd(0.55, 1) * g.v, vy: rnd(4, 26), t: 0, life: rnd(1.6, 3), a: rnd(0, 6), sp: rnd(5, 13), s: rnd(0.8, 1.4) * Math.sqrt(size), c: col(cs[(Math.random() * cs.length) | 0]) }); // (some high enough to clear the roofs)
       }
     }
     AIR.blows.value = blowing().length;
-    leafPool.begin();
+    for (let i = near.length - 1; i >= 0; i--) if ((near[i].t -= dt) <= 0) near.splice(i, 1);
+    for (let i = due.length - 1; i >= 0; i--) {
+      const q = due[i], A = q.g.at, B = q.g.is; if ((q.t -= dt) > 0) continue;
+      const w = q.w * B.y, back = q.b * B.z;
+      if (!q.g.on || line(cam, A.x - A.z * back - A.w * w, A.y - A.w * back + A.z * w, q.g.a + rnd(-0.16, 0.16), clamp(q.g.k, 0.7, 1.1)) || --q.n <= 0) { due.splice(i, 1); continue; }
+      q.t = 0.25; q.w = rnd(-1.3, 1.3); q.b = rnd(-0.2, 0.7); // (no room there: somewhere else in a moment)
+    }
+    lines.step(dt);
+    leafPool.begin(); const hills = rocksNow();
     for (let i = leaves.length - 1; i >= 0; i--) {
       const f = leaves[i]; f.t += dt; if (f.t > f.life) { leaves[i] = leaves[leaves.length - 1]; leaves.pop(); continue; }
-      f.v *= 1 - 0.35 * dt; f.vy -= 13 * dt; f.x += f.dx * f.v * dt; f.z += f.dz * f.v * dt + Math.sin(f.t * 4 + f.a) * 14 * dt; f.y += (f.vy + Math.sin(f.t * 6 + f.a) * 12) * dt;
+      f.v *= 1 - 0.35 * dt; f.vy -= 13 * dt; const w = past(hills, f.x, f.z, f.dx, f.dz); f.x += w.c * f.v * dt; f.z += w.s * f.v * dt + Math.sin(f.t * 4 + f.a) * 14 * dt; f.y += (f.vy + Math.sin(f.t * 6 + f.a) * 12) * dt;
       const g = gy(f.x, f.z) + 0.6; if (f.y < g) { f.y = g; f.vy = rnd(4, 18); f.v *= 0.8; } // (skips along the ground)
       const s = f.s * clamp((f.life - f.t) * 3, 0, 1) * clamp(f.t * 5, 0, 1);
       leafPool.put(f.x, f.y, f.z, f.a + f.t * f.sp * 0.6, s, 0, 0, 0, f.c[0], f.c[1], f.c[2], 0, 0, f.t * f.sp * 0.5, 0, 1e5, Math.sin(f.t * f.sp));
@@ -161,6 +189,7 @@ export function createStorm(st, c) {
     // dt: the effects' time (0 while paused); o: { calm: reduced motion, backdrop: behind the menus }
     step(dt, cam, o) {
       if (!o.backdrop && !o.calm && (gustIn -= dt) <= 0) { gust(cam); gustIn = Math.random() < 0.3 ? rnd(0.3, 1.6) : rnd(2.5, 10); } // (now and then a few in a row)
+      if (!o.backdrop && !o.calm && (lineIn -= dt) <= 0) { lineIn = rnd(0.12, 0.34); breeze(cam); } // (between gusts too)
       const here = blow(dt, cam); AIR.drift.value.x += WIND[0] * (16 + here * 40) * dt; AIR.drift.value.y += WIND[1] * (16 + here * 40) * dt;
       if (!o.backdrop && (boltIn -= dt) <= 0) { boltIn = rnd(9, 20); strike(cam, o.calm ? false : undefined); }
       let k = 0;
@@ -175,8 +204,8 @@ export function createStorm(st, c) {
       const snd = c.sound(); for (let i = thunder.length - 1; i >= 0; i--) { const q = thunder[i]; q.in -= dt; if (q.in <= 0) { thunder.splice(i, 1); if (snd && !o.backdrop) snd.thunder(q.k, q.near, clamp((q.x - cam.tx - S.W / 2) / cam.dist, -0.8, 0.8)); } }
       wash += (CALM_WIND + here * 0.75 - wash) * Math.min(1, dt * 2.5); if (snd) snd.wind(o.backdrop ? 0 : wash);
     },
-    reset() { leaves.length = 0; thunder.length = 0; flash = null; stroke.k = 0; still(); gustIn = rnd(2, 6); boltIn = rnd(6, 12); },
+    reset() { leaves.length = 0; thunder.length = 0; flash = null; stroke.k = 0; still(); lines.clear(); due.length = near.length = 0; gustIn = rnd(2, 6); lineIn = rnd(0.5, 2); boltIn = rnd(6, 12); },
     // tests: start one now (cam: view.js's camera)
-    gust, strike, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, sun: st.sun.intensity, wind: fx.wind.slice() }; }
+    gust, strike, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, lines: near.length, strands: lines.live, sun: st.sun.intensity, wind: fx.wind.slice() }; }
   };
 }

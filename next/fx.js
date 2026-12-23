@@ -264,6 +264,7 @@ export function createFx(scene, mat, opt = {}) {
     blast(x, y, z, k = 1, o = {}) {
       const st = STY[o.style] || (o.burn ? STY.fuel : STY.he), q = Math.sqrt(k), cnt = n => Math.max(1, Math.round(n * K));
       const air = !!o.air, S = 28 * Math.pow(k, 0.74) * (0.7 + 0.3 * st.fireK), life = rnd(0.72, 0.86) * (0.78 + 0.22 * q);
+      if (!air && fx.onBlast) fx.onBlast(x, z, S); // (it blows the low fog aside: mist.js)
       // the flash: a hot core for an instant, and its halo
       glow.add(x, y + 4 * q, z, 0, 0, 0, 0.06, S * 0.3, S * 0.5, 0.45, 0, o.flash ? col(o.flash) : st.core, st.core, { spin: 0 });
       glow.add(x, y + 5 * q, z, 0, 0, 0, 0.26 + 0.05 * q, S * 0.9, S * 1.25, 0.2, 0, o.flash ? col(o.flash) : col(st.glow), col(st.glow), { spin: 0 });

@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Lanefront online build 93ddfeb, 2026-12-23. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build 4e182c0, 2026-12-23. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lanefront online</title>
-<meta name="claude:search" content="A playable browser prototype of a lane auto battler. You place buildings anywhere on your land to build unit spawners, healers, banner bearers, battle mages, defenses and economy, and units march and fight on their own with smart targeting across woods, villages, hills and ponds that tanks crush and shells destroy, aging up from medieval through the age of muskets and cannon, World War and modern to a techgothic future, with aircraft and fog of war. Includes a counter sandbox, like a tank shrugging off arrows. Similar to tower-defense lane games and auto battlers.">
+<title>Empires Front online</title>
+<meta name="claude:search" content="Empires Front, a playable browser prototype of a lane auto battler. You place buildings anywhere on your land to build unit spawners, healers, banner bearers, battle mages, defenses and economy, and units march and fight on their own with smart targeting across woods, villages, hills and ponds that tanks crush and shells destroy, aging up from medieval through the age of muskets and cannon, World War and modern to a techgothic future, with aircraft and fog of war. Includes a counter sandbox, like a tank shrugging off arrows. Similar to tower-defense lane games and auto battlers.">
 <!-- the 3D view (next/*.js) loads three.js as modules from the CDN through this map -->
 <script type="importmap">
 { "imports": {
@@ -68,7 +68,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 #topbar{position:fixed;top:0;left:0;right:0;z-index:4;display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:8px max(12px,env(safe-area-inset-right)) 18px max(12px,env(safe-area-inset-left));
   background:linear-gradient(rgba(6,8,7,.94),rgba(6,8,7,.72) 60%,rgba(6,8,7,0));pointer-events:none}
 #topbar > *{pointer-events:auto}
-.brand{font:700 22px/1 var(--f-head);letter-spacing:.06em;background:linear-gradient(180deg,#f2deaa 0%,#c9a35a 50%,#6e5326 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000)}
+.brand{font:700 18px/1 var(--f-head);letter-spacing:.04em;white-space:nowrap;background:linear-gradient(180deg,#f2deaa 0%,#c9a35a 50%,#6e5326 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000)}
 .res{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .stat{display:flex;flex-direction:column;gap:0;line-height:1.05}
 .stat .k{font:11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
@@ -325,6 +325,7 @@ th{color:var(--dim);font-weight:400;letter-spacing:.06em}
 th:first-child,td:first-child{text-align:left}
 .scroll{overflow-x:auto}
 .title{font:700 clamp(54px,10vw,112px)/.95 var(--f-head);letter-spacing:.04em;background:linear-gradient(180deg,#f2deaa 0%,#c9a35a 45%,#6e5326 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 4px 0 #000) drop-shadow(0 0 24px rgba(224,176,82,.2))}
+.title.name{font-size:clamp(32px,8.6vw,84px);line-height:1.1;white-space:nowrap}
 .menuopts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .menuopts button{font-size:16px;padding:10px 20px}
 .kbd{font:12px var(--f-mono);border:1px solid var(--line2);border-bottom-width:2px;padding:0 5px;color:var(--text)}
@@ -528,7 +529,7 @@ ul.help li::marker{color:var(--brass)}
   <canvas id="cv" width="1200" height="470"></canvas>
 </div>
 <div id="topbar">
-  <div class="brand">Lanefront</div>
+  <div class="brand">Empires Front</div>
   <div class="res" id="hudP"></div>
   <div class="foe" id="hudE"></div>
   <div id="topbtns">
@@ -587,7 +588,7 @@ ul.help li::marker{color:var(--brass)}
 <div id="screen" class="overlay" style="z-index:12;background:radial-gradient(ellipse at 50% 30%,rgba(18,26,21,.9),rgba(4,6,5,.98))">
   <div class="slate" style="width:min(760px,100%)">
     <div class="eyebrow">Auto battler prototype · five Ages, one lane</div>
-    <div class="title">Lanefront</div>
+    <div class="title name">Empires Front</div>
     <p>Build anywhere on your land around your HQ, then watch your army fight on its own. Advance from Medieval through the Gunpowder Age, World War and Modern to Techgothic, and destroy the enemy HQ.</p>
     <div class="menuopts">
       <button id="startB" class="primary">New match</button>

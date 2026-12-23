@@ -9,10 +9,11 @@
 //     (the water sinks and shrinks, steam rises, the bed it leaves dries to cracked mud), boulders cracked into rubble.
 // The sim's world x/y maps to three.js x/z (x - W/2, y - MID), 1 sim pixel = 1 unit, heights x VH.
 import * as THREE from 'three/webgpu';
-import { texture, attribute, vec2, vec3, vec4, float, mix, positionWorld, uv, Fn, step, smoothstep, sin, time, dot, normalize, cameraPosition, pow, max } from 'three/tsl';
+import { texture, attribute, vec3, mix, positionWorld, uv, step, smoothstep } from 'three/tsl';
 import { Pool, Pools, rigMaterial, seenAt, fogged } from './rig.js';
-import { AIR, gustAt, gustSheen } from './air.js';
-import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cropGeometry, propGeometry, farmsteadGeometry, HOUSE, ROOFS } from './scenery.js';
+import { AIR, gustAt } from './air.js';
+import { waterMaterial, sheetGeometry, shoreIndex } from './water.js';
+import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cropGeometry, pondPlantGeometry, propGeometry, farmsteadGeometry, HOUSE, ROOFS } from './scenery.js';
 import { Kit, P, F as KF, col, rng, shade } from './kit.js';
 import { BLD, natModel, bldGeometry, bldMaterial, natMaterial, snowMaterial } from './blds.js';
 import { BIO, loadBio, bioModel, bioGeometry, bioMaterial } from './biomes.js';
@@ -318,10 +319,9 @@ export function createWorld(st, ctx) {
     const grain = n0.r.mul(0.24).add(n1.g.mul(0.16)).add(0.8).mul(n2.r.mul(0.16).add(n2.g.mul(0.08)).add(n3.r.mul(0.1)).add(0.83));
     // broad patches of warmer, drier and of cooler, lusher ground (a slight hue shift, not only lighter and darker)
     const hue = mix(vec3(1.05, 1.0, 0.88), vec3(0.95, 1.02, 1.05), smoothstep(0.3, 0.7, texture(noise, wp.xz.mul(1 / 410).add(0.21)).r));
-    // a gust running over the grass: pale streaks of bent blades (green ground only; over the rest a gust's own pale air shows it: air.js)
-    const grass = smoothstep(0.004, 0.05, base.g.sub(base.r.max(base.b).mul(0.92))), blow = gustSheen(wp).toVar();
-    const snow = smoothstep(0.3, 0.5, base.r.min(base.g)); // (on snow the wisps show dark: pale on white would not)
-    const c = base.mul(grain).mul(hue).mul(blow.x.mul(blow.y).mul(AIR.on).mul(grass.mul(0.42).sub(snow.mul(0.34))).add(1));
+    // a gust running over the grass: the bent blades are a shade paler (green ground only)
+    const grass = smoothstep(0.004, 0.05, base.g.sub(base.r.max(base.b).mul(0.92)));
+    const c = base.mul(grain).mul(hue).mul(gustAt(wp).mul(AIR.on).mul(grass).mul(0.1).add(1));
     m.colorNode = fogged(c, seenAt(wp));
     return m;
   }
@@ -656,46 +656,72 @@ export function createWorld(st, ctx) {
   }
 
   // ---------------------------------------------------------------- water
-  // each land's water: the sea and human ponds as before, clear green-blue elven pools, cold dark dwarven lakes, murky orc bog
-  function makeWaterMat(dc, sc, op) {
-    const m = new THREE.MeshStandardNodeMaterial({ transparent: true, roughness: 0.08, metalness: 0.1, depthWrite: false });
-    const wp = positionWorld, n = texture(noise, wp.xz.mul(1 / 60).add(vec3(time.mul(0.012), 0, 0).xy)), n2 = texture(noise, wp.xz.mul(1 / 23).sub(vec3(0, time.mul(0.02), 0).xy));
-    const view = normalize(cameraPosition.sub(wp)), fres = pow(float(1).sub(max(view.y, 0)), 3);
-    const deep = vec3(...dc), sky = vec3(...sc);
-    const c = mix(deep, sky, fres.mul(0.7).add(n.r.mul(0.12)).add(n2.g.mul(0.1)));
-    m.colorNode = fogged(c, seenAt(wp));
-    m.opacityNode = float(op).add(fres.mul(0.25));
-    m.emissiveNode = mix(vec3(1, 0.95, 0.8), vec3(0.5, 0.6, 0.7), AIR.on).mul(smoothstep(0.72, 0.9, n2.g.mul(n.r).mul(gustAt(wp).mul(0.5).add(1.6)))).mul(0.25).mul(seenAt(wp)); // (glints; under a gust, more of them: ruffled water)
-    return m;
-  }
-  const waterMat = makeWaterMat([0.05, 0.16, 0.2], [0.55, 0.68, 0.74], 0.72);
-  const WATER_LAND = { elf: [[0.03, 0.17, 0.16], [0.5, 0.73, 0.7], 0.7], dwarf: [[0.05, 0.12, 0.17], [0.72, 0.8, 0.85], 0.8], orc: [[0.1, 0.1, 0.05], [0.4, 0.42, 0.32], 0.86] }, waterMats = {};
-  const waterMatOf = (lr) => !WATER_LAND[lr] ? waterMat : waterMats[lr] || (waterMats[lr] = makeWaterMat(...WATER_LAND[lr]));
+  // (how it looks: water.js)
   function buildWater(map) {
     for (const m of water) { grp.remove(m); m.geometry.dispose(); } water = [];
-    ponds = map.ponds.map((p, i) => { const q = waterQ(p); return { p, i, q, from: q, to: q, t: 1, mesh: null, hot: p.dry ? 0 : 0, stage: p.stage ?? 4, mat: waterMatOf(landOf(map, p.x, p.y)) }; });
+    ponds = map.ponds.map((p, i) => { const q = waterQ(p); return { p, i, q, from: q, to: q, t: 1, mesh: null, hot: 0, stage: p.stage ?? 4, mat: waterMaterial(landOf(map, p.x, p.y)) }; });
     for (const pv of ponds) pondSheet(pv);
-    if (map.sea) { const g = new THREE.PlaneGeometry(S.W + 4400, seaReach(map.sea) * 2 + 200).rotateX(-Math.PI / 2), m = new THREE.Mesh(g, waterMat); m.position.set(0, WATER, Z(map.sea.y)); m.renderOrder = 2; grp.add(m); water.push(m); }
+    if (map.sea) addWater(new THREE.Mesh(seaGeometry(map), waterMaterial('sea')), WATER);
+  }
+  function addWater(m, y) { m.position.y = y; m.renderOrder = 2; m.receiveShadow = true; grp.add(m); water.push(m); return m; }
+  // the sea's sheet: only where the sea is (one flat plane from side to side also showed as blue puddles wherever the meadow dips
+  // below the sea's level), its points 12 px by 6 px over the lane, coarser past the map's ends
+  function seaGeometry(map) {
+    const sea = map.sea, span = seaReach(sea), xs = [], ys = [], far = 72;
+    for (let x = -2200; x < 0; x += 40) xs.push(x); for (let x = 0; x < S.W; x += 12) xs.push(x); for (let x = S.W; x <= S.W + 2200; x += 40) xs.push(x);
+    for (let y = Math.floor((sea.y - span) / GD) * GD; y <= sea.y + span; y += GD) ys.push(y);
+    const nx = xs.length, ny = ys.length, D = new Float32Array(nx * ny), wet = new Uint8Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const x = xs[i], y = ys[j], k = j * nx + i, d = TR.seaDepth(sea, clamp(x, 1, S.W - 1), y);
+      const h = x >= 0 && x <= S.W && y <= S.H + MARGIN ? hS(x, y) : farH(map, x, y);
+      wet[k] = d > 0.02 ? 1 : 0; D[k] = Math.min(WATER - h, d * VH);
+    }
+    // the waterline, as points a few px apart: where the depth changes sign between two neighbours
+    const line = [], cut = (a, b, xa, ya, xb, yb) => { if ((D[a] > 0) === (D[b] > 0)) return; const t = D[a] / (D[a] - D[b]); line.push([xa + (xb - xa) * t, ya + (yb - ya) * t]); };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (i + 1 < nx) cut(k, k + 1, xs[i], ys[j], xs[i + 1], ys[j]); if (j + 1 < ny) cut(k, k + nx, xs[i], ys[j], xs[i], ys[j + 1]); }
+    const off = shoreIndex(line, far), at = new Int32Array(nx * ny).fill(-1), idx = [], pts = [];
+    const pt = k => { if (at[k] < 0) { at[k] = pts.length; pts.push(k); } return at[k]; };
+    for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b = a + nx; if (!(wet[a] || wet[a + 1] || wet[b] || wet[b + 1])) continue; idx.push(pt(a), pt(b), pt(a + 1), pt(a + 1), pt(b), pt(b + 1)); }
+    const g = sheetGeometry(pts.length, idx), P = g.attributes.position.array, A = g.attributes.wat.array;
+    pts.forEach((k, n) => {
+      const x = xs[k % nx], y = ys[(k / nx) | 0], e = off(x, y); P[n * 3] = X(x); P[n * 3 + 2] = Z(y);
+      A[n * 3] = D[k]; A[n * 3 + 1] = D[k] > 0 ? e : -e; A[n * 3 + 2] = D[k] > 0 ? sstep((e - 6) / 60) * sstep(D[k] / 5) : 0; // (the swell dies away in the shallows)
+    });
+    return g;
   }
 
-  // ---------------------------------------------------------------- ponds in a race's land: ice floes on the dwarves' lakes (gone
-  // once a blast heats the water), dead reeds round the orcs' bogs
+  // ---------------------------------------------------------------- what grows and floats in a pond: reeds and water lilies in the
+  // Humans' farm ponds and the Elves' pools (boiled away once the water has sunk a step), ice floes on the dwarves' lakes (gone once
+  // a blast heats the water), dead reeds round the orcs' bogs
   let pondDecoSig = '';
   const pondDeco = {};
   function drawPondDeco() {
-    const map = W.map; if (!map || !map.lands || !BIO.ready) return;
-    const sig = ponds.map(pv => (pv.p.dry ? 'd' : (pv.p.stage ?? 4)) + (pv.t < 1 ? 'm' : '')).join('');
+    const map = W.map; if (!map) return;
+    const sig = (BIO.ready ? 'b' : '-') + ponds.map(pv => (pv.p.dry ? 'd' : (pv.p.stage ?? 4)) + (pv.t < 1 ? 'm' : '')).join('');
     if (sig === pondDecoSig) return; pondDecoSig = sig;
-    const put = (k, x, y, h, yaw, sc) => { const m = bioModel(k); if (!m) return; const p = pondDeco[k] || (pondDeco[k] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 64, shadow: false })); if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
+    const lay = (k, make, x, y, h, yaw, sc) => { let p = pondDeco[k]; if (!p) { p = make(); if (!p) return; pondDeco[k] = p; p.on = 0; } if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
+    const put = (k, x, y, h, yaw, sc) => lay(k, () => { const m = bioModel(k); return m && new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 64, shadow: false }); }, x, y, h, yaw, sc);
+    const grow = (kind, v, x, y, h, yaw, sc) => lay(kind + v, () => new Pool(grp, pondPlantGeometry(kind, v), still, { cap: 48, shadow: kind === 'reeds' }), x, y, h, yaw, sc);
     for (const p of Object.values(pondDeco)) { p.begin(); p.on = 1; }
     for (const pv of ponds) {
       const p = pv.p, land = landOf(map, p.x, p.y), R = rng(pv.i * 131 + 17), c = Math.cos(p.rot), sn = Math.sin(p.rot);
       const at = (a, q) => { const lx = Math.cos(a) * q * p.rx, ly = Math.sin(a) * q * p.ry; return [p.x + lx * c - ly * sn, p.y + lx * sn + ly * c]; };
-      if (land === 'dwarf' && !p.dry && (p.stage ?? 4) >= 4 && pv.t >= 1) {
+      if ((land === 'human' || land === 'elf') && !p.dry && (p.stage ?? 4) >= 4 && pv.t >= 1) {
+        const elf = land === 'elf', y = waterY(p, 1), size = Math.sqrt(p.rx * p.ry), shoreAt = (a, q) => at(a, q * wobV(p, a));
+        for (let i = 0, n = Math.round(size / (elf ? 26 : 17)); i < n; i++) { // stands of reeds along the shore, their feet in the water
+          const a0 = R() * 6.283, m = 3 + ((R() * 4) | 0);
+          for (let j = 0; j < m; j++) { const [x, yy] = shoreAt(a0 + (j - m / 2) * 6 / size + R() * 0.03, 0.93 + R() * 0.1); grow('reeds', (R() * 3) | 0, x, yy, Math.max(hS(x, yy), y - 1.4), R() * 6.283, 0.75 + R() * 0.4); }
+        }
+        for (let i = 0, n = Math.round(size / (elf ? 13 : 24)); i < n; i++) { // rafts of lilies in the still water near it
+          const a0 = R() * 6.283, q0 = 0.62 + R() * 0.2, m = 2 + ((R() * 3) | 0);
+          for (let j = 0; j < m; j++) { const [x, yy] = shoreAt(a0 + (R() - 0.5) * 22 / size, q0 + (R() - 0.5) * 0.16); const v = (R() * 4) | 0; grow(R() < (elf ? 0.6 : 0.3) ? 'bloom' : 'lily', v, x, yy, y + 0.08, R() * 6.283, 0.8 + R() * 0.5); }
+        }
+      }
+      if (BIO.ready && land === 'dwarf' && !p.dry && (p.stage ?? 4) >= 4 && pv.t >= 1) {
         const n = clamp(Math.round(p.rx * p.ry / 420), 2, 8), y = waterY(p, pv.q) + 0.04;
         for (let i = 0; i < n; i++) { const [x, yy] = at(R() * 6.283, 0.45 + R() * 0.42); put('dwf:ice-floe', x, yy, y, R() * 6.283, 0.45 + R() * 0.55); }
       }
-      if (land === 'orc') {
+      if (BIO.ready && land === 'orc') {
         const n = Math.round((p.rx + p.ry) * 0.18);
         for (let i = 0; i < n; i++) { const [x, yy] = at(R() * 6.283, 1.0 + R() * 0.14); if (TR.typeAt(map, x, yy) === TR.OPEN || TR.typeAt(map, x, yy) === TR.MUD) put('orc:reeds-dead', x, yy, hS(x, yy) - 0.2, R() * 6.283, 0.8 + R() * 0.5); }
       }
@@ -710,12 +736,21 @@ export function createWorld(st, ctx) {
   // is painted wet mud that dries and cracks a few seconds later, steam rises where blasts hit the water and keeps rising off a
   // hot pond, and a pond that boils dry goes up in a cloud of steam.
   // one pond's water sheet at reach q (1: the whole pond, tucked a little under its bank; less: sunk into its bed)
+  // (its points lie in rings from the middle out, closer together near the shore; each knows its depth over the bed there)
+  const RINGS = [0.18, 0.36, 0.52, 0.65, 0.76, 0.84, 0.9, 0.95, 1, 1.05, 1.1], SPOKES = 72, pondIdx = [];
+  for (let i = 0; i < SPOKES; i++) { const j = (i + 1) % SPOKES; pondIdx.push(0, 1 + j, 1 + i); for (let r = 0; r + 1 < RINGS.length; r++) { const a = 1 + r * SPOKES, b = a + SPOKES; pondIdx.push(a + i, a + j, b + i, b + i, a + j, b + j); } }
+  function pondGeometry(pv, q) {
+    const p = pv.p, y = waterY(p, q), g = sheetGeometry(1 + RINGS.length * SPOKES, pondIdx), P = g.attributes.position.array, A = g.attributes.wat.array, full = q >= 1;
+    const ring = pondPoly(p, 1, SPOKES), edge = full ? 1.02 : q, off = shoreIndex(pondPoly(p, edge, SPOKES * 3), 64), skin = p.dry || (p.stage ?? 4) < 4 || pv.t < 1 ? 0 : 1;
+    const put = (n, x, yy, k) => { const e = off(x, yy); P[n * 3] = X(x); P[n * 3 + 2] = Z(yy); A[n * 3] = y - hS(x, yy); A[n * 3 + 1] = k < edge ? e : -e; A[n * 3 + 2] = skin; };
+    put(0, p.x, p.y, 0);
+    RINGS.forEach((r, j) => { const k = full ? r * 1.02 : r * q; for (let i = 0; i < SPOKES; i++) put(1 + j * SPOKES + i, p.x + (ring[i][0] - p.x) * k, p.y + (ring[i][1] - p.y) * k, k); });
+    return g;
+  }
   function pondSheet(pv) {
     if (pv.mesh) { grp.remove(pv.mesh); pv.mesh.geometry.dispose(); const j = water.indexOf(pv.mesh); if (j >= 0) water.splice(j, 1); pv.mesh = null; }
     const p = pv.p, q = pv.q; if (q <= 0.03) return;
-    const pts = pondPoly(p, q >= 1 ? 1.12 : q + 0.02, 64), sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(X(x), -Z(y))));
-    const m = new THREE.Mesh(new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2), pv.mat || waterMat);
-    m.position.y = waterY(p, q); m.renderOrder = 2; grp.add(m); water.push(m); pv.mesh = m;
+    pv.mesh = addWater(new THREE.Mesh(pondGeometry(pv, q), pv.mat), waterY(p, q));
   }
   // where units wade: the water's new edge and level (units on the bed it left walk on the mud)
   function pondWL(pv) {
@@ -1253,6 +1288,8 @@ export function createWorld(st, ctx) {
   return {
     hS, hU, grad, mark, ground: (x, y) => W.map && (x < 0 || x > S.W || y < -MARGIN || y > S.H + MARGIN) ? farH(W.map, x, y) : hS(x, y), // (ground: past the map's edge too)
     dent, X, Z, water: WATER,
+    // the water's surface over a spot of the lane, or null where it is dry
+    surface(x, y) { if (!W.WL || !(x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN)) return null; const k = Math.round((y + MARGIN) / GD) * (W.gnx + 1) + Math.round(x / GD), v = W.WL[k]; return v === v ? v : null; },
     get map() { return W.real || null; },
     setSeen(f) { seenFn = f; },
     build(s) {

@@ -239,6 +239,31 @@ export function cropGeometry(kind, v = 0) {
   else { k.part(M.SWAY, 0, 0, 0); k.tbox(2.6, 2.6, 3.4, 3.4, 3.2, 0, 0, 0, '#d9b65c'); k.tbox(3.4, 3.4, 2.8, 2.8, 0.9, 0, 3.2, 0, '#e7c86f'); } // wheat: a tuft of ears
   return k.geometry();
 }
+// what grows in a pond (world.js drawPondDeco): 'reeds' a stand of them with a few bulrushes, bending in the wind; 'lily' a raft of
+// water-lily leaves lying on the surface, 'bloom' one with flowers
+export function pondPlantGeometry(kind, v = 0) {
+  const k = new Kit(1900 + v * 13 + kind.length, { jit: 0.12 });
+  if (kind === 'reeds') {
+    k.part(M.SWAY, 0, 0, 0);
+    for (let i = 0; i < 11; i++) {
+      const a = k.r(0, 6.283), d = Math.sqrt(k.rand()) * 3.4, h = k.r(6, 11.5), lean = k.r(0.04, 0.2), x = Math.cos(a) * d, z = Math.sin(a) * d, bul = i % 4 === 0;
+      k.push().at(x, -1.6, z).rot(0, k.r(0, 6.283), 0).rot(0, 0, bul ? lean * 0.4 : lean);
+      if (bul) { k.cyl(0.13, 0.1, h + 2.4, 0, 0, 0, '#7c8a48', 4); k.cyl(0.36, 0.34, 2, 0, h + 0.9, 0, '#6b4427', 5); k.cyl(0.07, 0.03, 1, 0, h + 2.9, 0, '#8d7b4a', 3); }
+      else { k.tbox(0.55, 0.14, 0.42, 0.1, h * 0.6, 0, 0, 0, i % 3 ? '#5f7f3a' : '#77904a'); k.tbox(0.42, 0.1, 0.03, 0.03, h * 0.42, 0, h * 0.6, 0, i % 3 ? '#6d8c42' : '#8b9c55', 0, null, h * 0.07); }
+      k.pop();
+    }
+    return k.geometry(4, 0.45);
+  }
+  const n = 5 + (v % 3);
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.4 + v, d = i ? 2.6 + Math.sqrt(i) * 1.7 : 0, s = k.r(1.35, 2.3), g = new THREE.CircleGeometry(s, 9, 0.28, 5.75); g.rotateX(-Math.PI / 2); // (a leaf with its notch)
+    k.push().at(Math.cos(a) * d, 0.05 + i * 0.012, Math.sin(a) * d).rot(k.r(-0.03, 0.03), k.r(0, 6.283), k.r(-0.03, 0.03)); k.add(g, i % 3 === 1 ? '#6f8f3f' : i % 3 ? '#4d7a3a' : '#5a853c');
+    if (kind === 'bloom' && i % 3 === 0) for (const [m, r, h, c] of [[7, 0.85, 0.5, v % 2 ? '#d9a3cf' : '#f0ead9'], [5, 0.5, 0.75, v % 2 ? '#ecc6e2' : '#fbf7ea']]) for (let j = 0; j < m; j++) { const b = j / m * 6.283 + h; k.cone(0.24, r * 1.15, Math.cos(b) * r * 0.45, h * 0.35, Math.sin(b) * r * 0.45, c, 3, 0, { rz: -Math.cos(b) * 0.95, rx: Math.sin(b) * 0.95 }); }
+    if (kind === 'bloom' && i % 3 === 0) k.ball(0.22, 0, 0.55, 0, '#e8b93c');
+    k.pop();
+  }
+  return k.geometry();
+}
 export function propGeometry(kind) {
   const k = new Kit(700 + kind.length, { jit: 0.08 });
   if (kind === 'hay') { k.cyl(3.2, 3.2, 4.6, 0, 3.2, 0, P.thatch, 9, 0, { rx: PI / 2 }); k.cyl(3.2, 3.2, 4.6, 7, 3.2, 1, P.thatchD, 9, 0, { rx: PI / 2, ry: 0.4 }); k.cyl(2.9, 2.9, 4.2, 3.5, 7.6, 0, P.thatch, 9, 0, { rx: PI / 2 }); }

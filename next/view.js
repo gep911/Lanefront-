@@ -15,12 +15,14 @@ import { seaBuildingGeometry, quayGeometry, hasPier, PIER_X, moored, mooredGeome
 import { shipModel, shipGeometry, hullLength } from './ships.js';
 import { createMachines } from './machines.js';
 import { createWorld } from './world.js';
+import { FINE, createWakes } from './water.js';
 import { createFx, RAMP } from './fx.js';
 import { createVeils } from './veil.js';
 import { createSfx } from './sfx.js';
 import { AIR } from './air.js';
 import { createStorm } from './storm.js';
 import { createStormSfx } from './storm-sfx.js';
+import { createLowFog } from './mist.js';
 import { Kit, F, M, P, col } from './kit.js';
 import { abs, cameraPosition, dot, mix, normalize, normalWorld, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
 
@@ -114,6 +116,7 @@ export async function createView(host, overlay, S, opt = {}) {
 
   // the weather: lightning, gusts and what they carry (storm.js)
   const stormSfx = st.storm && opt.sfx !== false ? createStormSfx() : null;
+  const lowFog = st.storm ? createLowFog(S) : null; if (lowFog) fx.onBlast = lowFog.blast; // the fog on the ground: units and blasts part it
   const storm = st.storm ? createStorm(st, { S, scene, camera, fx, world, mat: mat.still, sound: () => stormSfx, level: () => level }) : null;
 
   // projectile models, built along +Y (the instance's fall and yaw lay them along their flight)
@@ -168,6 +171,7 @@ export async function createView(host, overlay, S, opt = {}) {
   const dashTex = canvasTex((x, C) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 2 * C, 2 * C); }, 8);
   const cellTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.05)'; x.fillRect(6, 6, 2 * C - 12, 2 * C - 12); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 4; x.strokeRect(6, 6, 2 * C - 12, 2 * C - 12); }, 64); // a cell of the lock grid
   const tileTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(8, 8, 2 * C - 16, 2 * C - 16); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 5; x.setLineDash([22, 10]); x.strokeRect(8, 8, 2 * C - 16, 2 * C - 16); }, 128);
+  const wakes = createWakes(scene); // foam behind ships, rings round whoever wades
   const veils = createVeils(OV, S.VEIL_H || 0.75); // Aegis veils, ward pylons' domes, the barriers round units
   // lance beams
   const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), beams = [];
@@ -353,7 +357,7 @@ export async function createView(host, overlay, S, opt = {}) {
   let stepT = -1, stepAt = 0, stepGap = 1 / 30;
   const drawnAt = o => { const r = o && o.kind !== 'building' && objs.get(o.id); return r && r.kind === 'unit' && r.vx != null ? [r.vx, r.vy] : [o.x, o.y]; };
   function drawUnits(g, o, dt) {
-    const seen = new Set(), stepped = g.t !== stepT;
+    const seen = new Set(), stepped = g.t !== stepT; wakes.begin();
     if (stepped) { if (stepT >= 0 && g.t > stepT) stepGap += (clamp(clock - stepAt, 1 / 250, 0.12) - stepGap) * 0.35; stepT = g.t; stepAt = clock; }
     const glide = Math.min(1, (clock - stepAt) / stepGap);
     for (const u of g.units) {
@@ -433,10 +437,14 @@ export async function createView(host, overlay, S, opt = {}) {
       else unitPool(u).put(X(ux), y, Z(uy), r.yaw, unitScale(d), r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, 1e5, r.kp || 0);
       if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) discPool(discR(d)).put(X(ux), y + 0.2, Z(uy), 0, unitScale(d) * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), 0, 0, 0, HOME_GLOW[0], HOME_GLOW[1], HOME_GLOW[2], 0, 0, 0, 0, 1e5); // fighting for its home: a warm ring, pulsing
       if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(X(ux), y, Z(uy), clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * unitScale(d), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
-      // a ship's wake: foam off the stern and a bow wave, more the faster it goes
+      if (lowFog && !u.fly) lowFog.unit(X(ux), Z(uy), d.r || 5, r.spd, o.fxDt || 0); // it parts the low fog, which closes up behind it
+      // in the water: a ship's wake and the foam along its hull, the rings round whoever wades (water.js)
+      if (d.sea) { if (!d.swim) wakes.ship(X(ux), world.water + 0.2, Z(uy), r.yaw, (d.r || 10) * (d.sub ? 1.3 : 1.15), clamp(r.spd / 6.5, 0, 1) * (d.sub ? 0.7 : 1)); }
+      else if (!u.fly) { const wl = world.surface(ux, uy); if (wl != null) wakes.wade(X(ux), wl + 0.12, Z(uy), (d.r || 5) * 2.1 + 3, clamp(r.spd / 14, 0.15, 1), u.id); }
+      // and spray off the stern and the bow, more the faster it goes
       if (d.sea && o.fxDt > 0 && r.spd > 2) {
         const L = (d.r || 10) * (d.sub ? 1.3 : 1.15), cs = Math.cos(r.yaw), sn = Math.sin(r.yaw), wy = world.water + 0.25, sz = Math.min(2.4, 0.6 + (d.r || 10) * 0.06);
-        if (Math.random() < o.fxDt * (3 + r.spd * 0.3)) fx.foam(X(ux) - cs * L, wy, Z(uy) + sn * L, sz, 0.6);
+        if (Math.random() < o.fxDt * (1.5 + r.spd * 0.15)) fx.foam(X(ux) - cs * L, wy, Z(uy) + sn * L, sz * 0.8, 0.5);
         if (!d.sub && Math.random() < o.fxDt * (2 + r.spd * 0.2)) { const sd = Math.random() < 0.5 ? -1 : 1, b = L * 0.8, w = (d.r || 10) * 0.3; fx.foam(X(ux) + cs * b + sn * w * sd, wy, Z(uy) - sn * b + cs * w * sd, sz * 0.7, 0.5); }
       }
       // exhaust and dust
@@ -448,6 +456,7 @@ export async function createView(host, overlay, S, opt = {}) {
       }
       r.px = u.x; r.py = u.y;
     }
+    wakes.end();
     // gone: dead ones leave a body or a wreck; the rest just left our sight
     for (const [id, r] of objs) {
       if (r.kind !== 'unit' || seen.has(id)) continue;
@@ -1238,7 +1247,7 @@ export async function createView(host, overlay, S, opt = {}) {
         const base = !e.proj || e.proj === 'vesper', k = Math.min(12, clamp((e.r || 14) / 14, 0.6, base ? 4 : 8) * clamp(Math.sqrt((e.dmg || 100) / 200), e.proj === 'bomb' ? 1 : 0.6, 1.6));
         const tw = world.map ? TR.typeAt(world.map, e.x, e.y) : TR.OPEN, wet = tw === TR.WATER || tw === TR.DEEP || tw === TR.SEA || tw === TR.FORD;
         if (e.proj === 'vesper') { vesperBurst(e, x, wet ? Math.max(y, world.water) : y, z, k, wet); break; } // a Vesper bolt (seen by both sides, like every strike)
-        if (wet) { fx.splash(x, Math.max(y, world.water), z, Math.min(2.5, k)); break; }
+        if (wet) { fx.splash(x, Math.max(y, world.water), z, Math.min(2.5, k)); if (lowFog) lowFog.blast(x, z, 22 * k); break; }
         // the look by Age and weapon: black powder before World War, blue-white for Techgothic energy, napalm for fire (a plasma
         // gun that sets cover alight still bursts blue-white)
         const age = sideAge(e.side), pl = e.proj === 'plasma', style = e.type === 'energy' || pl ? 'plasma' : age <= 2 ? 'powder' : 'he', fire = e.burn && !pl;
@@ -1351,7 +1360,7 @@ export async function createView(host, overlay, S, opt = {}) {
     // behind the title screen the stage draws at level 0 and keeps the chosen level in lastL for the match: a level picked
     // there (the Gfx button) goes to lastL, or the match would start at the old one while the button shows the new
     if (lastL >= 0) lastL = level; else st.setLevel(level);
-    fx.level(LEVELS[level].fx, level >= 4 ? 6 : level >= 3 ? 4 : 0); world.decor(LEVELS[level].decor);
+    fx.level(LEVELS[level].fx, level >= 4 ? 6 : level >= 3 ? 4 : 0); world.decor(LEVELS[level].decor); FINE.value = level >= 2 ? 1 : 0;
     try { localStorage.setItem(SAVE_KEY, JSON.stringify({ level, auto })); } catch (e) { /* private mode */ }
   }
   setLevel(level, auto);
@@ -1364,13 +1373,13 @@ export async function createView(host, overlay, S, opt = {}) {
 
   // ---------------------------------------------------------------- the api (same shape as view3d.js)
   const api = {
-    next: true, st, world, fx, sfx, storm,
-    reset() { if (sfx) sfx.reset(); if (storm) storm.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); veils.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
+    next: true, st, world, fx, sfx, storm, lowFog,
+    reset() { if (sfx) sfx.reset(); if (storm) storm.reset(); if (lowFog) lowFog.clear(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); veils.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
     onEvent,
     groundAt(x, y) { return world.hU(x, y); },
     render(g, o) {
       if (!g || dead) return;
-      if (g !== game) { api.reset(); game = g; world.build(g); world.setSeen(p => o.seeable ? o.seeable({ side: -1, x: p.x, y: p.y, kind: 'point' }) : true); world.decor(LEVELS[level].decor); if (cam.home) homeView(); }
+      if (g !== game) { api.reset(); game = g; world.build(g); if (lowFog) lowFog.build(world); world.setSeen(p => o.seeable ? o.seeable({ side: -1, x: p.x, y: p.y, kind: 'point' }) : true); world.decor(LEVELS[level].decor); if (cam.home) homeView(); }
       if (o.me != null && o.me !== ME) api.setSide(o.me);
       if (!skinQ.busy) nextSkinPack(maxAgeOf(g)); // the next Age's soldiers, once someone is close to it
       const mp = o.mp != null ? o.mp : ME; if (mp !== MEP) { MEP = mp; if (cam.home) homeView(); }
@@ -1391,8 +1400,10 @@ export async function createView(host, overlay, S, opt = {}) {
       updateFog(g);
       for (const k in pools) pools[k].begin();
       if (mach) mach.pools.begin();
+      if (lowFog) lowFog.begin(o.fxDt || 0);
       drawUnits(g, o, dt); drawCorpses(o.fxDt || 0); drawBuildings(g, o, dt); drawProjs(g, o); drawStrikes(g, o); drawDomes(g, o, o.fxDt || 0);
-      if (g.mines) { const c = TEAM[ME]; const mp_ = pools.still.get('mine', () => { const k = new Kit(3); k.cyl(2.2, 2, 0.9, 0, 0, 0, P.ironD, 8, F.METAL); k.cyl(0.6, 0.6, 0.5, 0, 0.9, 0, P.brass, 6, F.TEAM); return k.geometry(); }); for (const m of g.mines) if (m.alive !== false && m.side === ME) mp_.put(X(m.x), world.hS(m.x, m.y), Z(m.y), 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5); }
+      if (g.mines) { const c = TEAM[ME]; const mp_ = pools.still.get('mine', () => { const k = new Kit(3); k.cyl(2.2, 2, 0.9, 0, 0, 0, P.ironD, 8, F.METAL); k.cyl(0.6, 0.6, 0.5, 0, 0.9, 0, P.brass, 6, F.TEAM); return k.geometry(); }); for (const m of g.mines) if (m.alive !== false && m.side === ME) { mp_.put(X(m.x), world.hS(m.x, m.y), Z(m.y), 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5); if (lowFog) lowFog.unit(X(m.x), Z(m.y), 0, 0, o.fxDt || 0); } } // (your own mines stay to be found in the fog)
+      if (lowFog) lowFog.end();
       for (const k in pools) pools[k].end();
       if (mach) mach.pools.end();
       world.update(g, o, o.fxDt != null ? o.fxDt : dt);
