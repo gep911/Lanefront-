@@ -260,6 +260,42 @@ function anchor(k, A, x, z, base) { // shank, stock, ring, arms and flukes
   k.torus(0.9, 0.22, x, 9.2, z, c, 8, ME, { rz: PI / 2 });
   for (const b of [-1, 1]) { k.beam([x, 1.6, z], [x, 3.6, z + b * 2.8], 0.36, c, ME); k.cone(0.5, 1.3, x, 3.4, z + b * 2.9, c, 4, ME, { rx: -b * 0.5 }); }
 }
+// the war council line (sim WAR_B): its map table, in front of the hall, and two tall standards behind. The table is the Age's own:
+// a trestle with a painted map and blocks of soldiers, the staff's cloth-covered table with a globe and a spyglass, a sand table
+// under a camouflage net, a lit console with a wall of screens, and a stone dais with the battle burning above it.
+export const WAR_KEYS = new Set(['warcouncil', 'staffcollege', 'generalstaff', 'jointcommand', 'warconclave']);
+function warTable(k, A, x, y, z) {
+  const men = (h, s, own, foe) => { // the two armies on the map: ours in team colour, theirs dark
+    for (const [i, j] of [[-3, -2.2], [-3.2, 0.4], [-1.6, 1.8], [-1.2, -0.8]]) k.box(s, s * 1.3, s, x + i, h, z + j, own, own === '#ffffff' ? T : G);
+    for (const [i, j] of [[2.6, -1.6], [3.1, 1.2], [1.4, 2.4]]) k.cone(s * 0.75, s * 1.8, x + i, h, z + j, foe, 4, A >= 4 ? G : 0);
+  };
+  if (A === 1 || A === 2) {
+    const top = y + 4;
+    if (A === 1) for (const a of [-3.6, 3.6]) for (const b of [-1, 1]) k.beam([x + a, y, z + b * 2.8], [x + a, top, z + b * 1.2], 0.5, P.timberD);
+    else { k.tbox(11.4, 8.4, 11, 8, 4, x, y, z, '#3d4a63'); k.box(11.2, 0.5, 0.3, x, y + 0.6, z + 4.2, P.gold, ME); k.box(0.3, 0.5, 8.2, x + 5.65, y + 0.6, z, P.gold, ME); }
+    k.box(11, 0.5, 8, x, top, z, P.timber); k.box(10.2, 0.16, 7.2, x, top + 0.5, z, '#d9c79a');
+    k.box(4, 0.1, 6.6, x - 2.6, top + 0.66, z, '#8fa866'); k.box(3, 0.1, 5, x + 3, top + 0.66, z - 0.6, '#a9975e'); k.box(0.8, 0.12, 7.1, x + 0.6, top + 0.68, z, '#5f93b3', 0, { ry: 0.25 });
+    men(top + 0.7, 0.9, '#ffffff', '#2b2320');
+    if (A === 1) { k.box(0.5, 6.4, 0.5, x + 7, y, z - 4.4, P.timberD); k.box(1.3, 1.6, 1.3, x + 7, y + 6.2, z - 4.4, P.amber, G); k.cone(1.2, 1, x + 7, y + 7.8, z - 4.4, P.ironD, 4, ME); }
+    else { k.cyl(0.35, 0.9, 3, x + 8.6, y, z - 3.4, P.timberD, 6); k.torus(2.1, 0.2, x + 8.6, y + 5, z - 3.4, P.gold, 12, ME, { rx: 0.5 }); k.ball(1.75, x + 8.6, y + 5, z - 3.4, '#6f9fb8', 1); // globe
+      for (const a of [0, 2.1, 4.2]) k.beam([x - 8.4, y + 5, z + 2], [x - 8.4 + Math.cos(a) * 1.8, y, z + 2 + Math.sin(a) * 1.8], 0.25, P.timberD); k.beam([x - 9.6, y + 4.6, z + 2], [x - 5.8, y + 6.2, z + 2], 0.6, P.bronze, ME, 7); } // spyglass
+  } else if (A === 3) {
+    k.box(12, 3.4, 9, x, y, z, P.oliveD); k.box(11, 0.5, 8, x, y + 3.2, z, '#b8a06a'); for (const [i, j, r, h] of [[-3.4, 2, 1.9, 1.2], [3.6, -2, 2.2, 1.6], [0.4, 2.6, 1.4, 0.8]]) k.cone(r, h, x + i, y + 3.7, z + j, '#8d8a55', 7);
+    men(y + 3.7, 0.85, '#ffffff', '#3a2f2a');
+    for (const a of [-1, 1]) for (const b of [-1, 1]) k.beam([x + a * 7.6, y, z + b * 6], [x + a * 7, y + 10, z + b * 5.4], 0.4, P.timberD);
+    for (let i = 0; i < 5; i++) k.box(3.1, 0.25, 11.6, x - 6 + i * 3, y + 10 - Math.abs(i - 2) * 0.35, z, i % 2 ? '#5c6642' : '#737a4e', 0, { rz: (2 - i) * 0.08 });
+  } else if (A === 4) {
+    k.tbox(12, 8, 11, 7, 3.6, x, y, z, P.panelD); k.box(11.4, 0.5, 7.4, x, y + 3.6, z, P.dark); k.box(10.4, 0.16, 6.4, x, y + 4.1, z, '#1c566f', G);
+    men(y + 4.3, 0.8, P.cyan, P.red);
+    k.box(0.7, 7.4, 13, x - 8.2, y + 2.6, z, P.dark, ME); for (const b of [-4.2, 0, 4.2]) { k.box(0.2, 2.9, 3.7, x - 7.8, y + 6.6, z + b, b ? '#2f86a8' : '#3fa06a', G); k.box(0.2, 2.9, 3.7, x - 7.8, y + 3.2, z + b, b ? '#2c6f8c' : '#2f86a8', G); }
+  } else {
+    k.cyl(8, 7.4, 1.4, x, y, z, P.darkD, 10); k.cyl(6.2, 5.4, 2.4, x, y + 1.4, z, P.dark, 10); k.torus(5.6, 0.35, x, y + 3.8, z, P.brass, 14, ME); k.cyl(5, 5, 0.2, x, y + 3.8, z, P.ember, 12, G);
+    men(y + 4.6, 1.0, P.gold, P.red);
+    for (const [r, h] of [[4.6, 8.4], [3.2, 10.2], [1.7, 11.8]]) k.torus(r, 0.18, x, y + h, z, P.amber, 14, G); k.cone(0.8, 2, x, y + 12.2, z, P.gold, 4, ME);
+    for (const a of [-1, 1]) for (const b of [-1, 1]) { k.box(1.2, 6.4, 1.2, x + a * 5.4, y, z + b * 5.4, P.dark); k.cone(0.7, 1.4, x + a * 5.4, y + 6.4, z + b * 5.4, P.ember, 5, G); }
+  }
+}
+function standards(k, A, x, z, h) { for (const b of [-1, 1]) { const c = A >= 3 ? P.steel : P.timberD; k.beam([x, 0, z + b * 5], [x, h, z + b * 5], 0.6, c, A >= 3 ? ME : 0); k.box(0.5, 0.5, 5.2, x + 0.3, h - 1.4, z + b * 5, P.gold, ME); hangBanner(k, x + 0.2, h - 1.6, z + b * 5, 11, 4.6); k.cone(0.9, 2.4, x, h, z + b * 5, P.gold, 4, ME); } }
 export const NAVY_KEYS = new Set(['harborguild', 'admiralty', 'navaloffice', 'fleetcommand', 'fleetreliquary']); // sim NAVY_B
 function church(k, s, size) {
   const A = s.age, sz = size;
@@ -292,6 +328,7 @@ function support(k, s, d, key) {
     if (A <= 2) { k.cyl(0.7, 0.7, 2, 11, 0, -6.5, P.timberD, 6); k.torus(0.9, 0.3, 11, 2.2, -6.5, P.rope, 8); } else crates(k, 9, -9, 2, A >= 3 ? P.olive : P.plank); // a bollard with rope, or stores
     return;
   }
+  if (WAR_KEYS.has(key)) { k.push().at(-6, 0, -5); hall(k, s, 20, 14, A === 5 ? 11 : 9, {}); k.pop(); standards(k, A, -17, 10, 24); warTable(k, A, 9, 0, 11); if (A >= 3) antenna(k, -12, -8, 12, 10); return; } // the war council line
   if (key === 'sermon') { tower(k, s, 6, 34); for (let i = 0; i < 4; i++) { const a = i * PI / 2; k.cyl(0.6, 2.6, 3.4, Math.cos(a) * 6, 26, Math.sin(a) * 6, P.brass, 8, ME, { rz: -Math.cos(a) * 1.3, rx: Math.sin(a) * 1.3 }); } hangBanner(k, 6.2, 22, 0, 8, 4); return; }
   // engineers, fortification bureaus, commands, sanctums: a hall with a crane or antennas
   hall(k, s, 24, 16, 10, {});
@@ -495,6 +532,10 @@ export function ballistaGeometry(at) {
 export function bannerGeometry(spots) { const k = new Kit(11); for (const [x, z, h] of spots) flag(k, x, 0, z, h || 13, 5.5); return k.geometry(); }
 // what tells the ships' support building from the shore building whose model it stands in (blds.js NAVY_HALL)
 export function navyGeometry(age) { const k = new Kit(12); mast(k, age, -15, 0, 14, 36); anchor(k, age, 18, 13, (AGE_STYLE[age] || AGE_STYLE[1]).base); return k.geometry(); }
+// ... and the war council line from the hall it stands in (blds.js STAND_IN): the map table and the standards
+export function warGeometry(age) { const k = new Kit(13); warTable(k, age, 15, 0, 14); standards(k, age, -16, 14, 34); return k.geometry(); }
+// what stands beside a borrowed hall (null: a building with a model of its own)
+export const yardOf = (own, age) => NAVY_KEYS.has(own) ? navyGeometry(age) : WAR_KEYS.has(own) ? warGeometry(age) : null;
 export function rubbleGeometry(age, big) {
   const s = AGE_STYLE[age] || AGE_STYLE[1], k = new Kit(hash('rubble' + age + big)), n = big ? 40 : 18, R = big ? 26 : 15;
   k.cyl(R, R * 0.7, 2.2, 0, 0, 0, shade(s.stoneD, 0.8), 9);

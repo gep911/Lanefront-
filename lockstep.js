@@ -85,6 +85,7 @@ const ORDERS = {
   },
   spec: (s, c, a) => { const b = own(s, c.pl, int(a[0])); return b ? S.specialize(s, c.pl, b, int(a[1])) : 'That building is gone'; },
   faith: (s, c, a) => { const b = own(s, c.pl, int(a[0])); return b ? S.devote(s, c.pl, b, str(a[1])) : 'That building is gone'; }, // temple: the religion, then a tenet per Age
+  war: (s, c, a) => { const b = own(s, c.pl, int(a[0])); return b ? S.adoptWar(s, c.pl, b, str(a[1])) : 'That building is gone'; }, // war council: the war doctrine, then a tactic per Age as "age:branch"
   sell: (s, c, a) => { const b = own(s, c.pl, int(a[0])); return b ? S.sell(s, c.pl, b) : 'That building is gone'; },
   // a selection of buildings at once (Shift-click or double-click): [building ids]
   // upgrade each by one level, lowest levels first, while Material lasts

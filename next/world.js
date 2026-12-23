@@ -157,13 +157,16 @@ export function createWorld(st, ctx) {
   const waterQ = p => TR.POND_Q ? TR.POND_Q[p.stage ?? 4] : 1;
   const waterY = (p, q, lv) => (lv ?? pondLevel(W.map, p)) + (q >= 1 ? WATER : WATER + (-p.depth * VH - WATER) * bedK(q) + 0.12);
   const seaReach = sea => Math.max(sea.hw1 + sea.a1 + sea.a2 + 50, sea.ford ? sea.ford.ry * 1.25 + 20 : 0); // (the coast's sea has no shallows)
+  // is a point in the sea or within `pad` px of its shore: along the channel, or in the water behind the bases (terrain.js sea.back)
+  const backReach = sea => sea.back ? sea.back.w + sea.back.a1 + sea.back.a2 + 50 : -1e6;
+  const bySea = (sea, x, y, pad) => Math.abs(y - sea.y) < seaReach(sea) + (pad || 0) || Math.min(x, S.W - x) < backReach(sea) + (pad || 0);
   function buildHeights(map) {
     GHt = S.H + 2 * MARGIN;
     const gnx = W.gnx = Math.round(S.W / GD), gny = W.gny = Math.round(GHt / GD), N = (gnx + 1) * (gny + 1);
     const HG = W.HG = new Float32Array(N), UG = W.UG = new Float32Array(N), WL = W.WL = new Float32Array(N).fill(NaN);
     W.DG = new Float32Array(N); // how deep craters have dug the ground at each point so far
     NZ = noiseSet(map.seed || 1);
-    const lv = map.ponds.map(p => pondLevel(map, p)), sea = map.sea || null, span = sea ? seaReach(sea) : 0;
+    const lv = map.ponds.map(p => pondLevel(map, p)), sea = map.sea || null;
     for (let j = 0; j <= gny; j++) for (let i = 0; i <= gnx; i++) {
       const x = i * GD, y = j * GD - MARGIN, k = j * (gnx + 1) + i;
       let h = hillH(map, x, y) + relief(map, x, y);
@@ -175,7 +178,7 @@ export function createWorld(st, ctx) {
         if (q < 1.25) h += q >= 1 ? WATER * sstep((1.25 - q) / 0.25) : WATER + (-p.depth * VH - WATER) * bedK(q);
         const qw = waterQ(p); if (q < (qw >= 1 ? 1.02 : qw)) WL[k] = waterY(p, qw, lv[pi]);
       }
-      if (sea && Math.abs(y - sea.y) < span) { const d = TR.seaDepth(sea, x, y); if (d !== 0) { h -= d * VH; if (h < WATER - 0.02) WL[k] = WATER; } }
+      if (sea && bySea(sea, x, y)) { const d = TR.seaDepth(sea, x, y); if (d !== 0) { h -= d * VH; if (h < WATER - 0.02) WL[k] = WATER; } }
       HG[k] = h; UG[k] = WL[k] === WL[k] ? Math.max(h, WL[k] - WADE) : h;
     }
     buildTops(map);
@@ -219,8 +222,15 @@ export function createWorld(st, ctx) {
     if (NZ) { const n = NZ.far.GetNoise(x, y), r = 0.5 + 0.5 * NZ.farR.GetNoise(x, y); h = k * (16 + n * 26 + r * r * 34 * sstep((d - 250) / 700) + Math.min(70, d * 0.05)); } // rolling hills, ridgelines further out
     else { const n = Math.sin(x * 0.0041 + 1.3) * Math.cos(y * 0.0053 - 0.7) + 0.6 * Math.sin(x * 0.0093 + y * 0.0071 + 2.1) + 0.35 * Math.sin(x * 0.019 - y * 0.017); h = k * (18 + n * 22 + Math.min(70, d * 0.05)); }
     if (map.roll && d < 520) h += TR.landAtH(map, clamp(x, 0, S.W), y) * HV * (1 - sstep((d - 60) / 460)); // (the lane's swells run on past its edge)
-    if (map.sea) { const cx = clamp(x, 1, S.W - 1); const span = seaReach(map.sea); if (Math.abs(y - map.sea.y) < span) h -= TR.seaDepth(map.sea, cx, y) * VH * (1 - k); }
+    if (map.sea) { const w = farSea(map, x, y); if (w !== 0) h = h * (1 - sstep(w / 4)) - w * VH; } // (no hills in it)
     return h;
+  }
+  // how deep the sea still is past the map's edge: it runs on a way (further where it lies behind the bases), then its bed rises to
+  // the far shore
+  function farSea(map, x, y) {
+    const sea = map.sea, cx = clamp(x, 1, S.W - 1); if (!bySea(sea, cx, y)) return 0;
+    const dx = x < 0 ? -x : x > S.W ? x - S.W : 0, dy = y < -MARGIN ? -MARGIN - y : y > S.H + MARGIN ? y - S.H - MARGIN : 0, on = sea.back ? 260 : 0;
+    return TR.seaDepth(sea, cx, y) * (1 - sstep((Math.hypot(dx, dy) - on) / 260));
   }
 
   // ---------------------------------------------------------------- ground colour (per vertex: the big patches; the paint adds detail)
@@ -553,9 +563,33 @@ export function createWorld(st, ctx) {
     paintTex.needsUpdate = true;
     W.F = F;
   }
-  const YW = S.BUILD_X || S.BASE_W; // the yard covers the building land, out to the build line
+  // the yard covers the building land, from where a base's land begins (behind it the sea, or the map's end) out to the build line;
+  // in front of it lies the wall ground (wallGround), out to frontX (read from the sim each time: they go by the map)
+  const landX = () => S.LAND_X || 0, yardW = () => (S.BUILD_X || S.BASE_W) - landX(), yardX = side => side ? S.W - landX() - yardW() : landX(), frontX = () => S.FRONT_X || S.BUILD_X || S.BASE_W;
+  // The two columns of the grid in front of the build line that take only walls (sim FRONT): a strip of bare packed earth and
+  // rubble with the footing of a wall marked out on it, a row of battlements in the side's colour along its front edge
+  const WALL_BED = { 1: ['#6d5a41', '#8d7a5c'], 2: ['#685c4c', '#8f8371'], 3: ['#6b665a', '#918c7e'], 4: ['#75736d', '#99978f'], 5: ['#383431', '#575049'] };
+  function wallGround(t, F, side, oy, LH, age) {
+    const bx = S.BUILD_X, w = frontX() - bx; if (!(w > 0)) return;
+    const [bed, stone] = WALL_BED[age] || WALL_BED[1], X0 = side ? S.W - bx - w : bx, y0 = oy + 28, hh = LH - 56, R = rng(age * 53 + side * 29 + oy + 5);
+    const front = side ? X0 : X0 + w, back = side ? X0 + w : X0, d = side ? 1 : -1, hue = side ? '214,72,56' : '62,122,214';
+    t.save(); t.beginPath(); t.rect(F.x(X0), F.y(y0), w * PX, hh * PX); t.clip();
+    t.fillStyle = bed; t.globalAlpha = 0.86; t.fillRect(F.x(X0), F.y(y0), w * PX, hh * PX); t.globalAlpha = 1;
+    t.filter = 'blur(3px)'; for (let i = 0; i < 60; i++) { t.fillStyle = R() < 0.5 ? 'rgba(20,14,8,0.16)' : 'rgba(255,240,210,0.09)'; t.beginPath(); t.ellipse(F.x(X0 + R() * w), F.y(y0 + R() * hh), (6 + R() * 16) * PX, (5 + R() * 9) * PX, R() * 3, 0, 7); t.fill(); }
+    t.filter = 'none';
+    for (let i = 0; i < 900; i++) { t.fillStyle = R() < 0.6 ? stone : 'rgba(30,24,18,0.5)'; t.globalAlpha = 0.35 + R() * 0.4; t.fillRect(F.x(X0 + R() * w), F.y(y0 + R() * hh), (0.8 + R() * 2) * PX, (0.7 + R() * 1.4) * PX); }
+    t.globalAlpha = 1;
+    // the footings of the two wall lines: a course of set stones along each column
+    for (const c of [w / 4, w * 3 / 4]) for (let y = y0 + 2; y < y0 + hh - 3; y += 6.4) for (const e of [-5.6, 0.4]) { const v = (R() - 0.5) * 26; t.fillStyle = shadeHex(stone, v); t.fillRect(F.x(X0 + c + e + (R() - 0.5)), F.y(y + (R() - 0.5)), (4.6 + R()) * PX, (4.9 + R()) * PX); }
+    // the battlements
+    t.fillStyle = `rgba(${hue},.8)`; t.fillRect(F.x(Math.min(front, front + d * 3)), F.y(y0), 3 * PX, hh * PX);
+    for (let y = y0 + 6; y < y0 + hh - 8; y += 18) t.fillRect(F.x(Math.min(front + d * 2, front + d * 9)), F.y(y), 7 * PX, 9 * PX);
+    t.restore();
+    t.strokeStyle = `rgba(${hue},.45)`; t.lineWidth = 2; for (const y of [y0 + 1, y0 + hh - 1]) { t.beginPath(); t.moveTo(F.x(back), F.y(y)); t.lineTo(F.x(front), F.y(y)); t.stroke(); }
+  }
   function plaza(t, F, side, oy, LH, age) {
-    const L = PLAZA[age] || PLAZA[1], x0 = side ? S.W - YW : 0, y0 = oy + 28, hh = LH - 56, x1 = x0 + YW, R = rng(age * 97 + side * 13 + oy);
+    wallGround(t, F, side, oy, LH, age);
+    const YW = yardW(), L = PLAZA[age] || PLAZA[1], x0 = yardX(side), y0 = oy + 28, hh = LH - 56, x1 = x0 + YW, R = rng(age * 97 + side * 13 + oy);
     t.save(); t.beginPath(); t.rect(F.x(x0 + 6), F.y(y0), (YW - 12) * PX, hh * PX); t.clip();
     t.fillStyle = L.base; t.fillRect(F.x(x0), F.y(y0), YW * PX, hh * PX);
     if (L.dirt) plazaDirt(t, F, side, oy, x0, y0, hh, R);
@@ -577,7 +611,7 @@ export function createWorld(st, ctx) {
   // a side reached its next Age: only its yards are painted again (and the marks of the battle in them), not the whole map
   function newPlaza(side) {
     if (!paintCv || !W.F) return;
-    const t = paintCv.getContext('2d'), F = W.F, LH = S.LANE_H || S.H, x0 = side ? S.W - YW : 0;
+    const t = paintCv.getContext('2d'), F = W.F, LH = S.LANE_H || S.H, x0 = side ? S.W - frontX() : landX(), YW = frontX() - landX(); // (with the wall ground)
     for (const oy of S.BASE_DY > 0 ? [0, S.BASE_DY] : [0]) {
       plaza(t, F, side, oy, LH, W.ages[side] || 1);
       const y0 = oy + 28, hh = LH - 56;
@@ -590,18 +624,18 @@ export function createWorld(st, ctx) {
   // Medieval: a village yard of trodden earth: soft darker and lighter swathes, grass creeping in at the edges, a cobbled road
   // from the HQ out to the wall line, worn cart tracks between the build rows, pebbles
   function plazaDirt(t, F, side, oy, x0, y0, hh, R) {
-    const XS = v => side ? S.W - v : v, ell = (x, y, rx, ry, a) => { t.beginPath(); t.ellipse(F.x(x), F.y(y), rx * PX, ry * PX, a, 0, 7); t.fill(); };
+    const YW = yardW(), B0 = landX(), XS = v => side ? S.W - v : v, ell = (x, y, rx, ry, a) => { t.beginPath(); t.ellipse(F.x(x), F.y(y), rx * PX, ry * PX, a, 0, 7); t.fill(); };
     t.filter = 'blur(5px)';
     for (let i = 0; i < 170; i++) { const r = 8 + R() * 28, f = R(); t.fillStyle = f < 0.4 ? 'rgba(118,96,64,0.32)' : f < 0.8 ? 'rgba(170,150,112,0.3)' : 'rgba(132,112,70,0.3)'; ell(x0 + R() * YW, y0 + R() * hh, r, r * (0.5 + R() * 0.4), R() * 3); }
     for (let i = 0; i < 110; i++) { // grass at the edges (most near the rim, a few tufts inside)
-      const e = R(), x = e < 0.35 ? x0 + R() * YW : XS(R() < 0.5 ? 10 + R() * 30 : YW - 20 - R() * 40), y = e < 0.35 ? (R() < 0.5 ? y0 + R() * 26 : y0 + hh - R() * 26) : y0 + R() * hh, r = 5 + R() * 16;
+      const e = R(), x = e < 0.35 ? x0 + R() * YW : XS(B0 + (R() < 0.5 ? 10 + R() * 30 : YW - 20 - R() * 40)), y = e < 0.35 ? (R() < 0.5 ? y0 + R() * 26 : y0 + hh - R() * 26) : y0 + R() * hh, r = 5 + R() * 16;
       t.fillStyle = R() < 0.6 ? 'rgba(98,122,56,0.5)' : 'rgba(122,138,70,0.4)'; ell(x, y, r, r * 0.7, R() * 3);
     }
     t.filter = 'blur(2px)'; // cart tracks along a few of the gaps between build rows
-    for (const r of [1, 7]) { const y = oy + 81 + r * 46; t.fillStyle = 'rgba(176,156,118,0.42)'; t.fillRect(F.x(x0 + 8), F.y(y - 3.2), (YW - 16) * PX, 6.4 * PX); t.fillStyle = 'rgba(96,78,52,0.35)'; for (const d of [-2.2, 2.2]) t.fillRect(F.x(x0 + 8), F.y(y + d - 0.6), (YW - 16) * PX, 1.2 * PX); }
+    for (const r of [1, 7]) { const y = oy + S.LANE_MID - 207 + r * 46; t.fillStyle = 'rgba(176,156,118,0.42)'; t.fillRect(F.x(x0 + 8), F.y(y - 3.2), (YW - 16) * PX, 6.4 * PX); t.fillStyle = 'rgba(96,78,52,0.35)'; for (const d of [-2.2, 2.2]) t.fillRect(F.x(x0 + 8), F.y(y + d - 0.6), (YW - 16) * PX, 1.2 * PX); }
     t.filter = 'none';
     // the cobbled road: from in front of the HQ out to the wall line, in the gap above the middle row
-    const ry = oy + 81 + 4 * 46, xa = XS(S.HQ_X + 30), xb = XS(YW - 4), lo = Math.min(xa, xb), w = 9;
+    const ry = oy + S.LANE_MID - 23, xa = XS(S.HQ_X + 30), xb = XS(B0 + YW - 4), lo = Math.min(xa, xb), w = 9;
     t.fillStyle = 'rgba(120,104,80,0.9)'; t.fillRect(F.x(lo), F.y(ry - w / 2 - 1), Math.abs(xb - xa) * PX, (w + 2) * PX);
     for (let x = lo; x < lo + Math.abs(xb - xa); x += 2.6) for (let y = ry - w / 2 + 1.2, row = 0; y < ry + w / 2 - 0.6; y += 2.3, row++) { const v = (R() - 0.5) * 34; t.fillStyle = `rgb(${158 + v | 0},${146 + v | 0},${124 + v | 0})`; ell(x + (row % 2) * 1.3 + (R() - 0.5) * 0.5, y, 1.05 + R() * 0.25, 0.9, R()); }
     for (const d of [-1, 1]) { t.fillStyle = 'rgba(92,80,62,0.9)'; for (let x = lo; x < lo + Math.abs(xb - xa); x += 3.4) ell(x, ry + d * (w / 2 + 0.6), 1.6, 1.1, R()); } // kerb stones
@@ -609,18 +643,18 @@ export function createWorld(st, ctx) {
   }
   function shadeHex(hex, v) { const n = parseInt(hex.slice(1), 16), r = clamp(((n >> 16) & 255) + v, 0, 255) | 0, g = clamp(((n >> 8) & 255) + v, 0, 255) | 0, b = clamp((n & 255) + v, 0, 255) | 0; return `rgb(${r},${g},${b})`; }
   function paintSea(map, t, F, R) {
-    const sea = map.sea, span = seaReach(sea), y0 = sea.y - span, stp = 4, w = Math.ceil(S.W / stp), h = Math.ceil(2 * span / stp);
+    const sea = map.sea, span = seaReach(sea), y0 = sea.back ? -MARGIN : sea.y - span, stp = 4, w = Math.ceil(S.W / stp), h = Math.ceil((sea.back ? GHt : 2 * span) / stp);
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const cx = cv.getContext('2d'), img = cx.createImageData(w, h), d = img.data;
     const SAND = [200, 184, 136], WET = [150, 132, 92], BED = [118, 124, 92], SILT = [60, 78, 72], DEEP = [30, 46, 52];
     const mx = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      const x = (i + 0.5) * stp, y = y0 + (j + 0.5) * stp, dep = TR.seaDepth(sea, x, y); if (dep <= 0.05) continue;
+      const x = (i + 0.5) * stp, y = y0 + (j + 0.5) * stp; if (!bySea(sea, x, y)) continue; const dep = TR.seaDepth(sea, x, y); if (dep <= 0.05) continue;
       const c = dep < 0.9 ? mx(SAND, WET, dep / 0.9) : dep < 2.8 ? mx(WET, BED, (dep - 0.9) / 1.9) : dep < 5 ? mx(BED, SILT, sstep((dep - 2.8) / 2.2)) : mx(SILT, DEEP, sstep((dep - 5) / 4));
       const k = (j * w + i) * 4; d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255 * sstep(dep / 0.3);
     }
     cx.putImageData(img, 0, 0);
-    t.save(); t.filter = 'blur(2px)'; t.drawImage(cv, F.x(0), F.y(y0), S.W * PX, 2 * span * PX); t.restore();
+    t.save(); t.filter = 'blur(2px)'; t.drawImage(cv, F.x(0), F.y(y0), w * stp * PX, h * stp * PX); t.restore();
   }
   // a crater as the paint layer shows it: a dark bowl, a ring of turned-up lighter earth at its rim (the dent's rim sits at 0.7
   // of the mark), rays of thrown soil, clods and stones strewn round it, soot in the bowl of a strong blast (m.s: 0.35..1)
@@ -648,7 +682,7 @@ export function createWorld(st, ctx) {
     else { g.addColorStop(0, 'rgba(124,112,96,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); }
     t.fillStyle = g; t.fillRect(F.x(m.x) - r, F.y(m.y) - r, r * 2, r * 2);
   }
-  // The paint is one big picture (2752 px wide): after a mark only the 256 px tiles it touches go to the graphics card again, copied
+  // The paint is one big picture (3104 px wide and more): after a mark only the 256 px tiles it touches go to the graphics card again, copied
   // into the texture there. Sending the whole picture (9 MB and up) two or three times a second made every fight stutter.
   const TILE = 256, dirty = new Set();
   let tileTex = null;
@@ -693,15 +727,19 @@ export function createWorld(st, ctx) {
   }
   function addWater(m, y) { m.position.y = y; m.renderOrder = 2; m.receiveShadow = true; grp.add(m); water.push(m); return m; }
   // the sea's sheet: only where the sea is (one flat plane from side to side also showed as blue puddles wherever the meadow dips
-  // below the sea's level), its points 12 px by 6 px over the lane, coarser past the map's ends
+  // below the sea's level), its points 12 px by 6 px over the lane and 6 by 12 along the shores behind the bases, coarser past the map's edge
   function seaGeometry(map) {
-    const sea = map.sea, span = seaReach(sea), xs = [], ys = [], far = 72;
-    for (let x = -2200; x < 0; x += 40) xs.push(x); for (let x = 0; x < S.W; x += 12) xs.push(x); for (let x = S.W; x <= S.W + 2200; x += 40) xs.push(x);
-    for (let y = Math.floor((sea.y - span) / GD) * GD; y <= sea.y + span; y += GD) ys.push(y);
+    const sea = map.sea, span = seaReach(sea), xs = [], ys = [], far = 72, B = sea.back ? Math.ceil(backReach(sea) / 12) * 12 : 0;
+    for (let x = -2200; x < 0; x += 40) xs.push(x); for (let x = 0; x < S.W; x += x < B || x >= S.W - B ? 6 : 12) xs.push(x); for (let x = S.W; x <= S.W + 2200; x += 40) xs.push(x);
+    const c0 = Math.floor((sea.y - span) / 12) * 12, c1 = sea.y + span, y0 = -MARGIN - 10, y1 = S.H + MARGIN;
+    if (B) for (let y = y0 - 640; y < y0; y += 40) ys.push(y); if (B) for (let y = y0; y < c0; y += 12) ys.push(y);
+    for (let y = c0; y <= c1; y += GD) ys.push(y);
+    if (B) for (let y = ys[ys.length - 1] + 12; y < y1; y += 12) ys.push(y); if (B) for (let y = Math.max(ys[ys.length - 1], y1) + 40; y < y1 + 640; y += 40) ys.push(y);
     const nx = xs.length, ny = ys.length, D = new Float32Array(nx * ny), wet = new Uint8Array(nx * ny);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const x = xs[i], y = ys[j], k = j * nx + i, d = TR.seaDepth(sea, clamp(x, 1, S.W - 1), y);
-      const h = x >= 0 && x <= S.W && y <= S.H + MARGIN ? hS(x, y) : farH(map, x, y);
+      const x = xs[i], y = ys[j], k = j * nx + i, on = x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN;
+      if (!bySea(sea, clamp(x, 1, S.W - 1), y)) { D[k] = -9; continue; }
+      const d = on ? TR.seaDepth(sea, clamp(x, 1, S.W - 1), y) : farSea(map, x, y), h = on ? hS(x, y) : farH(map, x, y);
       wet[k] = d > 0.02 ? 1 : 0; D[k] = Math.min(WATER - h, d * VH);
     }
     // the waterline, as points a few px apart: where the depth changes sign between two neighbours
@@ -1143,8 +1181,7 @@ export function createWorld(st, ctx) {
       const R = rng(map.seed * 401 + 9), fH = (x, y) => farH(map, x, y);
       for (let i = 0, n = 0; i < 260 && n < 30; i++) {
         const x = -900 + R() * (S.W + 1800), y = R() < 0.6 ? -MARGIN - 90 - R() * 900 : S.H + MARGIN + 90 + R() * 700, r = 26 + 62 * R() * R() + R() * 14;
-        if (map.sea && Math.abs(y - map.sea.y) < seaReach(map.sea) + r + 60) continue;
-        const d = Math.hypot(Math.max(0, -x, x - S.W), Math.max(0, -MARGIN - y, y - S.H - MARGIN)) - r; if (d < 70 || farStacks.some(o => Math.hypot(o.x - x, o.y - y) < (o.rx + r) * 1.15 + 20)) continue;
+        const d = Math.hypot(Math.max(0, -x, x - S.W), Math.max(0, -MARGIN - y, y - S.H - MARGIN)) - r; if (d < 70 || (map.sea && [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].some(([a, b]) => farSea(map, x + a, y + b) > 0)) || farStacks.some(o => Math.hypot(o.x - x, o.y - y) < (o.rx + r) * 1.15 + 20)) continue;
         const H = Math.min(34 + r * 0.7, d * 0.42), land = map.lands ? landOf(map, clamp(x, 1, S.W - 1), clamp(y, 1, S.H - 1)) : 'human'; if (H < 24) continue;
         const main = { x, y, rx: r, ry: r * (0.7 + R() * 0.3), rot: R() * 3.14, n1: R() * 6.28, n2: R() * 6.28 }, parts = [[main, H]];
         for (let c = R() < 0.6 ? 1 + (R() * 2 | 0) : 0; c > 0; c--) { const a = R() * 6.28, q = r * (0.42 + R() * 0.3), e = r * 0.75 + q * 0.4; parts.push([{ x: x + Math.cos(a) * e, y: y + Math.sin(a) * e, rx: q, ry: q * (0.75 + R() * 0.25), rot: R() * 3.14, n1: R() * 6.28, n2: R() * 6.28 }, H * (0.45 + R() * 0.35)]); }
@@ -1300,7 +1337,7 @@ export function createWorld(st, ctx) {
     const pick = (list) => { let t = 0; for (const e of list) t += e[1]; let r = R() * t; for (const e of list) if ((r -= e[1]) <= 0) return e[0]; return list[0][0]; };
     const inField = (x, y) => { for (const f of map.farms) { const c = Math.cos(f.rot), s = Math.sin(f.rot), dx = x - f.x, dy = y - f.y; if (Math.abs(dx * c + dy * s) < f.w / 2 + 3 && Math.abs(-dx * s + dy * c) < f.d / 2 + 3) return true; } return false; };
     const kindAt = (x, y) => { if (y < 0 || y > S.H) return decorForest(x, y) > 0.3 ? TR.WOODS : TR.OPEN; return TR.typeAt(map, x, y); };
-    const x0 = YW + 10, x1 = S.W - YW - 10, y0 = -MARGIN + 16, y1 = S.H + MARGIN - 16;
+    const x0 = frontX() + 10, x1 = S.W - frontX() - 10, y0 = -MARGIN + 16, y1 = S.H + MARGIN - 16;
     // (with the noise: thick in the lush swathes, sparse on the dry ones, flowers in the flower patches, clover in the clover,
     // thinning out over the lane's edge towards the bare far ground)
     const patchAt = (x, y) => { const [wx, wy] = NZ.warp(x, y), cv = NZ.cell.GetNoise(wx, wy), rim = sstep((NZ.edge.GetNoise(wx, wy) + 1) * 4); return { L: NZ.lush.GetNoise(wx, wy), M: NZ.mottle.GetNoise(x, y), cv: rim > 0.4 ? cv : 0 }; };
@@ -1357,7 +1394,7 @@ export function createWorld(st, ctx) {
     for (let i = 0; i < N * 3 && i < 40000; i++) {
       const x = x0 + R() * (x1 - x0), y = y0 + R() * (y1 - y0), f = decorForest(x, y);
       if (f <= 0 || R() > f) continue;
-      if (map.sea && Math.abs(y - map.sea.y) < seaReach(map.sea) + 40 && (x < 60 || x > S.W - 60)) continue;
+      if (map.sea && farSea(map, x, y) > 0.2) continue;
       const lr = map.lands ? landPick(map, x, y, R()) : 'human'; if (lr === 'orc' && R() < 0.4) continue;
       const kind = R() < PINE[lr] ? 0 : R() < 0.85 ? 1 : 2; let v = kind === 0 ? (R() * 3) | 0 : kind === 1 ? 3 + ((R() * 3) | 0) : 6 + ((R() * 2) | 0);
       if (farStacks.some(o => Math.hypot(o.x - x, o.y - y) < o.rx * 1.25)) continue; // (no trees sticking out of the far mountains)
@@ -1369,7 +1406,7 @@ export function createWorld(st, ctx) {
     }
     // farmsteads and boulders in the open fields
     for (let i = 0; i < 120 * k; i++) {
-      const x = x0 + R() * (x1 - x0), y = y0 + R() * (y1 - y0); if (decorForest(x, y) > 0.05 || (x > -80 && x < S.W + 80 && y > -MARGIN - 60 && y < S.H + MARGIN + 60)) continue;
+      const x = x0 + R() * (x1 - x0), y = y0 + R() * (y1 - y0); if (decorForest(x, y) > 0.05 || (map.sea && farSea(map, x, y) > 0.05) || (x > -80 && x < S.W + 80 && y > -MARGIN - 60 && y < S.H + MARGIN + 60)) continue;
       const h = farH(map, x, y), lr = map.lands ? landOf(map, x, y) : 'human';
       const fk = BIO.ready && map.lands && R() < (lr === 'human' ? 0.12 : lr === 'elf' ? 0.12 : 0.1) ? bioOf(lr, FAR_FARM[lr], R()) : null; // (its land's own: a windmill or granary, an orc hut, a dwarf hall)
       if (fk) { const m = bioModel(fk), p = farBio[fk] || (farBio[fk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 96 })); if (!p.n) p.begin(); p.put(X(x), h - 1, Z(y), R() * 6.283, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); }

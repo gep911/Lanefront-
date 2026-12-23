@@ -81,7 +81,7 @@ export function createStorm(st, c) {
   fx.wind[0] *= 1.5; fx.wind[1] *= 1.5; AIR.calm.value = CALM_WIND; still();
   const X = x => x - S.W / 2, Z = y => y - S.MID, gy = (x, z) => world.ground(x + S.W / 2, z + S.MID);
   const landOf = (x, z) => { const m = world.map, T = S.Terrain || window.LanefrontTerrain; return (m && m.lands && T && T.landAt && T.landAt(m, x + S.W / 2, z + S.MID)) || 'human'; };
-  const snowAt = (x, z) => { const u = x + S.W / 2, yard = S.BUILD_X || S.BASE_W; return u > yard && u < S.W - yard && landOf(x, z) === 'dwarf' ? 1 : 0; }; // (a base's yard is swept)
+  const snowAt = (x, z) => { const u = x + S.W / 2, yard = S.FRONT_X || S.BUILD_X || S.BASE_W; return u > yard && u < S.W - yard && landOf(x, z) === 'dwarf' ? 1 : 0; }; // (a base's yard is swept)
   let rocks = [], rocksFor = null; const rocksNow = () => { if (rocksFor !== world.map) { rocksFor = world.map; rocks = rocksOf(world.map, -S.W / 2, -S.MID); } return rocks; }; // (the wind goes round them)
   const lines = createWindLines(scene, gy, snowAt, rocksNow), due = [], near = []; let lineIn = rnd(0.5, 2); // the lines' waiting list; where the last ones went
   const _v = new THREE.Vector3(), onScreen = (x, y, z) => { _v.set(x, y, z).project(camera); return _v.z < 1 ? _v : null; };

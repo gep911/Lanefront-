@@ -197,7 +197,7 @@ function basin(map, x, y) {
   }
   const sea = map.sea;
   if (sea) {
-    k *= sstep((Math.abs(y - sea.y) - seaHW(sea, x) - 4) / BASIN);
+    k *= sstep((-seaInn(sea, x, y) - 4) / BASIN);
     if (k > 0 && sea.ford) k *= sstep((ellQ(sea.ford, x, y) - 1.03) / 0.5);
   }
   return k;
@@ -240,6 +240,22 @@ function seaHW(sea, x) { // the channel's half-width at x
   const d = Math.abs(x - sea.cx), t = sstep((d - sea.d0) / (sea.d1 - sea.d0));
   return sea.hw0 + (sea.hw1 - sea.hw0) * t + t * (sea.a1 * dsin(d * sea.f1 + sea.p1) + sea.a2 * dsin(d * sea.f2 + sea.p2));
 }
+// The water behind the bases (GEP 2026-12-23: "expand the water to also reach the back of the base"): sea.back = { w, a1, f1, p1, a2,
+// f2, p2 }: at both ends of the map the sea runs in w from the edge, with a wavy shore of its own, all the way across, and joins
+// the channel; the corner of land between the two is rounded off (SEA_ROUND). Past the ends of the map it is all open sea.
+const SEA_ROUND = 60;
+const chanInn = (sea, x, y) => seaHW(sea, x) - Math.abs(y - sea.y); // how far out in the channel a point lies (< 0: on land, so far from its shore)
+function backInn(sea, x, y) { // the same for the water behind the bases
+  const b = sea.back; if (!b) return -1e6;
+  const d = Math.abs(y - sea.y); return b.w + b.a1 * dsin(d * b.f1 + b.p1) + b.a2 * dsin(d * b.f2 + b.p2) - (sea.cx - Math.abs(x - sea.cx));
+}
+function seaInn(sea, x, y) { // and for the sea as a whole
+  const a = chanInn(sea, x, y); if (!sea.back) return a;
+  const b = backInn(sea, x, y), h = 1 - Math.abs(a - b) / SEA_ROUND, m = a > b ? a : b;
+  return h > 0 ? m + h * h * SEA_ROUND / 4 : m;
+}
+const seaFace = (sea, x, y) => backInn(sea, x, y) > chanInn(sea, x, y); // is the water behind the base the nearer one?
+function backSea(R, w) { return { w: w - 48, a1: 3 + R() * 2.5, f1: 0.008 + R() * 0.005, p1: R() * TAU, a2: 1 + R() * 1.5, f2: 0.02 + R() * 0.01, p2: R() * TAU }; } // (48: the beach between it and the land's first column)
 function ellQ(e, x, y) { // a wobbly ellipse that only wobbles in cos 4a and cos 6a, so it keeps both mirror symmetries: < 1 inside
   const lx = (x - e.x) / e.rx, ly = (y - e.y) / e.ry, r = hyp(lx, ly); if (r === 0) return 0;
   const c = lx / r, s = ly / r, c2 = c * c - s * s, s2 = 2 * c * s, c4 = c2 * c2 - s2 * s2, c6 = c4 * c2 - 2 * c2 * s2 * s2;
@@ -248,11 +264,11 @@ function ellQ(e, x, y) { // a wobbly ellipse that only wobbles in cos 4a and cos
 function seaType(sea, x, y) { // what the sea makes of a point: -1 dry land (the island too), else FORD, WATER (the shore) or SEA
   if (sea.isle && ellQ(sea.isle, x, y) < 1) return -1;
   if (sea.ford && ellQ(sea.ford, x, y) < 1) return FORD;
-  const inn = seaHW(sea, x) - Math.abs(y - sea.y);
+  const inn = seaInn(sea, x, y);
   return inn < 0 ? -1 : inn < SHORE ? WATER : SEA;
 }
 function seaDepth(sea, x, y) { // how far the bed lies below the plain (the island's crown stands a little above it: negative)
-  const inn = seaHW(sea, x) - Math.abs(y - sea.y), fq = sea.ford ? ellQ(sea.ford, x, y) : 9, iq = sea.isle ? ellQ(sea.isle, x, y) : 9; // (the coast has neither)
+  const inn = seaInn(sea, x, y), fq = sea.ford ? ellQ(sea.ford, x, y) : 9, iq = sea.isle ? ellQ(sea.isle, x, y) : 9; // (the coast has neither)
   const open = inn > 0 ? SEA_D * sstep(inn / 44) : 0;                  // the channel: a shelving beach down to the sea bed
   const ford = FORD_D * (1 - sstep((fq - 0.88) / 0.14));               // the flat shallows, with a beach where their rim meets land
   // where a sea arm meets the shallows the bed only drops, from the shallows' depth down to the sea's: no sandbar across the way
@@ -349,14 +365,14 @@ function generate(seed, D) {
 }
 
 // The coast map (GEP 2026-12-19: sea buildings and a navy, 1v1): the lane as it is, and a strait of open sea along its south
-// side (sim.js COAST_H) off a gently wavy shore that keeps clear of the sea build tiles on the quay. It is drawn from its own
+// side (sim.js COAST_H), and round behind both bases (backSea), off a gently wavy shore that keeps clear of the sea build tiles on the quay. It is drawn from its own
 // random numbers, so the lane itself comes out as the inland map of the same seed (bar the odd tree or house on the beach).
 // The strait is the island map's sea channel with no ford or island in it and its middle line just off the bottom edge.
 function coastSea(seed, D) {
   const R = rng((Math.imul(seed | 0, 2246822519) ^ 0x3c6ef372) >>> 0), y = D.H + 24;
   const hw = y - D.land - 28 - R() * 6; // the shoreline (before its waves) runs 28-34 px below the land's edge
   return { coast: true, y, cx: D.W / 2, hw0: hw, hw1: hw, d0: 0, d1: 1, a1: 3 + R() * 3, f1: 0.006 + R() * 0.004, p1: R() * TAU,
-    a2: 1 + R() * 2, f2: 0.017 + R() * 0.008, p2: R() * TAU, ford: null, isle: null };
+    a2: 1 + R() * 2, f2: 0.017 + R() * 0.008, p2: R() * TAU, ford: null, isle: null, back: D.back ? backSea(R, D.back) : null };
 }
 // The island map (2v2): the sea, the ford and the island are drawn first, then a big mountain over the middle of the top half
 // and the usual features in the top-left quarter; the quarter is mirrored to the right, then the top half to the bottom.
@@ -380,7 +396,7 @@ function generateIsland(seed, D) {
     const sea = { y: MIDY, cx: CXM, hw0: 70 + R() * 10, hw1: 92 + R() * 6, d0: 250, d1: 640,
       a1: 5 + R() * 4, f1: 0.009 + R() * 0.006, p1: R() * TAU, a2: 2 + R() * 3, f2: 0.023 + R() * 0.01, p2: R() * TAU,
       ford: { x: CXM, y: MIDY, rx: 235 + R() * 35, ry: 150 + R() * 22, k4: 0.01 + R() * 0.03, k6: (R() - 0.5) * 0.06 },
-      isle: { x: CXM, y: MIDY, rx: 118 + R() * 24, ry: 56 + R() * 12, k4: 0.05 + R() * 0.06, k6: (R() - 0.5) * 0.08 } };
+      isle: { x: CXM, y: MIDY, rx: 118 + R() * 24, ry: 56 + R() * 12, k4: 0.05 + R() * 0.06, k6: (R() - 0.5) * 0.08 }, back: D.back ? backSea(R, D.back) : null };
     const top = Math.round(MIDY - sea.hw1 - 14); // the top half's plain ends at the sea
     const G = { W, H: top + 36, TOP, BOT: top, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, isle: sea, R, lands: !!lands, rel: D.relief && !D.open };
     let map;
@@ -1147,7 +1163,7 @@ function steer(s, u, tx, ty, march, tgt) {
 // and kept as map.ship and map.subm (the same grid where there are no shallows): the distance to anything they cannot enter
 // (sdf), a cost per cell that keeps them off the shore, and one march field per side toward the far end of the sea, where the
 // enemy's sea tiles are.
-const SEA_GOAL = 210; // px short of where the field begins (map.x0) on the enemy's side: the sea in front of its harbor
+const SEA_GOAL = 298; // px short of where the field begins (map.x0) on the enemy's side: the sea in front of its harbor
 function seaGrid(map, m) {
   const { nx, ny, N } = map, sp = SPEED[m], cl = CLEAR[m], blocked = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const cx = i % nx, cy = (i / nx) | 0; blocked[i] = !sp[map.type[i]] || cx === 0 || cy === 0 || cx === nx - 1 || cy === ny - 1 ? 1 : 0; }
@@ -1272,12 +1288,14 @@ function afterSea(s, u, dt) {
   u.terrK = SPEED[seaMob(u)][t] || 0.5;
 }
 // Where a sea building's ships put out: the nearest water deep and wide enough for a hull, straight out to sea from the tile
-// (m: SUBM for a submarine pen, whose boats never enter the shallows)
-function seaLaunch(map, x, y, m) {
+// (m: SUBM for a submarine pen, whose boats never enter the shallows; far: it stands on the shore behind the base, and they put out
+// away from the field)
+function seaLaunch(map, x, y, m, far) {
   if (!map || !map.ship || !map.sea) return null;
   m = m === SUBM ? SUBM : SHIP;
-  const dir = map.sea.y > y ? 1 : -1, sdf = seaOf(map, m).sdf, need = CLEAR[m] + 6;
-  for (let d = 0; d < 360; d += 4) { const yy = y + dir * d; if (yy < 0 || yy > map.H) break; if (sdf[cellOf(map, x, yy)] >= need) return { x, y: yy }; }
+  const dir = far ? (x < map.W / 2 ? -1 : 1) : map.sea.y > y ? 1 : -1, sdf = seaOf(map, m).sdf, need = CLEAR[m] + 6;
+  if (far) for (let d = 0; d < 360; d += 4) { const xx = x + dir * d; if (xx < 0 || xx > map.W) break; if (sdf[cellOf(map, xx, y)] >= need) return { x: xx, y }; }
+  else for (let d = 0; d < 360; d += 4) { const yy = y + dir * d; if (yy < 0 || yy > map.H) break; if (sdf[cellOf(map, x, yy)] >= need) return { x, y: yy }; }
   const j = nearestOpen(map, m, cellOf(map, x, y), null, 40);
   return j >= 0 ? { x: cX(map, j), y: cY(map, j) } : null;
 }
@@ -1904,7 +1922,7 @@ function rules() {
 const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
 
 const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
-  seaType, seaDepth, seaHW, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
+  seaType, seaDepth, seaHW, seaInn, backInn, seaFace, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
   mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };

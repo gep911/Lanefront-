@@ -2,8 +2,12 @@
 const S = window.Sim;
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
-const CW = 1200, VH = S.H + 60, OY = 30, WW = S.W, BW = S.BUILD_X || S.BASE_W;
+const CW = 1200, VH = S.H + 60, OY = 30, WW = S.W, BW = S.BUILD_X || S.BASE_W; // (the old flat view's: the inland map's size)
 const COL = ['#4a8fe0', '#e0533d'], DARK = ['#1d3d66', '#6a1f14'], LIGHT = ['#9cc6f5', '#f5a593'];
+// The letter a pressed key stands for, a to z, or '' (2026-12-23: GEP's Windows also types Greek, where Q types ';' and A types 'α').
+// A key that types a Latin letter is that letter, so it always matches what is printed on it (French and German keyboards too);
+// one that types anything else goes by its place on the keyboard. , . / + - = have jobs of their own and are never a letter.
+const keyOf = e => { const k = e.key || ''; return /^[a-z]$/i.test(k) ? k.toLowerCase() : /^[,.<>/+=-]$/.test(k) ? '' : (/^Key([A-Z])$/.exec(e.code || '') || ['', ''])[1].toLowerCase(); };
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const FIT = CW / WW;
 const HOME = () => ({ z: 1.15, x: ME ? WW : 0, y: 0 }); // start zoomed in on your own base (clampView keeps it on the map)
@@ -446,7 +450,7 @@ function draw() {
   const air = g.units.filter(u => u.alive && u.fly && seeable(u)).sort((a, b) => a.y - b.y);
   if (sel && sel.alive) { ctx.strokeStyle = '#ffd35c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sel.x, sel.y + OY + 2, sel.r + 6, (sel.r + 6) * 0.5, 0, 0, 7); ctx.stroke(); }
   if (several()) for (const b of picked()) { ctx.strokeStyle = '#ffd35c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(b.x, b.y + OY + 2, b.r + 6, (b.r + 6) * 0.5, 0, 0, 7); ctx.stroke(); }
-  drawCovers2d();
+  drawCovers2d(); drawReach2d();
   for (const o of ground) o.kind === 'unit' ? drawUnit(o) : drawBuilding(o);
   drawFog();
   drawAims2d();
@@ -527,6 +531,13 @@ function hqVeilNote(b) {
   const f = b.shMax ? Math.max(0, b.sh) / b.shMax : 0, sh = b.def.shield;
   return `<p class="mute"><b>Aegis veil</b> over the HQ (radius <b class="mono">${sh.radius}</b>, half a veil generator's, shown on the map): ${f > 0 ? `<b class="mono">${Math.round(f * 100)}%</b> strength` : '<b style="color:#ff8a6a">down</b>, recharging after ' + sh.delay + 's without hits'}. It stops strikes, bombs and enemy shots fired from outside it; enemies who come in under it fire freely.</p>`;
 }
+function drawReach2d() {
+  for (const q of reachRings()) for (const [r, w] of [[q.r, 2], [q.min, 1]]) if (r) {
+    ctx.save(); ctx.globalAlpha = q.ok ? 0.9 : 0.4; ctx.lineWidth = w; ctx.strokeStyle = q.to === 'air' ? REACH_COL.air : REACH_COL.ground; ctx.beginPath(); ctx.arc(q.x, q.y + OY, r, 0, 7); ctx.stroke();
+    if (q.to === 'both') { ctx.setLineDash([14, 14]); ctx.strokeStyle = REACH_COL.air; ctx.stroke(); }
+    ctx.restore();
+  }
+}
 function drawCovers2d() {
   for (const c of coverRings()) {
     ctx.save(); ctx.strokeStyle = ctx.fillStyle = COVER_COL[c.kind];
@@ -554,9 +565,10 @@ function barH(o) {
 }
 function draw3d() {
   if (View3D.covers) View3D.covers(coverRings()); // the rings missile defense and the Aegis veil guard, while they matter
+  const reach = reachRings(); // how far the defense being placed, or selected, fires
   fitCanvas();
   const bs = cv.width / CW;
-  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, place: place ? { key: place, feet: ghostFeet(), range: ghostRange(), grid: gridCells(), ats: ghostAts() } : menuSpot() ? { feet: ghostFeet() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
+  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, reach, place: place ? { key: place, feet: ghostFeet(), grid: gridCells(), ats: ghostAts() } : menuSpot() ? { feet: ghostFeet() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
     aims: aimMarks().concat(pathMarks()), aiming: aiming() });
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(bs, 0, 0, bs, 0, 0);
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
@@ -567,6 +579,7 @@ function draw3d() {
     ctx.fillStyle = o.side !== ME ? (f > 0.5 ? '#f07a5a' : '#f05a3a') : (f > 0.5 ? '#6fd35a' : f > 0.25 ? '#f2c23a' : '#f05a3a'); ctx.fillRect(p.x - W2 / 2, p.y, W2 * f, 3);
     if (o.kind === 'building' && o.level > 1) { ctx.fillStyle = '#ffd35c'; for (let i = 0; i < o.level; i++) ctx.fillRect(p.x - W2 / 2 + i * 6, p.y - 6, 4, 4); }
   };
+  if (!covered) reachLabels(reach, k);
   const grp = several() ? picked() : [], inSel = new Set(grp.length > 1 ? grp : []);
   for (const o of g.buildings) if (o.alive && seeable(o) && o.cons == null && (o.hp < o.maxHp || o.level > 1 || o === sel || inSel.has(o))) bar(o, o.hq ? 70 : 36);
   for (const o of inSel) selMark(o, k);
@@ -687,7 +700,8 @@ function aimLabel(b, a, x, y, gap) { // gap: marks spread along a path, this far
 // ---------- my building land (GEP 2026-12-21: no build tiles) ----------
 // "Completely remove the tiles, players are allowed to place and build anywhere on their building land (basically draw a line
 // to where the side facing the enemy is and players can build up to there)". My land runs from my end of the map out to the
-// build line (S.BUILD_X), across my base's rows (S.landBand); a building goes wherever its footprint fits (S.spotErr). The
+// build line (S.BUILD_X), across my base's rows (S.landBand); a building goes wherever its footprint fits (S.spotErr). In
+// front of the line lies the wall ground, two more columns out to S.FRONT_X where only walls and line works stand (GEP 2026-12-23). The
 // ghost under the pointer locks on to the lock grid (GEP 2026-12-21: "make the buildings lock with each other"): the nearest
 // spot of the grid where it fits, or flush against a building near (S.lockSpot), so buildings stand side by side without
 // wasted ground; held Alt places it off the grid (the nearest spot that fits, S.nearSpot). A wall or line work snaps on to the
@@ -699,9 +713,11 @@ function aimLabel(b, a, x, y, gap) { // gap: marks spread along a path, this far
 const QUAY_H = 2;
 function landPick(pg, ps) { return ps && g && S.groundOf(g, ps.x, ps.y) === 1 ? ps : pg; }
 const groundAt = q => !q ? null : V3 ? landPick(View3D.pick(q.sx, q.sy), View3D.pick(q.sx, q.sy, QUAY_H)) : { x: q.x, y: q.y };
-const shoreY = () => (g && S.shoreY ? S.shoreY(g, MEP) : null); // where my quays stand (null: no sea)
-function buildLine() { const [y0, y1] = S.landBand(g.players[MEP]); return { x: ME ? S.W - S.BUILD_X : S.BUILD_X, y0: Math.max(0, y0), y1: Math.min(S.H, y1), side: ME }; }
-function onMyLand(p) { if (!p || !g || g.mode !== 'match') return false; const [y0, y1] = S.landBand(g.players[MEP]); return (ME ? S.W - p.x : p.x) <= S.BUILD_X && p.y >= y0 && p.y <= y1; }
+const shoreY = () => (g && S.shoreY ? S.shoreY(g, MEP) : null); // where my quays beside the base stand (null: no sea)
+const inland = p => ME ? S.W - p.x : p.x; // how far a point lies from my end of the map
+const onWallGround = p => !!p && inland(p) > S.BUILD_X && inland(p) <= S.FRONT_X;
+function buildLine() { const [y0, y1] = S.landBand(g.players[MEP]); return { x: ME ? S.W - S.BUILD_X : S.BUILD_X, fx: ME ? S.W - S.FRONT_X : S.FRONT_X, y0: Math.max(0, y0), y1: Math.min(S.H, y1), side: ME }; }
+function onMyLand(p) { if (!p || !g || g.mode !== 'match') return false; const [y0, y1] = S.landBand(g.players[MEP]); return inland(p) <= S.FRONT_X && p.y >= y0 && p.y <= y1; }
 const lineKey = k => !!(k && S.BUILDINGS[k] && S.BUILDINGS[k].cat === 'wall'); // walls and line works: laid in lines
 function placeAt(k, p, free) { // where a click at p would put this building: { x, y, ok, err } (free: off the grid)
   const d = S.BUILDINGS[k];
@@ -714,11 +730,12 @@ function placeAt(k, p, free) { // where a click at p would put this building: { 
     if (!S.spotErr(g, MEP, d, q.x, q.y)) return { x: q.x, y: q.y, ok: true };
   }
   if (!free && S.lockSpot) {
-    const q = S.lockSpot(g, MEP, d, p.x, p.y);
+    const shut = !lineKey(k) && !d.sea && onWallGround(p) && inland(p) > S.BUILD_X + S.CELL_W / 2; // well into the wall ground: no jump back over the build line
+    const q = shut ? null : S.lockSpot(g, MEP, d, p.x, p.y);
     if (q) return { x: q.x, y: q.y, ok: true };
     const c = S.snapLock(g, g.players[MEP], d, p.x, p.y); // the grid's spot under the pointer, and why it will not do
-    if (d.sea) c.y = Math.round(p.y); // (a quay's spot sits on the shore: off it, the pointer's own)
-    return { x: c.x, y: c.y, ok: false, err: S.spotErr(g, MEP, d, c.x, c.y) || 'No room here' };
+    if (d.sea) { if (S.quayFace(g, p.x, p.y)) c.x = Math.round(p.x); else c.y = Math.round(p.y); } // (a quay's spot sits on the shore: off it, the pointer's own)
+    return { x: c.x, y: c.y, ok: false, err: shut ? 'Only walls stand here' : S.spotErr(g, MEP, d, c.x, c.y) || 'No room here' };
   }
   const q = S.nearSpot(g, MEP, d, p.x, p.y, d.sea ? 40 : 16);
   if (q) return { x: q.x, y: q.y, ok: true };
@@ -731,7 +748,7 @@ function gridCells() {
   if (!place || !g || g.mode !== 'match' || !S.lockCells) return null;
   const d = S.BUILDINGS[place], n = g.buildings.reduce((a, b) => a + (b.alive ? 1 : 0), 0), key = place + ':' + MEP + ':' + g.buildings.length + ':' + n, now = performance.now();
   if (gridMemo && gridMemo.key === key && now - gridMemo.t < 1000) return gridMemo.cells;
-  const cells = S.lockCells(g, MEP, d.sea ? place : null).map(p => { if (!d.sea) return p; const R = S.footRect(g, d, p.x, p.y); return { x: p.x, cy: (R.y0 + R.y1) / 2, w: (R.x1 - R.x0) / 2, d: (R.y1 - R.y0) / 2 }; });
+  const cells = S.lockCells(g, MEP, d.sea ? place : null).map(p => { if (!d.sea) return p; const R = S.footRect(g, d, p.x, p.y); return { x: (R.x0 + R.x1) / 2, cy: (R.y0 + R.y1) / 2, w: (R.x1 - R.x0) / 2, d: (R.y1 - R.y0) / 2 }; });
   gridMemo = { key, t: now, cells };
   return cells;
 }
@@ -744,6 +761,7 @@ function wallRow(k, a, p) {
   return out;
 }
 const menuSpot = () => menu && menu.kind === 'spot' ? menu : null;
+const WALL_CELL = { cat: 'wall', hx: S.CELL_W / 2, hy: S.CELL_H / 2 }; // a free cell of the wall ground
 // the footprints to show on the ground: what is being placed (a dragged row of walls: each segment), or the spot a build menu is open on
 function ghostFeet() {
   if (!g || g.mode !== 'match') return [];
@@ -754,23 +772,64 @@ function ghostFeet() {
   const m = menuSpot();
   return m ? [Object.assign(S.footRect(g, { cat: 'support' }, m.x, m.y), { ok: true, spot: true })] : [];
 }
-// a defense's reach round the ghost (artillery, missile defense and the veil have their own rings, or none worth drawing)
-function ghostRange() { const d = place && S.BUILDINGS[place], w = d && d.weapons && d.weapons[0]; return ghost && ghost.ok && w && !d.arty && !S.coverR(d) && w.range ? { x: ghost.x, y: ghost.y, r: w.range } : null; }
+// ---------- reach: how far a defense fires ----------
+// GEP 2026-12-23: "when building a defense building, its attack range is also shown, anti air circles are blueish". While a
+// defense is being placed, circles round the spot under the pointer show what each of its weapons can hit from there (its
+// player's doctrines counted in): gold for ground targets, blue for aircraft, gold and blue by turns for a weapon that fires at
+// both; artillery has a small inner circle too, inside which it cannot fire. A building already standing shows the same when
+// it is selected, its levels counted in. The line runs where the edge of a target comes into reach: a building's reach
+// is measured from its walls.
+const REACH_COL = { ground: '#ffc94f', air: '#5fb4ff' };
+function reachOf(d, weapons, k, body) { // the furthest weapon of each kind: [{ to, r, min, range }]
+  const out = [];
+  for (const w of weapons || []) {
+    if (w.melee || !w.range) continue;
+    const to = w.airOnly ? 'air' : w.air ? 'both' : 'ground', range = w.range * k, q = out.find(x => x.to === to);
+    if (!q) out.push({ to, range, r: range + body, min: w.minRange || 0 }); else if (range > q.range) Object.assign(q, { range, r: range + body, min: w.minRange || 0 });
+  }
+  return out;
+}
+function reachRings() {
+  if (!g) return [];
+  const at = (list, o, ok) => list.map(q => Object.assign(q, { x: o.x, y: o.y, ok }));
+  const d = place && S.BUILDINGS[place];
+  if (d) return ghost && d.cat === 'defense' ? at(reachOf(d, d.weapons, S.defRangeK(g.players[MEP], d, 1), S.BLD_R[S.cellsOf(d)]), ghost, !!ghost.ok) : [];
+  if (aim || !sel || !sel.alive || sel.kind !== 'building' || !seeable(sel)) return [];
+  return at(reachOf(sel.def, sel.weapons, sel.rangeMult || 1, sel.r), sel, true);
+}
+// what the circles say, written on each where it shows best: ahead of the building, else the nearest part of it in view
+function reachLabels(list, k) {
+  ctx.font = `700 ${Math.max(12, Math.round(10 * k + 2))}px Inter,sans-serif`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  list.forEach((q, n) => {
+    for (let i = 0; i < 24; i++) {
+      const a = (ME ? Math.PI : 0) + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 12 + (n ? 0.2 : -0.2), x = q.x + Math.cos(a) * q.r, y = q.y + Math.sin(a) * q.r;
+      if (x < 0 || x > S.W || y < 0 || y > S.H) continue;
+      const p = View3D.toScreen(x, y, View3D.groundAt ? Math.max(0, View3D.groundAt(x, y)) : 0); if (p.behind || p.x < 60 || p.x > CW - 60 || p.y < 100 || p.y > CH - 120 || (p.x > CW - 250 && p.y < 260)) continue; // (not under the panels)
+      const t = `${q.to === 'air' ? 'Anti-air' : q.to === 'both' ? 'Ground and air' : 'Range'} ${Math.round(q.range)}`;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(t, p.x, p.y - 5); ctx.fillStyle = q.to === 'air' ? '#a8d6ff' : '#ffe09a'; ctx.fillText(t, p.x, p.y - 5);
+      return;
+    }
+  });
+}
 // Over my own base mobile units never take the cursor (GEP 2026-12-18): a column marching out of its spawner, a healer or an enemy
 // raider walking past is not picked, so a click reaches the building or the ground under it. The base runs from my end of the
-// map out a little past the build line, and on a coast along my shore. Elsewhere, and in the sandbox, units are picked first.
-const BASE_REACH = S.BUILD_X + 16;
+// map out a little past the wall ground, and on a coast along my shore. Elsewhere, and in the sandbox, units are picked first.
+const baseReach = () => S.FRONT_X + 16; // (by the map)
 function overMyBase(p, ps) { // ps: the same click on a plane at the quays' deck height (over water the ground pick finds the sea bed, far beyond)
   if (!p || !g || g.mode !== 'match') return false;
-  if ((ME ? S.W - p.x : p.x) < BASE_REACH && (S.H <= S.LANE_H || Math.abs(p.y - S.homeMid(g, { pl: MEP })) < S.LANE_H / 2)) return true; // island: my own base's band only
-  const q = ps || p, sy = shoreY(); return sy != null && (ME ? S.W - q.x : q.x) < BASE_REACH && shoreBand(q, sy, S.homeMid(g, { pl: MEP }));
+  if (inland(p) < baseReach() && (S.H <= S.LANE_H || Math.abs(p.y - S.homeMid(g, { pl: MEP })) < S.LANE_H / 2)) return true; // island: my own base's band only
+  const q = ps || p, sy = shoreY(); return sy != null && inland(q) < baseReach() && shoreBand(q, sy, S.homeMid(g, { pl: MEP }));
 }
 // A shore building's quay, its pier and the ship moored at the pier's end (naval.js: the quay from 16 behind the building to 30
 // out over the water, the moored ship out to about 85) all answer a click (GEP 2026-12-20: sea buildings were hard to click), and
 // over my own shore, as over the rest of my base, my ships coming out of their yards never take the cursor.
 const DECK_H = 2;
 function shoreBand(p, y, mid) { if (!p || !g || !g.map || !g.map.sea) return false; const t = (p.y - y) * (y > mid ? 1 : -1); return t > -20 && t < 90; }
-const seaHit = (o, p) => !!(o.def && o.def.sea && p && Math.abs(p.x - o.x) < 25 && shoreBand(p, o.y, S.homeMid(g, o)));
+function seaHit(o, p) { // (on the shore behind a base the same, a quarter turned)
+  if (!o.def || !o.def.sea || !p) return false;
+  if (S.quayFace(g, o.x, o.y)) { const t = (p.x - o.x) * (o.x < S.W / 2 ? -1 : 1); return Math.abs(p.y - o.y) < 25 && t > -20 && t < 90; }
+  return Math.abs(p.x - o.x) < 25 && shoreBand(p, o.y, S.homeMid(g, o));
+}
 function tap3d(e) {
   const q = toWorld(e), sx = q.sx, sy = q.sy;
   if (aim) { const p = View3D.pick(sx, sy); if (p) commitAim(p); return; }
@@ -1172,6 +1231,7 @@ function iconKey(d) {
   if (d.special === 'heal' || d.special === 'aura') return d.special;
   if (d.unit && S.UNITS[d.unit]) { const U = S.UNITS[d.unit]; return d.cat === 'strike' ? 'bomber' : unitIcon(U); }
   if (d.faith) return 'faith'; // temple, church, cathedral, basilica
+  if (d.war) return 'war'; // war council ... strategy conclave
   if (d.cat === 'defense') {
     if (d.shield) return 'veil';
     if (d.abm) return 'abm';
@@ -1238,7 +1298,7 @@ function lineOf(k) { // the keys that are k or lead to it (def.next)
   if (!l) { l = new Set(); for (const x in S.BUILDINGS) for (let n = x; n; n = S.BUILDINGS[n].next) if (n === k) { l.add(x); break; } lineMemo.set(k, l); }
   return l;
 }
-const oneOnly = d => !!(d.family || d.faith || d.one);
+const oneOnly = d => !!(d.family || d.faith || d.war || d.one);
 function myCounts() { // key -> [built, still going up] for my buildings; mines by key
   const c = new Map(), add = (k, cons) => { const v = c.get(k) || [0, 0]; v[0]++; if (cons) v[1]++; c.set(k, v); };
   for (const b of g.buildings) if (b.alive && !b.hq && mine(b)) add(b.key, b.cons != null);
@@ -1329,7 +1389,7 @@ function hint() {
   const h = $('bhint');
   let t = '';
   if (aim && aimTargets().length) { const a = S.aimOf(aim.b); t = `Aiming <b>${esc(aim.group && aim.group.length > 1 ? aim.group.length + ' × ' + aim.b.def.name : aim.b.def.name)}</b> · radius <b>${Math.round(a.r)}</b> · click any spot on the map${aimTargets().length > 1 ? ' · drag a path to spread them along it' : ''} · scroll to zoom · Esc cancels`; }
-  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water' : ''}${lineKey(place) ? ' · drag to lay a line' : ''} · Alt: off the grid · Shift: keep placing · Esc or right-click: stop`;
+  else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · ${lineKey(place) ? 'click your land, out to the front of the wall ground · drag to lay a line' : `click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water beside or behind the base' : ''}`} · Alt: off the grid · Shift: keep placing · Esc or right-click: stop`;
   else if (menuSpot()) t = 'Pick what to build here, in the panel or the bar below · Esc closes';
   else if (g && several()) { const n = picked().length; if (n > 1) t = `<b>${n}</b> buildings selected · Shift-click a building to add or remove it · Esc clears`; }
   h.hidden = !t; if (h.dataset.t !== t) { h.innerHTML = t; h.dataset.t = t; }
@@ -1371,7 +1431,7 @@ function tapLand(p, e) {
     renderBuildBar(); renderInfo(); return;
   }
   const c = S.snapLock && !(e && e.altKey) ? S.snapLock(g, g.players[MEP], { cat: 'support' }, p.x, p.y) : null; // the cell clicked
-  openMenu('spot', c && !S.spotErr(g, MEP, { cat: 'support' }, c.x, c.y) ? c : { x: Math.round(p.x), y: Math.round(p.y) });
+  openMenu('spot', c && !S.spotErr(g, MEP, onWallGround(c) ? WALL_CELL : { cat: 'support' }, c.x, c.y) ? c : { x: Math.round(p.x), y: Math.round(p.y) });
   renderBuildBar(); renderInfo();
 }
 // A row of walls dragged out (wallRow): every segment that fits, while Material lasts.
@@ -1390,13 +1450,17 @@ function text0(t) { const hq = S.hqOf(g, MEP); if (hq) g.texts.push({ x: hq.x + 
 
 // ---------- selection panel (left): build menu on a spot of my land, building orders, unit details ----------
 function unitLine(U) { const w = U.weapons[0]; if (U.support) return `${S.CLS[U.cls]}, armor ${U.armor}, unarmed`; return w ? `${S.CLS[U.cls]}, armor ${U.armor}. ${S.TYPES[w.type]}, pen ${w.pen}, range ${w.range}${w.airOnly ? ', air only' : w.air ? ', hits air' : ''}` : `${S.CLS[U.cls]}, sight ${U.sight}`; }
-function bDesc(d) {
+function bDesc(d, o) { // o: one that stands, its own reach (levels and doctrines) told
   if (d.info && (d.cat === 'strike' || d.abm || d.shield || d.line)) return d.info; // line works: their own text (sim.js LINE_WORKS)
   const U = d.unit && S.UNITS[d.unit];
   if (U && d.special) return `One ${U.name.toLowerCase()} every ${U.cycle}s${d.keep ? `, at most ${d.keep} in the field` : ''}. ${unitLine(U)}. ${U.blurb}`;
   if (U && U.carrier) return `One ${U.name.toLowerCase()} afloat, a lost one replaced in ${U.cycle}s. Air wing, your choice: ${Object.keys(U.carrier).map(k => `${U.carrier[k][1]} ${S.UNITS[U.carrier[k][0]].name.toLowerCase()}s`).join(', or ')}. ${U.blurb}`;
   if (U) return `${U.name} every ${U.cycle}s. ${unitLine(U)}. ${U.blurb}`;
-  if (d.weapons) { const w = d.weapons[0]; return `${d.fort ? 'Fortress, ' + d.hp + ' HP, ' + d.weapons.length + ' weapons. ' : d.arty ? 'Artillery, fires at anything your side can see. Accurate near home: hits 90% in your quarter of the map, 70% out to the middle, 40% past it. ' : ''}${S.TYPES[w.type]}, pen ${w.pen}, range ${w.range}${w.airOnly ? '. Shoots aircraft only.' : w.air ? '. Hits ground and air.' : '. Ground only.'}`; }
+  if (d.weapons) { // a fort's other weapons count too: "range 230 to 340", and the one it keeps for aircraft
+    const w = d.weapons[0], k = o && o.rangeMult || 1, R = d.weapons.filter(q => !q.melee && !!q.airOnly === !!w.airOnly).map(q => Math.round(q.range * k)), a = Math.min(...R), z = Math.max(...R), sky = !w.airOnly && !w.air && d.weapons.find(q => q.airOnly);
+    const far = (z > a ? a + ' to ' + z : a) + (Math.abs(k - 1) > 0.001 ? ` (${k > 1 ? '+' : ''}${+((k - 1) * 100).toFixed(1)}%)` : '');
+    return `${d.fort ? 'Fortress, ' + Math.round(d.hp) + ' HP, ' + d.weapons.length + ' weapons. ' : d.arty ? 'Artillery, fires at anything your side can see. Accurate near home: hits 90% in your quarter of the map, 70% out to the middle, 40% past it. ' : ''}${S.TYPES[w.type]}, pen ${w.pen}, range ${far}${w.airOnly ? '. Shoots aircraft only.' : w.air ? '. Hits ground and air.' : sky ? `. Aircraft too, up to ${Math.round(sky.range * k)}.` : '. Ground only.'}`;
+  }
   if (d.cat === 'wall') return `Blocks enemy ground units until destroyed. ${d.hp} HP, armor ${d.armor}. Aircraft fly over it.`;
   if (d.mine) return `Hidden. ${S.TYPES[d.mine.type]} blast, pen ${d.mine.pen}. Ignores aircraft.`;
   if (d.family) { const sp = S.SUPPORT[d.family]; return `${sp.desc} (${sp.upText.replace(/^(Defenses|Ships and submarines): /, '')} per level).${d.coast ? ' Only on a map with a sea.' : ''} Adopt doctrines: ${docEach(d.family)}. Each Age of the building also opens ${S.SUP_LV_AGE} more levels. Two buildings of the same kind do not add up: the best one counts. Different kinds do add up.`; }
@@ -1439,18 +1503,20 @@ function renderMenu() {
   const P = g.players[MEP], mm = myMat();
   let h = '';
   if (menu.kind === 'spot') { // a tap on my land: what to build there (each building takes the nearest spot to it that fits)
-    const seaQ = S.HAS_SEA && ofCat('sea', P.age).map(k => spotFor(k, menu)).find(Boolean); // the Sea tab only on the shore
-    const cats = barCats(P.age).filter(c => c !== 'mine' && (c !== 'sea' || seaQ));
+    const front = onWallGround(menu); // in front of the build line stand walls and line works only
+    if (front && ofCat('wall', P.age).length) menu.cat = 'wall';
+    const seaQ = S.HAS_SEA && !front && ofCat('sea', P.age).map(k => spotFor(k, menu)).find(Boolean); // the Sea tab only on the shore
+    const cats = barCats(P.age).filter(c => c !== 'mine' && (c !== 'sea' || seaQ) && (!front || c === 'wall'));
     if (menu.cat && !cats.includes(menu.cat)) menu.cat = null;
     if (!menu.cat) { // step 1: pick a category
       h = `<div class="mh"><b>Build here</b><button class="x" data-close aria-label="Close">✕</button></div><div class="cats">` + cats.map(c => {
         const ks = ofCat(c, P.age), lo = Math.min(...ks.map(k => costOf(S.BUILDINGS[k])));
         return `<button class="ct" data-cat="${c}">${icon(c, AGE_COL[P.age])}<span><b>${CAT_SHORT[c]}</b><small>${ks.length} · from ${lo}</small></span></button>`;
-      }).join('') + '</div><small class="mute">Or pick a building in the bar below. Anywhere on your land up to the build line.</small>';
+      }).join('') + '</div><small class="mute">Or pick a building in the bar below. Anywhere on your land up to the build line; walls also in front of it.</small>';
     } else {
       const cat = menu.cat, at = {}; // the spot for each footprint kind, worked out once
-      h = `<div class="mh"><button class="x" data-back aria-label="Back">‹</button><b>${CAT_SHORT[cat]}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
-      h += `<div class="mc">${CAT[cat]}</div>` + slotsOf(cat, P.age).filter(Boolean).map(k => { // in the build bar's order
+      h = `<div class="mh">${front ? '' : '<button class="x" data-back aria-label="Back">‹</button>'}<b>${CAT_SHORT[cat]}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
+      h += `<div class="mc">${front ? 'Wall ground: only walls and line works stand in front of the build line' : CAT[cat]}</div>` + slotsOf(cat, P.age).filter(Boolean).map(k => { // in the build bar's order
         const d = S.BUILDINGS[k], fk = S.footKind(d), q = fk in at ? at[fk] : (at[fk] = spotFor(k, menu));
         const e = asMe(() => S.buildRule(g, MEP, k)) || (q ? null : S.spotErr(g, MEP, d, menu.x, menu.y) || 'No room here'), dc = costOf(d);
         return `<button class="mi" data-b="${k}" ${e ? `disabled title="${esc(e)}"` : ''}><span class="n"><span class="nn">${icon(iconKey(d), AGE_COL[P.age])}${esc(d.name)}</span> <span class="c">${dc}</span></span><small>${d.cat !== 'mine' ? `Builds in ${Math.round(S.buildTime(d))}s. ` : ''}${d.draw ? `Draws ${d.draw} ${nrg(P.age).toLowerCase()}. ` : ''}${esc(bDesc(d))}</small></button>`;
@@ -1475,7 +1541,7 @@ function renderMenu() {
       if (d.cat === 'strike') h += orderBlock([b]);
       h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund while it is still being built.');
     } else {
-      h += `<p class="mute">${b.age < P.age ? `<span class="tag old">Age ${b.age}</span> ` : ''}Level ${b.level} of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? ` (Age ${b.age} allows ${S.levelCap(b)})` : ''}. ${esc(bDesc(d))}${groupOf(b).length > 1 ? ' Double-click to select all of this kind.' : ''}</p>`;
+      h += `<p class="mute">${b.age < P.age ? `<span class="tag old">Age ${b.age}</span> ` : ''}Level ${b.level} of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? ` (Age ${b.age} allows ${S.levelCap(b)})` : ''}. ${esc(bDesc(d, b))}${groupOf(b).length > 1 ? ' Double-click to select all of this kind.' : ''}</p>`;
       h += refitRow(b, mm);
       h += coverNote(b); // missile defense, the Aegis veil: what its ring takes in
       h += docNote(b); // strikes, veils and missile defense: what the defense school's doctrines add
@@ -1489,6 +1555,7 @@ function renderMenu() {
       if (d.line) { const ws = SimWorks.workStatus(g, b); if (ws) h += `<p class="wst">${esc(ws)}</p>`; } // what a line work is doing now
       if (d.cat === 'strike') h += orderBlock([b]);
       if (d.faith) h += faithPanel(b, P, mm); // temple: the religion and its tenets
+      if (d.war) h += warPanel(b, P, mm); // war council: the war doctrine and its tactics
       if (d.family) {
         // the doctrines on offer, oldest Age first; a side may adopt all its building's Age has opened (docCap), across all its buildings of this kind
         const sp = S.SUPPORT[d.family], sc = S.specCost(b), avail = S.specsOf(b).sort((i, j) => (sp.specs[i].minAge || 1) - (sp.specs[j].minAge || 1) || i - j);
@@ -1500,7 +1567,7 @@ function renderMenu() {
             : held.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span><small>Adopted at your ${esc(g.buildings.find(o => o.alive && o.pl === b.pl && o.def.family === d.family && o.picks.includes(i)).def.name)}</small></div>`
             : `<button class="mi" data-spec="${i}" ${mm < sc || !room ? 'disabled' : ''}><span class="n">${nm(x)} <span class="c">${sc}</span></span>${sub(x)}</button>`; }).join('') + '</div><small class="mute">Two buildings of the same kind do not add up: the best one counts, and a doctrine is adopted once per kind. Different kinds of support building do add up.</small>';
       }
-      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, 'Shift-click more buildings to select several.');
+      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, b.war ? `The ${S.DOCTRINES[b.war.key].name} goes with it: a new one starts from nothing.` : 'Shift-click more buildings to select several.');
     }
   }
   if (menu.kind === 'bld') h = withKits(withWing(h)); // the air wing and loadouts sit above the sell footer
@@ -1610,7 +1677,7 @@ function renderInfo() {
     const ti = o.kind === 'unit' && S.Terrain && S.Terrain.info(g, o);
     if (ti) h += `<p class="mute">Ground: ${esc(ti.text)}${ti.mob ? ' · moves as ' + esc(ti.mob.toLowerCase()) : ''}</p>`;
     if (o.kind === 'unit' && (d.support || d.abil || o.weapons.some(w => w.spell))) h += S.specLines(d, o.blv).map(l => `<div class="brk">${esc(l)}</div>`).join('');
-    const now = o.kind === 'unit' ? [o.stunT > g.t ? `stunned for ${(o.stunT - g.t).toFixed(1)}s` : '', o.recall ? (o.rearmAt != null ? `rearming at its airfield, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'hit by an EMP: flying home to rearm, holding fire') : o.def.sortie && o.ammo <= 0 ? (o.rearmAt != null ? `rearming, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'bombs gone: flying home to rearm') : '', o.wardT > g.t && o.ward > 0 ? `shielded, ${Math.ceil(o.ward)} damage left` : '',
+    const now = o.kind === 'unit' ? [warNow(o), o.stunT > g.t ? `stunned for ${(o.stunT - g.t).toFixed(1)}s` : '', o.recall ? (o.rearmAt != null ? `rearming at its airfield, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'hit by an EMP: flying home to rearm, holding fire') : o.def.sortie && o.ammo <= 0 ? (o.rearmAt != null ? `rearming, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'bombs gone: flying home to rearm') : '', o.wardT > g.t && o.ward > 0 ? `shielded, ${Math.ceil(o.ward)} damage left` : '',
       o.bf ? 'banner aura: ' + [o.bf.rof && `+${Math.round(o.bf.rof * 100)}% fire rate`, o.bf.dmg && `+${Math.round(o.bf.dmg * 100)}% damage`, o.bf.rng && `+${Math.round(o.bf.rng * 100)}% range`, o.bf.dr && `${Math.round(o.bf.dr * 100)}% less damage taken`].filter(Boolean).join(', ') : '',
       o.home ? 'fighting for their home: ' + [o.homeDmg && `+${Math.round((o.homeDmg - 1) * 100)}% damage`, o.homeRof && `+${Math.round((o.homeRof - 1) * 100)}% attack speed`, o.homeHp && `+${Math.round((o.homeHp - 1) * 100)}% health`, o.homeTough && `${(S.RACES[(g.players[o.pl] || {}).race] || { home: {} }).home.armor ? `+${Math.round(S.RACES[g.players[o.pl].race].home.armor * 100)}% armor, ` : ''}${Math.round((1 - o.homeTough) * 100)}% less damage taken`].filter(Boolean).join(', ') : ''].filter(Boolean) : [];
     if (now.length) h += `<p class="mute">Now: ${esc(now.join(' · '))}</p>`;
@@ -1859,7 +1926,7 @@ function roleOf(d) {
   if (U && U.scout) return { tags: ['Scout'], line: 'Unarmed: finds the enemy for your army' };
   if (U && U.support) return { tags: ['Support'], line: d.special === 'heal' ? 'Unarmed: heals your soldiers near it' : 'Unarmed: makes your soldiers near it stronger' };
   if (d.cat === 'wall') return { tags: [d.line === 'ditch' ? 'Obstacle' : d.ward ? 'Shield' : d.line === 'trap' ? 'Trap' : 'Wall'], line: d.ward ? 'Does not fight: shields what stands under it' : d.line ? 'Does not fight: slows enemies crossing it' : 'Does not fight: blocks ground units' };
-  const what = { econ: ['Economy', 'Does not fight: pays for your army'], support: ['Support', d.faith ? 'Does not fight: your side\'s religion' : 'Does not fight: makes your side stronger'], intel: ['Intel', 'Does not fight: reveals the enemy'] }[d.cat];
+  const what = { econ: ['Economy', 'Does not fight: pays for your army'], support: ['Support', d.faith ? 'Does not fight: your side\'s religion' : d.war ? 'Does not fight: your army\'s war doctrine' : 'Does not fight: makes your side stronger'], intel: ['Intel', 'Does not fight: reveals the enemy'] }[d.cat];
   return what ? { tags: [what[0]], line: what[1] } : { tags: [], line: '' };
 }
 function roleBox(d) {
@@ -2164,7 +2231,7 @@ $('guide').addEventListener('click', e => {
   GD.html = ''; guideTick(true);
 });
 document.addEventListener('keydown', e => { // I turns the guide on and off (G is a build tab's since 2026-12-23)
-  if ((e.key !== 'i' && e.key !== 'I') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
+  if (keyOf(e) !== 'i' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
   if (!$('screen').hidden || !g || g.mode !== 'match') return;
   guideOn(!GD.on, true);
 });
@@ -2257,6 +2324,8 @@ document.addEventListener('click', e => {
     else if (b.dataset.aim != null) { if (aim) endAim(true); else startAim(menu.b, several() ? picked() : null); }
     else if (b.dataset.aimauto != null) orderAim(orderTargets(), { auto: true }, after);
     else if (b.dataset.faith) act('faith', [menu.b.id, b.dataset.faith], after); // a religion, or an Age's tenet
+    else if (b.dataset.war) act('war', [menu.b.id, b.dataset.war], r => { if (!r) menu && delete menu.warLook; after(r); }); // a war doctrine, or an Age's tactic
+    else if (b.dataset.warlook) { menu.warLook = menu.warLook === b.dataset.warlook ? null : b.dataset.warlook; renderMenu(); } // read a tactic of the tree
     else if (b.dataset.cmd) act('commander', [b.dataset.cmd], after);
     else if (b.dataset.sell != null) {
       const armed = menu.sellArm && performance.now() - menu.sellArm < SELL_ARM && menu.sellId === menu.b.id;
@@ -2413,17 +2482,18 @@ document.addEventListener('keydown', e => {
   if (e.key === '+' || e.key === '=') zoomAt(1.25, CW / 2, CH / 2);
   if (e.key === '-') zoomAt(0.8, CW / 2, CH / 2);
   if (!g || g.mode !== 'match' || e.ctrlKey || e.metaKey || e.altKey) return;
-  if ((e.key === 'p' || e.key === 'P') && !e.repeat) { toggleHQ('perks'); return; } // the perk market
-  if ((e.key === 'k' || e.key === 'K') && g.test && !e.repeat) { testAct('testClear'); return; } // the test room: clear my units
-  if ((e.key === 'h' || e.key === 'H') && !e.repeat) { toggleHQ('units'); return; } // the HQ's unit shop (GEP 2026-12-21)
-  if ((e.key === 'u' || e.key === 'U') && !e.repeat) { toggleHQ('heroes'); return; } // hero upgrades (C upgrades a building since 2026-12-23)
+  const k = keyOf(e);
+  if (k === 'p' && !e.repeat) { toggleHQ('perks'); return; } // the perk market
+  if (k === 'k' && g.test && !e.repeat) { testAct('testClear'); return; } // the test room: clear my units
+  if (k === 'h' && !e.repeat) { toggleHQ('units'); return; } // the HQ's unit shop (GEP 2026-12-21)
+  if (k === 'u' && !e.repeat) { toggleHQ('heroes'); return; } // hero upgrades (C upgrades a building since 2026-12-23)
   if (mkOpen() && hqWin === 'heroes') { const t = S.HERO_KINDS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) huShowTab(t); return; } // 1-2: commander, champion
   if (mkOpen() && hqWin === 'units') return; // the build bar's keys wait
   if (mkOpen()) { const t = S.PERK_TAGS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) mkShowTab(t[0]); return; } // 1-5: the market's tabs; the build bar's keys wait
-  if (e.key === 'z' || e.key === 'Z') { goBase(); return; }
-  if (e.key === 'x' || e.key === 'X') { if (!e.repeat) goFight(); return; }
+  if (k === 'z') { goBase(); return; }
+  if (k === 'x') { if (!e.repeat) goFight(); return; }
   if (/^[1-9]$/.test(e.key)) { const b = $('bbtns').querySelector(`[data-slot="${+e.key - 1}"]`); if (b && !b.disabled) pickBar(b.dataset.bb); } // the key goes with the slot
-  const ti = TAB_KEYS.indexOf(e.key.toUpperCase()), c = ti >= 0 && barTabs()[ti], age = g.players[MEP].age;
+  const ti = k ? TAB_KEYS.indexOf(k.toUpperCase()) : -1, c = ti >= 0 && barTabs()[ti], age = g.players[MEP].age;
   if (c) { if (barCats(age).includes(c)) { barTab = c; renderBuildBar(); } else { const at = tabFrom(c, age); toast(at ? `${CAT_SHORT[c]} open in Age ${at}` : `No ${CAT_SHORT[c].toLowerCase()} in this Age`); } }
 });
 
@@ -2504,6 +2574,74 @@ function faithPanel(b, P, mm) {
   }
   return h;
 }
+// ---------- war doctrines: the War council line (War council > Staff college > General staff > Joint command > Strategy conclave) ----------
+// GEP 2026-12-23: a military tactics building "that will function like the religion building ... Each new age will unlock more
+// options to go deeper into a certain direction". The panel: pick one of the doctrines, then a tree of its three branches, one
+// tactic of three in every later Age. A tap on any square of the tree reads it, the open Age's three stand below it with prices.
+const WAR_ICON = {
+  foot: '<path d="M4 14c0-5 3.5-8.5 8-8.5s8 3.5 8 8.5z"/><path d="M2.5 14h19M7 14v3.5c1.5 1.7 8.5 1.7 10 0V14M12 5.5v-2"/>',
+  mob: '<path d="M6 15l3-5.5h6l2.5 3H21V15z"/><circle cx="9.5" cy="17" r="2"/><circle cx="17.5" cy="17" r="2"/><path d="M2 8h5M1.5 11.5h4M2 15h2"/>',
+  guns: '<path d="M9 21V9c0-3 1.4-5.2 3-6.5C13.6 3.8 15 6 15 9v12z"/><path d="M9 17h6M9 12.5h6M4.5 9l2 1.2M19.5 9l-2 1.2M4 15h2.3M20 15h-2.3"/>',
+  wings: '<path d="M12 8v11.5M12 10C9 6 5 5 2 5c.4 5 3.8 8 10 8.5M12 10c3-4 7-5 10-5-.4 5-3.8 8-10 8.5M9 21h6"/>',
+  supply: '<path d="M3 12.5h8V21H3zM13 12.5h8V21h-8zM8 3.5h8v8H8zM12 3.5v3M7 12.5v3M17 12.5v3"/>',
+  depth: '<path d="M3 21V10h3.5v2.5h3V10h5v2.5h3V10H21v11z"/><path d="M10 21v-3.5a2 2 0 0 1 4 0V21M12 10V3l4.5 1.7L12 6.4"/>',
+  lead: '<path d="M6 21.5V2.5M6 4h13l-3.5 4.25L19 12.5H6M3.5 21.5h5"/>',
+  arms: '<circle cx="12" cy="8" r="5"/><circle cx="8" cy="15" r="5"/><circle cx="16" cy="15" r="5"/>',
+  fleet: '<circle cx="12" cy="4.5" r="2"/><path d="M12 6.5V21M8 10h8M4 13.5c.5 4.5 4 7.5 8 7.5s7.5-3 8-7.5M4 13.5l-1.7 2.4M4 13.5l2.4 1.7M20 13.5l1.7 2.4M20 13.5l-2.4 1.7"/>'
+};
+ICON.war = '<path d="M3 6l6-2.5L15 6l6-2.5V18l-6 2.5L9 18l-6 2.5z"/><path d="M9 3.5V18M15 6v14.5M5.5 13l1.8-2.5 3.6 3 3.4-4.5 3.7 2.2"/>';
+const warSym = (k, col) => `<svg class="fsym" viewBox="0 0 24 24" fill="none" stroke="${col || 'currentColor'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WAR_ICON[k] || ICON.war}</svg>`;
+const warTag = D => `<span class="dtag" style="background:${D.col};color:#111">${esc(D.tag)}</span>`;
+function warPanel(b, P, mm) {
+  const off = asMe(() => S.warOffer(g, MEP, b)), up = k => Math.round((k - 1) * 100);
+  let h = '<div class="mc">War doctrine of your army</div>';
+  if (!b.war) {
+    h += `<p class="mute">The first rule of the doctrine you choose works at once.</p><div class="faiths">`;
+    return h + off.list.map(k => { const D = S.DOCTRINES[k], wait = (D.from || 1) > P.age;
+      return `<button class="mi fa" data-war="${k}" style="--fc:${D.col}" ${wait || mm < off.cost ? 'disabled' : ''}><span class="n"><span>${warSym(k, D.col)} ${esc(D.name.replace(' doctrine', ''))}</span><span class="c">${wait ? 'Age ' + D.from : off.cost}</span></span><small>${warTag(D)} ${esc(D.theme)}</small><small class="fgood"><b>${esc(D.core.n)}.</b> ${esc(S.warText(D.core, S.warK(b, null)))}</small><small>Branches: ${D.paths.map(p => esc(p.n)).join(' · ')}</small></button>`; }).join('') + '</div>';
+  }
+  const D = S.DOCTRINES[b.war.key], K = S.warK(b, null), took = a => b.war.t[a], open = off && off.kind === 'tactic' ? off.age : 0;
+  h += `<div class="fhead" style="--fc:${D.col}"><b>${warSym(b.war.key, D.col)} ${esc(D.name)}</b> ${warTag(D)}<small>${esc(D.theme)}</small>${b.level > 1 ? `<small class="fgood">Level ${b.level}: every number ${up(K)}% stronger</small>` : ''}</div>`;
+  // the tree: a column for each branch, a row for each Age
+  h += `<div class="wtree" style="--fc:${D.col}"><i></i>` + D.paths.map((p, i) => { const n = S.warDepth(b, i); return `<b class="${n ? 'on' : ''}">${esc(p.n)}${n > 1 ? `<small>+${Math.round((n - 1) * S.WAR_FOCUS * 100)}%</small>` : ''}</b>`; }).join('');
+  for (let a = 2; a <= S.MAX_AGE; a++) h += `<i>${a}</i>` + D.paths.map((p, i) => {
+    const x = p.t[a - 2], st = took(a) === i ? 'on' : took(a) != null ? 'off' : a === open ? 'open' : 'lock', at = a + ':' + i;
+    return `<button class="wt ${st}${menu.warLook === at ? ' look' : ''}" data-warlook="${at}" title="${esc(S.warText(x, S.warK(b, i, st === 'on' ? 0 : 1)))}">${st === 'on' ? '✓ ' : ''}${esc(x.n)}</button>`;
+  }).join('');
+  h += '</div>';
+  const card = (x, a, i, cls, extra) => `<div class="mi fa ${cls}" style="--fc:${D.col}"><span class="n"><span>${cls === 'on' ? '✓ ' : ''}${esc(x.n)}</span><span class="c">${extra || ''}</span></span><small class="fgood">${esc(S.warText(x, i == null ? K : S.warK(b, i, cls === 'on' ? 0 : 1)))}</small></div>`;
+  const lk = menu.warLook && menu.warLook.split(':').map(Number);
+  if (lk && lk[0] !== open) h += card(D.paths[lk[1]].t[lk[0] - 2], lk[0], lk[1], took(lk[0]) === lk[1] ? 'on' : 'read', took(lk[0]) != null && took(lk[0]) !== lk[1] ? 'not taken' : 'Age ' + lk[0]);
+  if (open) h += `<div class="mc">Age ${open} tactic · choose one of three</div><div class="faiths">` + off.list.map((x, i) => {
+    const n = S.warDepth(b, i);
+    return `<button class="mi fa" data-war="${open}:${i}" style="--fc:${D.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c">${off.cost}</span></span><small class="fgood">${esc(S.warText(x, S.warK(b, i, 1)))}</small><small>${esc(D.paths[i].n)}${n ? `: goes deeper, this branch grows to +${Math.round(n * S.WAR_FOCUS * 100)}%` : ''}</small></button>`; }).join('') + '</div>';
+  else if (P.age < S.MAX_AGE) h += `<small class="mute">Age ${P.age + 1} opens the next row. Each further tactic in one branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger.</small>`;
+  h += '<div class="mc">In force</div><div class="faiths">' + card(D.core, 1, null, 'on');
+  for (let a = 2; a <= S.MAX_AGE; a++) if (took(a) != null) h += card(D.paths[took(a)].t[a - 2], a, took(a), 'on');
+  return h + '</div>';
+}
+// What a selected unit gets from its player's war doctrine at this moment, and an enemy's suppression
+function warNow(u) {
+  const pc = v => Math.round(Math.abs(v - 1) * 100), T = g.players[u.pl] && g.players[u.pl].war, out = [];
+  if (T && u.wD) {
+    const x = [u.wD > 1.004 && `+${pc(u.wD)}% damage`, u.wF > 1.004 && `+${pc(u.wF)}% fire rate`, u.wG > 1.004 && `+${pc(u.wG)}% range`, u.wS > 1.004 && `+${pc(u.wS)}% speed`, u.wT < 0.996 && `${pc(u.wT)}% less damage taken`, u.wH > 0 && `heals ${(u.wH * 100).toFixed(1)}% a second`, u.wk > 0 && T.g[u.wg] && T.g[u.wg].vet && `${u.wk} ${u.wk === 1 ? 'kill' : 'kills'}`].filter(Boolean);
+    if (x.length) out.push(`${S.DOCTRINES[T.key].name.toLowerCase()}: ${x.join(', ')}`);
+  }
+  if (u.supT > g.t) out.push(`pinned down: ${Math.round(u.supK * 100)}% slower to move and fire`);
+  return out.join(' · ');
+}
+// The codex: every doctrine with its branches, so a player can plan ahead
+(function warCodex() {
+  const slate = $('codex') && $('codex').querySelector('.slate');
+  if (!slate || $('warCodex')) return;
+  const sec = document.createElement('section'); sec.id = 'warCodex';
+  sec.innerHTML = `<h3>War doctrines</h3><p class="mute" style="margin:4px 0 8px">Build a War council (Support tab; it becomes a Staff college, General staff, Joint command and Strategy conclave as you advance) and choose one war doctrine: ${S.WAR_COST.pick.slice(1).join(' / ')} Material in Age 1 / 2 / 3 / 4 / 5. Its first rule works at once. Ages 2 to 5 each open one tactic in each of its three branches, and you take one (${S.WAR_COST.tactic.slice(2).join(' / ')} Material). Every further tactic in the same branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger, and each level of the building makes every number ${Math.round(S.WAR_LV * 100)}% stronger. The choices belong to the building: sold or destroyed, they are gone, and a new one starts from nothing.</p>` +
+    `<div class="fcodex">${S.DOCTRINE_KEYS.map(k => { const D = S.DOCTRINES[k], ln = x => `<small class="fgood">${esc(S.warText(x, 1))}</small>`;
+      return `<div class="fcard" style="--fc:${D.col}"><b>${warSym(k, D.col)} ${esc(D.name)}</b> ${warTag(D)}<small class="mute">${esc(D.theme)}</small><div class="frow"><i>Core</i> <b>${esc(D.core.n)}</b>${ln(D.core)}</div>` +
+        D.paths.map(p => `<div class="frow"><i>${esc(p.n)}</i>${p.t.map((x, j) => `<span><b>${j + 2}. ${esc(x.n)}</b>${ln(x)}</span>`).join('')}</div>`).join('') + '</div>'; }).join('')}</div>`;
+  slate.appendChild(sec);
+})();
+
 // The codex: every religion with its rite and tenets, so a player can plan ahead
 function faithCodex() {
   const slate = $('codex') && $('codex').querySelector('.slate');
@@ -2569,7 +2707,7 @@ function hkSell(b) {
 // Capture phase on window: runs before the other keys (document, bubbling), so a key used here never does anything else.
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && hkArm) { hkArm = null; e.stopImmediatePropagation(); return; }
-  const k = e.key.length === 1 ? e.key.toLowerCase() : '';
+  const k = keyOf(e);
   if ((k !== 'c' && k !== 'b') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest && e.target.closest('input,select,textarea')) return;
   if (!g || g.mode !== 'match' || g.winner || g.result || aim || ptrs.size) return;
@@ -2590,7 +2728,7 @@ const hkTag = document.createElement('div'); hkTag.id = 'hkTag'; hkTag.hidden = 
   if (p.behind) { hkTag.hidden = true; return; }
   const r = cv.getBoundingClientRect(), s = r.width / CW, h = `<b class="kbd">B</b> again · sell <span class="mono">+${S.sellValue(g, b)}</span><i style="width:${(left / HK_ARM * 100).toFixed(1)}%"></i>`;
   if (hkTag.dataset.h !== h) { hkTag.innerHTML = h; hkTag.dataset.h = h; }
-  hkTag.style.left = (r.left + p.x * s) + 'px'; hkTag.style.top = (r.top + p.y * s - 12) + 'px'; hkTag.hidden = false;
+  hkTag.style.left = (r.left + p.x * s) + 'px'; hkTag.style.top = (r.top + p.y * s - 12) + 'px'; hkTag.classList.toggle('war', !!b.war); hkTag.hidden = false;
 })();
 
 // ---------- timers and stats (GEP 2026-12-17): a small panel under the top bar, on the right ----------
@@ -2960,10 +3098,11 @@ function mmGround() {
   const cv2 = MM.ground || document.createElement('canvas'); cv2.width = nx * K; cv2.height = ny * K;
   const c = cv2.getContext('2d'), k = K / cw;
   c.imageSmoothingEnabled = true; c.drawImage(cells, 0, 0, nx * K, ny * K);
-  for (const P of g.players) { // each base's building land: from its end of the map out to the build line, across its rows
-    const m = S.homeMid(g, { pl: P.id }), hh = S.LANE_H / 2 - S.TOP + 4, x0 = P.side ? S.W - S.BUILD_X : 0, y0 = m - hh, w = S.BUILD_X, h = 2 * hh;
+  for (const P of g.players) { // each base's building land: from the back of the base out to the build line, across its rows, and the wall ground in front of it
+    const m = S.homeMid(g, { pl: P.id }), hh = S.LANE_H / 2 - S.TOP + 4, x0 = P.side ? S.W - S.BUILD_X : S.LAND_X, y0 = m - hh, w = S.BUILD_X - S.LAND_X, h = 2 * hh;
     const s = MM_SIDE[P.side]; c.fillStyle = `rgba(${s},.14)`; c.strokeStyle = `rgba(${s},.45)`; c.lineWidth = 1;
     c.fillRect(x0 * k, y0 * k, w * k, h * k); c.strokeRect(x0 * k + 0.5, y0 * k + 0.5, w * k - 1, h * k - 1);
+    const fw = S.FRONT_X - S.BUILD_X; c.fillStyle = `rgba(${s},.34)`; c.fillRect((P.side ? S.W - S.FRONT_X : S.BUILD_X) * k, y0 * k, fw * k, h * k);
   }
   MM.ground = cv2;
 }
@@ -3105,7 +3244,7 @@ mmCv.addEventListener('pointerup', mmUp); mmCv.addEventListener('pointercancel',
 mmCv.addEventListener('contextmenu', e => e.preventDefault());
 mmCap.addEventListener('click', () => { const p = MM.cap; if (p) mmLook(p.x, p.y); });
 document.addEventListener('keydown', e => {
-  if ((e.key !== 'n' && e.key !== 'N') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
+  if (keyOf(e) !== 'n' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
   if (!g || g.mode !== 'match' || !$('screen').hidden) return;
   mmOn = !mmOn; try { localStorage.setItem('lf.minimap', mmOn ? '1' : '0'); } catch (er) { /* storage blocked */ }
   mmLayout(); toast(mmOn ? 'Minimap on' : 'Minimap off · N brings it back');
@@ -3354,7 +3493,7 @@ function panelFrame() {
     else { const left = g.units.filter(u => u.alive); $('overT').textContent = g.result === 'draw' ? 'Draw' : (g.result === 'blue' ? 'Blue wins' : 'Red wins'); $('overP').textContent = `${left.length} ${left.length === 1 ? 'unit' : 'units'} left standing after ${g.t.toFixed(0)}s.`; $('overB').textContent = 'Run again'; }
   }
 }
-window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, runScenario, setPlace, placeAt, ghost: () => ghost, grid: () => gridCells(), openScreen, openBuilding, startAim, endAim, aim: () => aim, // debug/test hook
+window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, runScenario, setPlace, placeAt, ghost: () => ghost, grid: () => gridCells(), reach: () => reachRings(), openScreen, openBuilding, startAim, endAim, aim: () => aim, // debug/test hook
   me: () => ME, seat: () => MYSEAT, act, startGame, endOnline, remap, toast, // online (net.js)
   icons: { ICON, iconKey, roleOf }, // build bar icons and tooltip roles (tooltips.js)
   bar: { slotsOf, barTabs, barFit, BAR }, // fixed build bar slots (bar-slots.js)
@@ -3362,6 +3501,7 @@ window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, run
 LF.bars = { actOf, barH }; // the activity bars' check (activity-bars.js)
 LF.faults = FAULTS; // what the frame loop caught (soak.js)
 LF.minimap = mmProbe; // the minimap's check
+LF.keyOf = keyOf; // which letter a key is: the sound's M key (next/audio.js)
 // A battle runs behind the title screen; New match starts a fresh one.
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;
 if (V3 && View3D.gpu().soft && $('gfxNote')) { $('gfxNote').hidden = false; $('gfxNote').textContent = "This browser is drawing the game without your graphics card, so it will run slowly. Turn on graphics acceleration in the browser's settings (Chrome and Edge: Settings > System > Use graphics acceleration when available), restart the browser and open the game again."; }

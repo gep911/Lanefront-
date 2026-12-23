@@ -237,7 +237,7 @@ document.addEventListener('pointerdown', e => { if (panel && !panel.hidden && !p
 addEventListener('resize', () => { if (panel && !panel.hidden && anchor) place(anchor); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && panel && !panel.hidden) { hide(); e.stopImmediatePropagation(); return; }
-  if ((e.key !== 'm' && e.key !== 'M') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (LF.keyOf(e) !== 'm' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest && e.target.closest('input,select,textarea')) return;
   A.toggleMute();
 }, true);

@@ -4,7 +4,7 @@
 // Front is +X and the waterline is y = 0 (the view floats a ship on the sea). Team colour runs along a strake under the deck
 // edge and goes on sail bands, funnel bands, turret roofs and flags, so blue and red read at any zoom. Ships are drawn small
 // beside the soldiers (a galley is about three soldiers long), as the buildings are.
-// A shore building stands on its build tile with its quay and pier reaching out to sea along model +z, the ship of its line
+// A shore building stands on the shore with its quay and pier reaching out to sea along model +z, the ship of its line
 // moored at the pier's end (seaBuildingGeometry; the view mirrors it for a base on the other side of the water).
 import * as THREE from 'three/webgpu';
 import { Kit, P, F, M, shade, hash } from './kit.js';

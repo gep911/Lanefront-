@@ -83,9 +83,11 @@ function byKey(k) {
 // The ships' support buildings stand inland in the hall of one of their race's shore buildings of the Age, with a signal mast and an
 // anchor (buildings.js navyGeometry)
 const NAVY_HALL = { harborguild: 'wharf', admiralty: 'sloopyard', navaloffice: 'corvetteyard', fleetcommand: 'cruiserdock', fleetreliquary: 'tithequay' };
+// The war council line likewise borrows a hall of its race: a map table and two tall standards tell it apart (buildings.js warGeometry)
+export const STAND_IN = Object.assign({ warcouncil: 'drumhall', staffcollege: 'cabinet', generalstaff: 'intoffice', jointcommand: 'defcommand', warconclave: 'sermon' }, NAVY_HALL);
 export function bldModel(race, own, base, age) {
   if (!BLD.ready) return null;
-  own = NAVY_HALL[own] || own;
+  own = STAND_IN[own] || own;
   const r = race || 'hum';
   if (age === 1) { // a TRELLIS model of its own (the Dwarves' buildings, four Elf halls: a1:dwf:axehall), else the free models'
     const t = byKey('a1:' + r + ':' + (own || 'hq')); if (t) return t;

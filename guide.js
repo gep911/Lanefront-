@@ -187,7 +187,7 @@ function tips(S, g, pl, k, mem) {
   }
 
   // ---- threats: enemies in the base with no defenses, aircraft with no anti-air, strike buildings with no counter ----
-  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_W - (S.BACK || 0) + 160 && Math.abs(u.y - hq.y) < 380; // (from the HQ: as before the room behind the base; my own base's rows, not my ally's on the 2v2 island)
+  const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_R + 160 && Math.abs(u.y - hq.y) < 380; // (from the HQ: as before the room behind the base; my own base's rows, not my ally's on the 2v2 island)
   const nearV = seenFoes.filter(u => nearHq(u) && !u.def.scout && !u.def.support && !aaW(u.def)).reduce((a, u) => a + u.cost, 0);
   const homeV = g.units.filter(u => u.alive && own(u) && nearHq(u) && !u.def.scout && !u.def.support).reduce((a, u) => a + u.cost, 0);
   const guns = mine.filter(b => b.def.cat === 'defense' && b.def.weapons && !aaW(b.def));
@@ -212,7 +212,7 @@ function tips(S, g, pl, k, mem) {
   }
 
   if (!free) add('full', 42, 'tip', 'Your base is full',
-    'There is no room left on your land up to the build line. Grow by upgrades now: levels, and older buildings to your Age. Selling a weak building frees its ground.');
+    'There is no room left on your land up to the build line (in front of it stand walls only). Grow by upgrades now: levels, and older buildings to your Age. Selling a weak building frees its ground.');
 
   // ---- seeing the enemy, and support buildings once the army is going ----
   const foeHq = g.buildings.find(b => b.hq && b.alive && b.side === foe);
@@ -230,6 +230,15 @@ function tips(S, g, pl, k, mem) {
   if (navK && fleetB >= 2 && !mine.some(b => b.def.family === 'navy'))
     add('navy', 27, 'tip', 'Make your ships better',
       `With ${fleetB} sea buildings putting out ships, ${an(name(navK))} (+10% damage for ships and submarines) pays off: its doctrines also mend hulls, speed up the yards, the fishing and the carriers.`, { build: navK });
+
+  // the War council (GEP 2026-12-23): build it once an army is going, then never leave a choice open that can be paid for
+  const warK = ofAge('support', d => d.war)[0], warB = mine.find(b => b.def.war), warO = warB && !(warB.cons != null) && S.warOffer(g, pl, warB);
+  if (warO && mat >= warO.cost) add('warPick', 47, 'tip', warO.kind === 'pick' ? 'Choose your war doctrine' : `A new tactic for your ${S.DOCTRINES[warB.war.key].name}`,
+    warO.kind === 'pick' ? `Your ${name(warB.key)} does nothing until you choose one (${num(warO.cost)}). Take the one for the units you build most.`
+      : `Age ${warO.age} opened one in each branch: take one of the three (${num(warO.cost)}). A second one in the same branch makes that branch stronger.`, { open: warB.id });
+  if (warK && !warB && spawners >= 3)
+    add('war', 29, 'tip', 'Give your army a war doctrine',
+      `${An(name(warK))} (${num(B[warK].cost)}) lets you choose one: infantry, artillery, tanks, air, supply and more. Every Age then opens a deeper tactic.`, { build: warK });
 
   // ---- perks: the HQ's perk market opens two more each Age; a slot left open is kept, but perks cost more in each Age ----
   const slots = S.perkSlots ? S.perkSlots(g, pl) : 0;

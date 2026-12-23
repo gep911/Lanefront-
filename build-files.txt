@@ -16,6 +16,7 @@ next/biomes.js
 next/blds.js
 next/buildings.js
 next/fx.js
+next/gunlay.js
 next/kit.js
 next/machines.js
 next/mist.js

@@ -7,8 +7,9 @@ import { createStage, LEVELS } from './stage.js';
 import { atlasStart, atlasTick, atlasStats } from './atlas.js';
 import { rigMaterial, usesPage, Pools, Pool, fogTex, U as RU } from './rig.js';
 import { unitGeometry, unitBob, unitScale, raceKey, raceTwin, rootsGeometry } from './units.js';
+import { GUN_WI, newLay, layGun, layShot, gunOf, placed } from './gunlay.js';
 import { SKIN, loadSkins, skinFor, animate, startAttack, seatAt, packState } from './skins.js';
-import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, navyGeometry, ballistaGeometry, HAS_TURRET, NAVY_KEYS } from './buildings.js';
+import { buildingGeometry, scaffoldGeometry, rubbleGeometry, turretGeometry, bannerGeometry, yardOf, ballistaGeometry, HAS_TURRET, NAVY_KEYS, WAR_KEYS } from './buildings.js';
 import { BLD, loadBlds, bldModel, bldGeometry, bldMaterial, bldExtra } from './blds.js';
 import { BIO } from './biomes.js';
 import { seaBuildingGeometry, quayGeometry, hasPier, PIER_X, moored, mooredGeometry } from './naval.js';
@@ -24,7 +25,7 @@ import { createStorm } from './storm.js';
 import { createStormSfx } from './storm-sfx.js';
 import { createLowFog } from './mist.js';
 import { Kit, F, M, P, col } from './kit.js';
-import { abs, cameraPosition, dot, mix, normalize, normalWorld, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
+import { abs, attribute, cameraPosition, dot, mix, normalize, normalWorld, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
 
 const HALF = Math.PI / 2, TAU = Math.PI * 2;
 const TEAM = [[0.05, 0.2, 0.72], [0.72, 0.06, 0.035]]; // linear: a clear blue and a clear red once lit and tone-mapped
@@ -170,6 +171,10 @@ export async function createView(host, overlay, S, opt = {}) {
   }
   const dashTex = canvasTex((x, C) => { x.fillStyle = '#fff'; x.fillRect(0, 0, 2 * C, 2 * C); }, 8);
   const cellTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.05)'; x.fillRect(6, 6, 2 * C - 12, 2 * C - 12); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 4; x.strokeRect(6, 6, 2 * C - 12, 2 * C - 12); }, 64); // a cell of the lock grid
+  const wallTex = canvasTex((x, C) => { // a cell of the wall ground (walls and line works only): battlements across it
+    x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(6, 6, 2 * C - 12, 2 * C - 12); x.strokeStyle = 'rgba(255,255,255,.6)'; x.lineWidth = 4; x.strokeRect(6, 6, 2 * C - 12, 2 * C - 12);
+    x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(34, 62, 60, 26); for (const a of [34, 57, 80]) x.fillRect(a, 46, 14, 18);
+  }, 128);
   const tileTex = canvasTex((x, C) => { x.fillStyle = 'rgba(255,255,255,.07)'; x.fillRect(8, 8, 2 * C - 16, 2 * C - 16); x.strokeStyle = 'rgba(255,255,255,.8)'; x.lineWidth = 5; x.setLineDash([22, 10]); x.strokeRect(8, 8, 2 * C - 16, 2 * C - 16); }, 128);
   const wakes = createWakes(scene); // foam behind ships, rings round whoever wades
   const veils = createVeils(OV, S.VEIL_H || 0.75); // Aegis veils, ward pylons' domes, the barriers round units
@@ -181,7 +186,7 @@ export async function createView(host, overlay, S, opt = {}) {
   const cam = { tx: 0, tz: 0, dist: 600, ry: 0, pitch: 0.92, home: true, side: 0, base: 0 };
   let ME = 0, MEP = 0, shakeV = 0;
   const hfov = () => Math.atan(Math.tan(camera.fov * Math.PI / 360) * CW / CH);
-  const fitDist = () => 1240 / Math.tan(hfov()) * Math.max(0.6, Math.sin(cam.pitch) * 0.95);
+  const fitDist = () => S.W * 0.45 / Math.tan(hfov()) * Math.max(0.6, Math.sin(cam.pitch) * 0.95);
   const yaw = () => (ME ? Math.PI : 0) + cam.ry;
   function clampCam() {
     cam.pitch = clamp(cam.pitch, 0.42, 1.45);
@@ -206,8 +211,8 @@ export async function createView(host, overlay, S, opt = {}) {
   const _n = new THREE.Vector3(), ndc = (x, y, h) => { _n.set(X(x), h || 0, Z(y)).project(camera); return { x: _n.x, y: _n.y, behind: _n.z > 1 }; }; // where a sim spot is on screen (-1..1): sounds pan by it
   function pickN(nx, ny, h) { ray.setFromCamera({ x: nx * 2 - 1, y: -(ny * 2 - 1) }, camera); plane.constant = -(h || 0); return ray.ray.intersectPlane(plane, _hit) ? _hit.clone() : null; }
   // the start (and Base) view: as close over the own base as lets its whole depth show between the top bar and the build bar
-  // (every build tile can be tapped from it), centred across on the building land, from its back edge out to the build line
-  // (2026-12-21: four more columns behind the HQ; on a 16:9 screen all fifteen columns show)
+  // (every build tile can be tapped from it), centred across on the building land, from its back edge (on a map with a sea
+  // the ships moored behind it) out to the front of the wall ground; on a 16:9 screen all of it shows
   const _p = new THREE.Vector3();
   const projY = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 - _p.y) / 2; };
   const projX = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 + _p.x) / 2; };
@@ -239,7 +244,9 @@ export async function createView(host, overlay, S, opt = {}) {
     return [top, bot];
   }
   function homeView() {
-    const LH = S.LANE_H || S.H, hx = S.BUILD_X ? (S.GRID_X0 + S.BUILD_X) / 2 : 300, x = ME ? S.W - hx : hx; let y0 = (MEP >> 1) * (S.BASE_DY || 0), y1 = y0 + LH;
+    const LH = S.LANE_H || S.H, sx = S.shoreX && game ? S.shoreX(game, MEP) : null,
+      back = sx != null ? (ME ? S.W - sx : sx) - 100 : S.GRID_X0, front = S.FRONT_X || S.BUILD_X, hx = front ? (back + front) / 2 : 300, x = ME ? S.W - hx : hx; // (back: with the quays on the shore behind the base, front: with the wall ground)
+    let y0 = (MEP >> 1) * (S.BASE_DY || 0), y1 = y0 + LH;
     // a coast: the shore is the base's too, with its quays, piers and moored ships (GEP 2026-12-20: sea buildings sat under the build bar)
     const sy = world.map && world.map.sea && S.shoreY && game ? S.shoreY(game, MEP) : null; if (sy != null) { if (sy > (y0 + y1) / 2) y1 = Math.max(y1, sy + 108); else y0 = Math.min(y0, sy - 108); }
     const [TOP, BOT] = hudBand(), want = (TOP + BOT) / 2;
@@ -261,7 +268,7 @@ export async function createView(host, overlay, S, opt = {}) {
     // across: in a narrower window the land's front edge can slip under the panels on the right. Slide the view so the base
     // moves left while its back edge stays on screen, then pull back a little if that is not enough
     const pn = S.BUILD_X ? panelsR() : []; if (!pn.length) return;
-    const fx = ME ? S.W - S.BUILD_X : S.BUILD_X, bx = ME ? S.W - S.GRID_X0 : S.GRID_X0, dir = ME ? -1 : 1;
+    const fx = ME ? S.W - front : front, bx = ME ? S.W - back : back, dir = ME ? -1 : 1;
     const under = () => { for (let y = y0 + 12; y <= y1 - 12; y += 23) { const sy = projY(fx, y), sx = projX(fx, y); for (const q of pn) if (sy > q.t && sy < q.b && sx > q.l) return true; } return false; };
     const backIn = () => Math.min(projX(bx, y0 + 12), projX(bx, y1 - 12)) >= 0.01;
     for (let i = 0; i < 20 && under(); i++) { cam.tx += dir * 8; placeCam(); if (!backIn()) { cam.tx -= dir * 8; placeCam(); break; } }
@@ -352,8 +359,11 @@ export async function createView(host, overlay, S, opt = {}) {
   // the sea's surface, and the height a shot starts or lands at (over the water: its surface, not the sea bed)
   const surf = (x, y) => Math.max(world.hS(x, y), world.water);
   // a shore building faces its own way along the lane like any other; its pier reaches out to the sea: mirrored for a base
-  // whose sea lies the other way (model +z faces the sea)
-  const seaFlip = (side, y) => { const sea = world.map && world.map.sea, south = !sea || sea.y > y; return side ? south : !south; };
+  // whose sea lies the other way (model +z faces the sea). On the shore behind a base (sim quayFace) it stands turned a quarter,
+  // its pier away from the field and its front toward the channel, where its ships are bound
+  const quayBack = (def, x, y) => !!(def && def.sea && S.quayFace && game && S.quayFace(game, x, y));
+  const seaFlip = (def, side, x, y) => { if (!def || !def.sea) return false; const sea = world.map && world.map.sea, south = !sea || sea.y > y; return quayBack(def, x, y) ? (south ? !!side : !side) : side ? south : !south; };
+  const bldYaw = (def, side, x, y) => quayBack(def, x, y) ? (world.map.sea.y > y ? -1 : 1) * Math.PI / 2 : side ? Math.PI : 0;
   // the sim steps at 30 Hz and the screen draws at its own rate: each unit is drawn gliding from its spot before the last
   // step to its spot after it, over the time a step takes (one step behind, never ahead of the sim), so a marching line moves
   // evenly instead of in 30 Hz hops (most visible at 120 Hz and up). stepGap: the real time between steps, smoothed
@@ -774,26 +784,80 @@ export async function createView(host, overlay, S, opt = {}) {
     if (def && def.sea) { // a shore building: its race's own model (pack a<age>-sea) on its dock; until those packs are in (or
       // with no model), the low-poly quay, pier and ship, and the low-poly building (naval.js)
       const sm = bldModel(race, own, key, age), dock = sm && dockPools(own, age, def, race, flip);
-      if (dock) { const p = pools.still.get('sbd:' + sm.key + ':' + own + ':' + race + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, null, { at: [0, 1.2, 0] }), mat: bldMaterial(sm) })); p.also = dock; if (sm.d.smoke && !p.smoke) p.smoke = sm.d.smoke.map(q => [q[0], q[1] + 1.2, q[2]]); return p; }
+      const onTop = () => { if (own !== 'harbortower' || !sm.d.turret || sm.d.gun != null) return null; const t = [sm.d.turret[0], sm.d.turret[1] + 1.2, sm.d.turret[2]], gun = BLD.models.get('gear:ballista'); return gun ? bldExtra(gun, t, M.TURRET) : ballistaGeometry(t); }; // (its harbor ballista, like the castle's)
+      if (dock) { const p = pools.still.get('sbd:' + sm.key + ':' + own + ':' + race + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, onTop(), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) })); p.also = dock; if (sm.d.smoke && !p.smoke) p.smoke = sm.d.smoke.map(q => [q[0], q[1] + 1.2, q[2]]); return p; }
       if (sm) return pools.still.get('sbm:' + sm.key + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, quayGeometry(own, age, def, flip), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) }));
       return pools.still.get('sb:' + own + ':' + age + ':' + race + (flip ? ':f' : ''), () => seaBuildingGeometry(own, age, race, def, flip));
     }
     const mdl = bldModel(race, own, key, age);
     if (mdl) {
       const cw = CREW_AT[mdl.key] || CREW_AT[key], crew = cw && mdl.d.turret && HAS_TURRET.has(key) ? CREW[race] : null;
-      const p = pools.still.get('bp:' + mdl.key, () => { // a tower keeps its low-poly gun, standing on the model's top
+      const p = pools.still.get('bp:' + mdl.key + (WAR_KEYS.has(own) ? ':' + own : ''), () => { // a tower keeps its low-poly gun, standing on the model's top
         const gun = BLD.models.get('gear:ballista'); // (the real ballista on its post, turning as the turret; else the low-poly one)
         const t = crew && cw.gun === 'ballista' && age === 1 ? (gun ? bldExtra(gun, mdl.d.turret, M.TURRET) : ballistaGeometry(mdl.d.turret))
-          : mdl.d.turret && mdl.d.gun == null && HAS_TURRET.has(key) && (!crew || cw.gun) ? turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret) : NAVY_KEYS.has(own) ? navyGeometry(age) : BANNERS[mdl.key] ? bannerGeometry(BANNERS[mdl.key]) : null;
+          : mdl.d.turret && mdl.d.gun == null && HAS_TURRET.has(key) && (!crew || cw.gun) ? turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret) : NAVY_KEYS.has(own) || WAR_KEYS.has(own) ? yardOf(own, age) : BANNERS[mdl.key] ? bannerGeometry(BANNERS[mdl.key]) : null;
         return { geo: bldGeometry(mdl, t), mat: bldMaterial(mdl) };
       });
       if (mdl.d.smoke && !p.smoke) p.smoke = mdl.d.smoke; // chimney mouths (the bake finds them)
+      if (key === 'trebuchet' && !mdl.d.turret) p.spin = true; // one piece from its wheels up: its crew heaves the whole engine round
       if (crew && !p.crew) p.crew = { unit: crew, at: mdl.d.turret, spots: cw.spots, orbit: !!cw.orbit, tur: cw.gun ? null : () => pools.still.get('bt:' + mdl.key, () => turretGeometry(buildingGeometry(key, age, race, def), mdl.d.turret)) };
       return p;
     }
     return pools.still.get('b:' + key + ':' + age + ':' + race, () => buildingGeometry(key, age, race, def));
   };
   const scaffold = pools.still.get('scaffold', () => scaffoldGeometry());
+  // ---- a defense's weapons on what they fire at (gunlay.js): the gun on the model, a trebuchet whole, the archers on a tower
+  const vtx = (pool, k) => { const a = pool.src && pool.src.attributes[k]; return a && a.array; };
+  const gunOn = pool => pool.gun !== undefined ? pool.gun : (pool.gun = pool.spin ? { at: [0, 0, 0], mouth: [0, (pool.top || 20) * 0.95, 0] } : vtx(pool, 'rig') ? gunOf(vtx(pool, 'position'), vtx(pool, 'rig'), pool.src.attributes.position.count) : null);
+  // the nearest foe its side sees coming, a little beyond the weapon's reach, that the weapon can hurt: the gun follows it already
+  function onTheWay(b, wi) {
+    const w = b.weapons[wi]; let best = null, bd = S.rangeOf(b, w) * 1.35 + 60, att = null;
+    for (const u of game.units) {
+      if (!u.alive || u.side === b.side) continue;
+      const dx = Math.abs(u.x - b.x), dy = Math.abs(u.y - b.y); if (dx > bd || dy > bd) continue;
+      const d = Math.hypot(dx, dy); if (d >= bd || (w.minRange && d < w.minRange) || !S.visible(game, b.side, u)) continue;
+      if (S.damage(att || (att = S.attOf(game, b)), w, u).dmg < u.maxHp * 0.002) continue;
+      best = u; bd = d;
+    }
+    return best;
+  }
+  const pivotOf = (b, at, yaw, bs) => { const cs = Math.cos(yaw), sn = Math.sin(yaw); return [b.x + (at[0] * cs + at[2] * sn) * bs, b.y + (at[2] * cs - at[0] * sn) * bs]; };
+  function layWeapons(r, b, pool, key, x, y, z, yaw, bs, dt) {
+    r.tf = { pool, x, y, z, yaw, bs, wi: Math.min(GUN_WI[key] || 0, b.weapons.length - 1) };
+    const gun = gunOn(pool);
+    if (gun) { const p = pivotOf(b, gun.at, yaw, bs); r.aux = layGun(r.lay || (r.lay = newLay()), b, yaw, p[0], p[1], r.tf.wi, dt, onTheWay); }
+    if (pool.crew) { const p = pivotOf(b, pool.crew.at, yaw, bs); r.crewAux = layGun(r.crewLay || (r.crewLay = newLay()), b, yaw, p[0], p[1], 0, dt, onTheWay); }
+  }
+  // how far its walls stand from its middle, halfway up (model units, along x and z): where a weapon the model does not show (a
+  // loophole, a gallery, an HQ's guns) fires from
+  function wallsOf(pool) {
+    if (pool.walls) return pool.walls;
+    const P = vtx(pool, 'position'), top = pool.top || 20, X2 = [], Z2 = [];
+    if (P) for (let i = 0; i < P.length; i += 3) if (P[i + 1] > top * 0.25 && P[i + 1] < top * 0.6) { X2.push(Math.abs(P[i])); Z2.push(Math.abs(P[i + 2])); }
+    const q = a => a.length ? a.sort((m, n) => m - n)[Math.floor(a.length * 0.9)] : 9;
+    return (pool.walls = [q(X2), q(Z2)]);
+  }
+  // it fires: the gun (or its archers) stands on the line of the shot, and the shot leaves from there. Returns where (world), null
+  // for a building not drawn yet
+  function bldShot(r, e) {
+    const b = r.o, t = r.tf, wi = e.wi || 0, w = b.weapons && b.weapons[wi]; if (!t || !w) return null;
+    const cd = w.cd / (b.rof || 1), gun = gunOn(t.pool);
+    if (gun && r.lay && wi === t.wi) {
+      const p = pivotOf(b, gun.at, t.yaw, t.bs); r.off = layShot(r.lay, t.yaw, p[0], p[1], e.tx, e.ty, cd); r.aux = r.lay.a; r.act = 1;
+      return placed(gun.mouth, gun.at, r.aux, t.yaw, t.bs, t.x, t.y, t.z);
+    }
+    if (r.crew && wi === 0) { // a tower's archers take turns
+      const m = r.crew[(r.crewN = (r.crewN || 0) + 1) % r.crew.length], p = pivotOf(b, t.pool.crew.at, t.yaw, t.bs);
+      layShot(r.crewLay, t.yaw, p[0], p[1], e.tx, e.ty, cd); r.crewAux = r.crewLay.a; startAttack(m, true);
+      if (m.at) return [m.at[0], m.at[1] + 7, m.at[2]];
+    }
+    const h = Math.atan2(-(e.ty - b.y), e.tx - b.x) - t.yaw, W2 = wallsOf(t.pool), ca = Math.cos(h), sa = Math.sin(h), k = Math.min(W2[0] / Math.max(1e-3, Math.abs(ca)), W2[1] / Math.max(1e-3, Math.abs(sa)));
+    return placed([k, Math.min(24 / t.bs, (t.pool.top || 20) * 0.42), 0], [0, 0, 0], h, t.yaw, t.bs, t.x, t.y, t.z);
+  }
+  const shotFrom = new WeakMap(); // a building's shot in the air -> the same shot, but starting at the weapon's mouth (the sim's start in the building's middle)
+  function leaves(e, w, at) { // (events come in the order of the shots: the oldest of its fresh ones not placed yet)
+    for (const p of game.projs) if (p.src && p.src.id === e.id && p.w.name === w.name && !shotFrom.has(p) && p.life > p.max - 0.2) { const sx = at[0] + S.W / 2, sy = at[2] + S.MID; shotFrom.set(p, Object.assign(Object.create(p), { sx, sy, a0: (at[1] - 5 - surf(sx, sy)) / ALT })); return; }
+  }
   function drawBuildings(g, o, dt) {
     const seen = new Set();
     for (const b of g.buildings) {
@@ -803,19 +867,17 @@ export async function createView(host, overlay, S, opt = {}) {
       let r = objs.get(b.id);
       if (!r) { r = { o: b, kind: 'bld', act: 0, aux: 0, hp: b.hp, fl: 0 }; objs.set(b.id, r); if (b.cons == null && b.hp >= b.maxHp && !r.quiet) { /* already standing (a new view) */ } }
       r.o = b; r.seen = true;
-      const pool = bldPool(key, b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), yaw = b.side ? Math.PI : 0, x = X(b.x), z = Z(b.y), c = TEAM[b.side] || TEAM[0];
-      const bs = bldScale(b, def), top = (pool.top || 20) * bs;
+      const pool = bldPool(key, b.age, def, ownerRace(b, def), b.hq ? null : b.key, seaFlip(def, b.side, b.x, b.y)), yaw = bldYaw(def, b.side, b.x, b.y), x = X(b.x), z = Z(b.y), c = TEAM[b.side] || TEAM[0];
+      const bs = bldScale(b, def), top = (pool.top || 20) * bs, gy = 0;
       r.top = top; // (the overlay hangs this building's bars just over its model: api.top)
-      const t = b.ws && b.ws[0] && b.ws[0].target;
-      if (t && t.alive) { const w2 = Math.atan2(-(t.y - b.y), t.x - b.x); r.aux += wrap(w2 - yaw - r.aux) * Math.min(1, dt * 2.5); }
+      if (b.weapons && b.weapons.length) layWeapons(r, b, pool, key, x, gy, z, yaw, bs, b.cons == null ? o.fxDt || 0 : 0);
       r.act = Math.max(0, r.act - dt * 2.5);
       if (b.hp < r.hp - 0.5) r.fl = 0.5; r.hp = b.hp; r.fl = Math.max(0, r.fl - dt * 5);
       // health as drawn: a building site starts at 15% and fills up as it is built (sim placeBuilding), so it is measured against
       // what it should have by now; before, every site was charred, smoking and on fire until it was two thirds up
       const hf = b.hp / (b.maxHp * (b.cons != null ? Math.min(1, 0.15 + 0.85 * b.cons) : 1)), ch = hf < 0.5 ? (0.5 - hf) * 0.9 : 0;
       const cut = b.cons != null ? Math.max(0.5, top * b.cons) : 1e5;
-      const gy = def.cat === 'wall' ? world.hS(b.x, b.y) * 0 : 0;
-      pool.put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut / bs);
+      pool.put(x, gy, z, pool.spin ? yaw + r.aux : yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, pool.spin ? 0 : r.aux, 0, ch, cut / bs);
       // chimney smoke from a standing building (a burning one smokes all over: below)
       if (pool.smoke && b.cons == null && hf >= 0.6 && o.fxDt > 0) {
         const cs = Math.cos(yaw), sn = Math.sin(yaw), s = b.hq ? 1.5 : bs;
@@ -826,13 +888,14 @@ export async function createView(host, overlay, S, opt = {}) {
         const cr = pool.crew, sk = SKIN.ready && skinFor(cr.unit, ownerRace(b, def), b.id), a = cr.at, cs = Math.cos(yaw), sn = Math.sin(yaw);
         if (sk) {
           if (!r.crew) r.crew = cr.spots.map(() => ({ yaw }));
-          const oc = cr.orbit ? Math.cos(yaw + r.aux) : cs, os = cr.orbit ? Math.sin(yaw + r.aux) : sn;
+          const ca = yaw + (r.crewAux || 0), oc = cr.orbit ? Math.cos(ca) : cs, os = cr.orbit ? Math.sin(ca) : sn;
           cr.spots.forEach(([dx, dz, dy], i) => {
-            const m = r.crew[i]; m.yaw = yaw + r.aux; m.skin = sk;
+            const m = r.crew[i]; m.yaw = ca; m.skin = sk;
             const px = x + (a[0] * cs + a[2] * sn + dx * oc + dz * os) * bs, pz = z + (-a[0] * sn + a[2] * cs - dx * os + dz * oc) * bs;
+            m.at = [px, gy + (a[1] + (dy || 0)) * bs, pz];
             drawSkin(m, sk, { moving: false }, px, gy + (a[1] + (dy || 0)) * bs, pz, 1, c, 1, r.fl, ch, dt);
           });
-        } else if (cr.tur) cr.tur().put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut / bs);
+        } else if (cr.tur) cr.tur().put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.crewAux || 0, 0, ch, cut / bs);
       }
       if (b.cons != null) {
         const sz = b.hq ? 2.2 : def.cat === 'wall' ? 0.8 : bs;
@@ -854,7 +917,7 @@ export async function createView(host, overlay, S, opt = {}) {
     if (g.fog && g.seen && g.seen[ME]) for (const [id, mm] of g.seen[ME]) {
       if (seen.has(id)) continue;
       const def = mm.hq ? { cat: 'hq' } : (mm.def || S.BUILDINGS[mm.key] || {}), c = TEAM[1 - ME];
-      bldPool(mm.hq ? null : (def.base || mm.key), mm.age, def, ownerRace({ side: 1 - ME, pl: mm.pl }, def), mm.hq ? null : mm.key, !!def.sea && seaFlip(1 - ME, mm.y)).put(X(mm.x), 0, Z(mm.y), (1 - ME) ? Math.PI : 0, bldScale(mm, def), 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0.3, 1e5);
+      bldPool(mm.hq ? null : (def.base || mm.key), mm.age, def, ownerRace({ side: 1 - ME, pl: mm.pl }, def), mm.hq ? null : mm.key, seaFlip(def, 1 - ME, mm.x, mm.y)).put(X(mm.x), 0, Z(mm.y), bldYaw(def, 1 - ME, mm.x, mm.y), bldScale(mm, def), 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0.3, 1e5);
     }
     drawGhost(g, o);
     for (const [id, r] of objs) {
@@ -883,17 +946,17 @@ export async function createView(host, overlay, S, opt = {}) {
     if (!pl || !pl.ats || !def || def.cat === 'mine') return;
     const who = { side: ME, pl: MEP }, c = TEAM[ME] || TEAM[0], bs = bldScale(null, def);
     for (const at of pl.ats) {
-      const src = bldPool(def.base || pl.key, def.age, def, ownerRace(who, def), pl.key, !!def.sea && seaFlip(ME, at.y));
+      const src = bldPool(def.base || pl.key, def.age, def, ownerRace(who, def), pl.key, seaFlip(def, ME, at.x, at.y));
       const gp = pools.ghost.get(src.key, () => ({ geo: src.src, mat: ghostMat(src.mat) }));
       gp.also = src.also && src.also.map(q => pools.ghost.get(q.key, () => ({ geo: q.src, mat: ghostMat(q.mat), o: { order: -1 } }))); // (its dock first)
-      gp.put(X(at.x), 0, Z(at.y), ME ? Math.PI : 0, bs, 0, 0, 0, c[0], c[1], c[2], at.ok ? 0.1 + 0.08 * Math.sin(clock * 4) : 0, 0, 0, at.ok ? 0 : 0.7, 1e5);
+      gp.put(X(at.x), 0, Z(at.y), bldYaw(def, ME, at.x, at.y), bs, 0, 0, 0, c[0], c[1], c[2], at.ok ? 0.1 + 0.08 * Math.sin(clock * 4) : 0, 0, 0, at.ok ? 0 : 0.7, 1e5);
     }
   }
   function fallDown(r) {
-    const b = r.o, def = bldDef(b), x = X(b.x), z = Z(b.y), src = bldPool(b.hq ? null : (def.base || b.key), b.age, def, ownerRace(b, def), b.hq ? null : b.key, !!def.sea && seaFlip(b.side, b.y)), bs = bldScale(b, def), R = b.hq ? 30 : def.cat === 'wall' ? 8 : 14 * bs;
+    const b = r.o, def = bldDef(b), x = X(b.x), z = Z(b.y), src = bldPool(b.hq ? null : (def.base || b.key), b.age, def, ownerRace(b, def), b.hq ? null : b.key, seaFlip(def, b.side, b.x, b.y)), bs = bldScale(b, def), R = b.hq ? 30 : def.cat === 'wall' ? 8 : 14 * bs;
     if (def.cat === 'mine') return;
     const wall = def.cat === 'wall';
-    rubble.push({ pool: pools.still.get('rubble:' + b.age + (b.hq ? 'b' : ''), () => rubbleGeometry(b.age, !!b.hq)), src, x, z, sx: b.x, sy: b.y, yaw: b.side ? Math.PI : 0, s: b.hq ? 1.6 : wall ? 0.6 : bs, bs, t: 0, fall: true, top: (src.top || 20) * bs, aux: r.aux, R, c: TEAM[b.side] || TEAM[0],
+    rubble.push({ pool: pools.still.get('rubble:' + b.age + (b.hq ? 'b' : ''), () => rubbleGeometry(b.age, !!b.hq)), src, x, z, sx: b.x, sy: b.y, yaw: bldYaw(def, b.side, b.x, b.y) + (src.spin ? r.aux : 0), s: b.hq ? 1.6 : wall ? 0.6 : bs, bs, t: 0, fall: true, top: (src.top || 20) * bs, aux: src.spin ? 0 : r.aux, R, c: TEAM[b.side] || TEAM[0],
       lean: rnd(-0.16, 0.16), tip: rnd(-0.12, 0.12), burn: wall ? 0 : rnd(4, 9) * (b.hq ? 1.6 : 1) });
     if (rubble.length > 160) rubble.shift();
     fx.blast(x, 6, z, b.hq ? 4 : wall ? 1 : 2, { cols: ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], style: b.age <= 2 ? 'powder' : 'he' });
@@ -908,8 +971,8 @@ export async function createView(host, overlay, S, opt = {}) {
   // how wide and how far a shot parts the low fog on its way (mist.js)
   const SHOT_FOG = { arrow: [5, 0.5], bolt: [5.5, 0.65], ball: [7, 0.9], shell: [7.5, 1], rocket: [7.5, 1], plasma: [8.5, 1.1] };
   function drawProjs(g, o) {
-    for (const p of g.projs) {
-      if (!p.w) continue;
+    for (const q of g.projs) {
+      const p = shotFrom.get(q) || q; if (!p.w) continue;
       const kind = p.w.proj, t = clamp(1 - p.life / p.max, 0, 1);
       if (!kind || kind === 'beam' || kind === 'bullet') continue; // (a bullet: its tracer flies from the 'fire' event)
       if (g.fog && !o.seeable({ side: p.side, x: p.sx + (p.tx - p.sx) * t, y: p.sy + (p.ty - p.sy) * t, kind: 'proj' })) continue;
@@ -1121,33 +1184,62 @@ export async function createView(host, overlay, S, opt = {}) {
     fx.addShake(0.4);
   }
 
+  // ---------------------------------------------------------------- how far a defense fires (ui.js reachRings)
+  // A line on the ground round it, laid over hills and hollows, about as wide on screen at any zoom, with a faint band inside it.
+  // Gold: ground targets; blue: aircraft; both by turns: a weapon that fires at both. The inner circle of artillery (too close
+  // to fire) is a thin broken line.
+  const REACH_N = 240, REACH_C = { ground: new THREE.Color('#ffc94f'), air: new THREE.Color('#5fb4ff') }, reaches = []; let reachN = 0;
+  function reachMesh() {
+    const n = REACH_N + 1, geo = new THREE.BufferGeometry(), idx = [];
+    for (const k of [['position', 3], ['rc', 4]]) geo.setAttribute(k[0], new THREE.BufferAttribute(new Float32Array(n * 6 * k[1]), k[1]).setUsage(THREE.DynamicDrawUsage));
+    for (let i = 0; i < REACH_N; i++) for (const b of [0, 2, 4]) { const p = i * 6 + b; idx.push(p, p + 1, p + 6, p + 6, p + 1, p + 7); } // three bands: the glow, the line, the inner circle
+    geo.setIndex(idx); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    const mt = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }); mt.fog = false; mt.colorNode = attribute('rc', 'vec4');
+    const m = new THREE.Mesh(geo, mt); m.renderOrder = 7; m.frustumCulled = false; OV.add(m); return m;
+  }
+  function reachRing(q) {
+    const m = reaches[reachN] || (reaches[reachN] = reachMesh()); reachN++; m.visible = true;
+    const wd = clamp(cam.dist * 0.004, 1.4, 9), key = [q.x, q.y, q.r, q.to, q.min, q.ok, wd.toFixed(1)].join();
+    if (m.userData.key === key && m.userData.map === world.map) return; m.userData.key = key; m.userData.map = world.map;
+    const P = m.geometry.attributes.position, C = m.geometry.attributes.rc, k = q.ok ? 1 : 0.45;
+    const rr = [Math.max(0, q.r - wd * 9), q.r - wd, q.r - wd, q.r, q.min ? q.min - wd * 0.7 : 0, q.min || 0], al = [0, 0.16, 0.95, 0.95, 0.75, 0.75];
+    for (let i = 0; i <= REACH_N; i++) {
+      const a = i / REACH_N * TAU, cs = Math.cos(a), sn = Math.sin(a), c = REACH_C[q.to === 'both' ? (Math.floor(i / 10) % 2 ? 'air' : 'ground') : q.to];
+      for (let j = 0; j < 6; j++) {
+        const x = q.x + cs * rr[j], y = q.y + sn * rr[j], n = i * 6 + j, inside = x >= 0 && x <= S.W && y >= 0 && y <= S.H;
+        P.setXYZ(n, X(x), 1.2 + (inside ? Math.max(0, world.water, world.hU(x, y)) : 0), Z(y));
+        C.setXYZW(n, c.r, c.g, c.b, al[j] * k * (inside ? 1 : 0.3) * (j > 3 && (!q.min || i % 6 > 2) ? 0 : 1));
+      }
+    }
+    P.needsUpdate = C.needsUpdate = true;
+  }
+
   // ---------------------------------------------------------------- tiles, selection, aims, cover rings
   let covers = [];
   function drawOverlays(g, o) {
     flatN = 0;
     // my building land (GEP 2026-12-21: no build tiles): the build line on the ground (dashes, none over water), faint while
     // nothing is being built and clear while placing or with a build menu open; the footprints of what is being placed (gold
-    // where it fits, red where it does not) and a defense's reach round it
+    // where it fits, red where it does not) and a defense's reach round it. In front of the build line lies the wall ground
+    // (sim FRONT): its own edge (L.fx) is the bright one while a wall is being placed, the build line for anything else
     if (g.mode === 'match' && o.land) {
-      const L = o.land, busy = !!o.place, n = Math.max(1, Math.round((L.y1 - L.y0) / 20));
-      for (let i = 0; i < n; i++) {
-        const y = L.y0 + (i + 0.5) * (L.y1 - L.y0) / n, h = world.hS(L.x, y);
+      const L = o.land, busy = !!o.place, wall = busy && o.place.key && (S.BUILDINGS[o.place.key] || {}).cat === 'wall', n = Math.max(1, Math.round((L.y1 - L.y0) / 20));
+      for (const lx of L.fx != null && L.fx !== L.x ? [L.x, L.fx] : [L.x]) for (let i = 0; i < n; i++) {
+        const y = L.y0 + (i + 0.5) * (L.y1 - L.y0) / n, h = world.hS(lx, y), on = busy && wall === (lx === L.fx);
         if (h < -1) continue;
-        flat(X(L.x), 0.8 + Math.max(0, h), Z(y), 1, dashTex, busy ? '#ffd35c' : '#f3ead6', busy ? 0.9 : 0.35, { sx: 1.6, sz: 6.5 });
+        flat(X(lx), 0.8 + Math.max(0, h), Z(y), 1, dashTex, on ? '#ffd35c' : '#f3ead6', on ? 0.9 : 0.35, { sx: 1.6, sz: 6.5 });
       }
       if (o.place) {
-        // the lock grid while a building is being placed: every free cell of my land (for a sea building, its quay spots)
+        // the lock grid while a building is being placed: every free cell of my land (for a sea building, its quay spots; the wall ground's cells carry battlements, gold while a wall is placed, pale and shut for the rest)
         const gr = o.place.grid, cw = (S.CELL_W || 44) / 2, chh = (S.CELL_H || 40) / 2;
         if (gr) for (const p of gr) {
           const sea = p.w != null, hw = sea ? p.w : cw, hd = sea ? p.d : chh, cy = sea ? p.cy : p.y;
-          flat(X(p.x), 0.9 + Math.max(0, world.hS(p.x, cy)), Z(cy), 1, cellTex, '#f3ead6', 0.4, { sx: hw - 1, sz: hd - 1, depthTest: false });
+          flat(X(p.x), 0.9 + Math.max(0, world.hS(p.x, cy)), Z(cy), 1, p.wall ? wallTex : cellTex, p.wall && wall ? '#ffd35c' : '#f3ead6', p.wall ? (wall ? 0.7 : 0.26) : 0.4, { sx: hw - 1, sz: hd - 1, depthTest: false });
         }
         for (const f of o.place.feet || []) {
           const cx = (f.x0 + f.x1) / 2, cy = (f.y0 + f.y1) / 2;
           flat(X(cx), 1 + Math.max(0, world.hS(cx, cy)), Z(cy), 1, tileTex, f.ok ? '#ffd35c' : '#ff5a4a', f.spot ? 0.75 : 0.95, { sx: (f.x1 - f.x0) / 2, sz: (f.y1 - f.y0) / 2, depthTest: false });
         }
-        const rg = o.place.range;
-        if (rg) flat(X(rg.x), 1 + Math.max(0, world.hU(rg.x, rg.y)), Z(rg.y), rg.r, ringTex, '#ffe9a8', 0.35, { depthTest: false, add: true });
       }
     }
     // the selection, its group and the selected weapon's reach
@@ -1156,8 +1248,10 @@ export async function createView(host, overlay, S, opt = {}) {
     if (s && s.alive) {
       const [sx, sy] = drawnAt(s), r = s.hq ? 40 : s.kind === 'building' ? 22 : s.r + 6, gy = s.fly ? (objs.get(s.id) || {}).alt || 0 : s.sea ? world.water : world.hU(sx, sy);
       flat(X(sx), 1.1 + gy, Z(sy), r, ringTex, '#ffd35c', 0.95, { depthTest: false });
-      if (s.weapons && s.weapons.length && !(s.def && S.coverR && S.coverR(s.def))) flat(X(sx), 1 + (s.fly ? 0 : gy), Z(sy), S.rangeOf(s, s.weapons[0]), ringTex, '#ffe9a8', 0.35, { depthTest: false, add: true });
+      if (s.kind !== 'building' && s.weapons && s.weapons.length) flat(X(sx), 1 + (s.fly ? 0 : gy), Z(sy), S.rangeOf(s, s.weapons[0]), ringTex, '#ffe9a8', 0.35, { depthTest: false, add: true });
     }
+    reachN = 0; for (const q of o.reach || []) reachRing(q);
+    for (let i = reachN; i < reaches.length; i++) reaches[i].visible = false;
     // strike marks: aimed, aiming, falling
     const list = (o.aims || []).slice(); if (o.aiming && o.aiming.x != null) list.push(Object.assign({ reticle: true }, o.aiming));
     for (const a of list) { const pulse = a.reticle ? 0.75 + 0.25 * Math.sin(clock * 5) : 1, fl = a.flash || 0; flat(X(a.x), 1.6 + world.hU(a.x, a.y), Z(a.y), a.r * (1 + 0.25 * fl), aimTex, a.col || '#ffffff', (a.reticle ? 0.95 : a.hot ? 0.8 : 0.45) * pulse, { depthTest: false, add: true, rot: a.reticle ? clock * 0.6 : 0 }); }
@@ -1182,11 +1276,12 @@ export async function createView(host, overlay, S, opt = {}) {
     if (sfx) sfx.event(e, vis, e.id != null ? (objs.get(e.id) || {}).o || null : null);
     switch (e.k) {
       case 'fire': {
-        const r = objs.get(e.id); if (r) { r.act = 1; if (r.crew) startAttack(r.crew[(r.crewN = (r.crewN || 0) + 1) % r.crew.length], true); else startAttack(r, true); } // a tower's archers take turns (a shot: a dragoon fires its pistol)
+        const r = objs.get(e.id), bld = r && r.kind === 'bld', from = bld ? bldShot(r, e) : null; // (a building: its gun on the line of the shot, and where it leaves from)
+        if (from) leaves(e, r.o.weapons[e.wi || 0], from); else if (r && !bld) { r.act = 1; startAttack(r, true); } // (a shot: a dragoon fires its pistol)
         if (!vis) break;
-        const sh = r && r.o, fly = sh && sh.fly, y0 = fly ? r.alt : sh && sh.sea ? world.water + 4 : world.hU(e.x, e.y) + (sh && sh.kind === 'building' ? 14 : 7);
-        const dx = e.tx - e.x, dy = e.ty - e.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uz = dy / L;
-        const len = sh && (sh.cls === 'arm' || sh.cls === 'veh') && !fly ? (sh.r || 8) + 3 : 8, mx = X(e.x) + ux * len, mz = Z(e.y) + uz * len, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
+        const sh = r && r.o, fly = sh && sh.fly, y0 = from ? from[1] : fly ? r.alt : sh && sh.sea ? world.water + 4 : world.hU(e.x, e.y) + (sh && sh.kind === 'building' ? 14 : 7);
+        const dx = from ? X(e.tx) - from[0] : e.tx - e.x, dy = from ? Z(e.ty) - from[2] : e.ty - e.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uz = dy / L;
+        const len = sh && (sh.cls === 'arm' || sh.cls === 'veh') && !fly ? (sh.r || 8) + 3 : 8, mx = from ? from[0] : X(e.x) + ux * len, mz = from ? from[2] : Z(e.y) + uz * len, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
         const ty = e.proj === 'beam' || e.proj === 'bullet' || e.type === 'energy' ? (objs.get(e.id) && targetY(e)) || world.hU(e.tx, e.ty) + 5.5 : y0, rise = clamp((ty - y0) / L, -1.2, 1.2);
         if (lowFog) { // the breath of the muzzle, and the way of a bullet or a beam, in the low fog (what flies slower: drawProjs)
           const g0 = world.hU(e.x, e.y), h0 = y0 - g0, ray = e.proj === 'beam' || e.type === 'energy', gun = e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'flak' || e.proj === 'plasma';
@@ -1199,7 +1294,8 @@ export async function createView(host, overlay, S, opt = {}) {
           fx.muzzle(mx, y0, mz, ux, uz, e.big ? 1.4 : 0.8, false, rise, rp, false);
           fx.strike(X(e.tx), ty, Z(e.ty), 'ping', e.big ? 9 : 5, rp); fx.flash(X(e.tx), ty, Z(e.ty), c, e.big ? 9 : 6, 0.12);
         } else if (e.proj === 'bullet' || e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'flak') {
-          fx.muzzle(mx, y0, mz, ux, uz, e.big || e.proj === 'shell' ? 2.2 : 1, age <= 2, e.proj === 'bullet' ? rise : e.proj === 'flak' ? 0.8 : 0.06);
+          if (from && r.tf.pool.spin) fx.dust(X(e.x), world.hU(e.x, e.y) + 1, Z(e.y), 1.3, 0.4); // (a trebuchet: no powder in it)
+          else fx.muzzle(mx, y0, mz, ux, uz, e.big || e.proj === 'shell' ? 2.2 : 1, age <= 2, e.proj === 'bullet' ? rise : e.proj === 'flak' ? 0.8 : from && r.o.weapons[e.wi || 0].minRange ? 1.1 : 0.06);
           if (e.proj === 'bullet') { // its tracer, there when the sim says it lands
             let T = L / 900; for (let i = game.projs.length - 1; i >= 0; i--) { const p = game.projs[i]; if (p.src && p.src.id === e.id && p.w.proj === 'bullet') { T = p.life; break; } }
             const k = 1 / (T = Math.max(0.05, T)); fx.dart(mx, y0, mz, (X(e.tx) - mx) * k, (ty - y0) * k, (Z(e.ty) - mz) * k, T, e.big ? 11 : 7.5, age <= 2 ? RAMP.powder : RAMP.fire);
@@ -1466,6 +1562,10 @@ export async function createView(host, overlay, S, opt = {}) {
     loadSkinPacks(ages = [2, 3, 4, 5]) { for (const n of ages) if (n > 1) skinQ.want.add(n); nextSkinPack(maxAgeOf(game)); return api.skinPacks(); },
     // tests: what a unit's soldier model plays (clip, its time, the smoothed speed in sim px/s, the mount's clip)
     // (model: the soldier model's key, pack: the Age of the pack it came from, bank: a flyer's roll)
+    probeGuns(id) { // (tests) a defense's gun as drawn: its model, weapon, pivot on the field and height, and the way it points
+      const r = objs.get(id), t = r && r.tf, gun = t && gunOn(t.pool), crew = t && t.pool.crew; if (!gun && !crew) return null;
+      const at = gun ? gun.at : crew.at, p = pivotOf(r.o, at, t.yaw, t.bs); return { model: t.pool.key, wi: gun ? t.wi : 0, pivot: [p[0], p[1], t.y + at[1] * t.bs], heading: t.yaw + (gun ? r.aux : r.crewAux || 0) };
+    },
     probeUnit(id) { const r = objs.get(id); return r ? { clip: r.sa && r.sa.clip, t: r.sa && +r.sa.t.toFixed(3), spd: +r.spd.toFixed(2), mount: r.sm && r.sm.clip, mt: r.sm && +r.sm.t.toFixed(3), model: r.skin ? r.skin.key : null, pack: r.skin ? r.skin.pk.age : null, bank: +r.bank.toFixed(2), mach: r.mk || null, md: r.md != null ? +r.md.toFixed(1) : null, alt: +(r.alt || 0).toFixed(1), aux: +(r.aux || 0).toFixed(2), act: +(r.act || 0).toFixed(2) } : null; },
     // tests: the bodies of animated units (a flyer's falls to the ground: y, and the ground under it)
     probeCorpses() { return corpses.filter(c => c.skin).map(c => ({ model: c.skin.key, pack: c.skin.pk.age, fly: c.fly, clip: c.sa && c.sa.clip, t: +c.t.toFixed(2), sx: Math.round(c.sx), sy: Math.round(c.sy), y: +c.y.toFixed(1), ground: +world.hS(c.sx, c.sy).toFixed(1), bank: +(c.bank || 0).toFixed(2) })); },

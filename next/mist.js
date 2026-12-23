@@ -91,7 +91,7 @@ export function createLowFog(S) {
     const blur = (r, dx, dy, W, H) => { for (let b = 0; b < H; b++) { let sum = 0; const g = i => A[(i < 0 ? 0 : i >= W ? W - 1 : i) * dx + b * dy]; for (let i = -r; i <= r; i++) sum += g(i); for (let i = 0; i < W; i++) { B[i * dx + b * dy] = sum / (2 * r + 1); sum += g(i + r + 1) - g(i - r); } } [A, B] = [B, A]; };
     for (let i = 0; i < 2; i++) { blur(2, 1, w, w, h); blur(2, w, 1, h, w); }
     const near = A.slice(); for (let i = 0; i < 2; i++) { blur(8, 1, w, w, h); blur(8, w, 1, h, w); } // (A: the land a hundred px round about)
-    const D = new Uint16Array(n * 2), half = THREE.DataUtils.toHalfFloat, yard = S.BUILD_X || S.BASE_W;
+    const D = new Uint16Array(n * 2), half = THREE.DataUtils.toHalfFloat, yard = S.FRONT_X || S.BUILD_X || S.BASE_W;
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const k = j * w + i, g = G[k], x = x0 + i * LC, e = (a, b) => G[b * w + a], sx = e(Math.min(w - 1, i + 1), j) - e(Math.max(0, i - 1), j), sy = e(i, Math.min(h - 1, j + 1)) - e(i, Math.max(0, j - 1)), steep = Math.hypot(sx, sy) / (2 * LC), over = g - near[k];
       const floor = wet[k] ? g : Math.max(g - 5, Math.min(g + 7, near[k]));
