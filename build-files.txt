@@ -10,6 +10,7 @@ ui.js
 next/audio.js
 next/music.js
 net.js
+next/air.js
 next/atlas.js
 next/biomes.js
 next/blds.js
@@ -24,8 +25,11 @@ next/sfx.js
 next/ships.js
 next/skins.js
 next/stage.js
+next/storm-sfx.js
+next/storm.js
 next/toon.js
 next/units.js
+next/unpack.js
 next/veil.js
 next/view.js
 next/world.js
@@ -93,6 +97,7 @@ assets/next/skins-a3.json
 assets/next/skins-a4.json
 assets/next/skins-a5.json
 assets/next/skins.json
+assets/next/storm-sfx.json
 assets/music/a1-battle-heroic-demise.mp3
 assets/music/a1-battle-theme-a.mp3
 assets/music/a1-calm-bards-tale.mp3

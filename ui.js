@@ -1616,7 +1616,7 @@ function renderInfo() {
     if (o.weapons) o.weapons.forEach((w, i) => {
       const t = o.ws[i].target;
       if (w.spell && (w.spell === 'emp' || !(t && t.alive))) return; // the spell lines above already say it
-      h += `<div class="brk">${t && t.point ? `${esc(w.name)}: carpet run on the marked spot, blast radius ${Math.round(w.splash)}, ${Math.round(w.dmg)} damage per bomb.` : t && t.alive ? breakdown(o, w, t) : `${esc(w.name)}: ${S.TYPES[w.type]}, ${w.dmg} dmg, pen ${w.pen}, range ${Math.round(S.rangeOf(o, w))}${w.airOnly ? ', aircraft only' : w.air ? ', ground and air' : ', ground only'}. No target in range.`}</div>`;
+      h += `<div class="brk">${t && t.point ? `${esc(w.name)}: laying ${o.run ? o.run.length : 1} bombs in line${o.def.raid && !o.runEnd ? ' across the marked spot' : ''}, blast radius ${Math.round(w.splash)}, ${Math.round(w.dmg)} damage each.` : t && t.alive ? breakdown(o, w, t) : `${esc(w.name)}: ${S.TYPES[w.type]}, ${w.dmg} dmg, pen ${w.pen}, range ${Math.round(S.rangeOf(o, w))}${w.airOnly ? ', aircraft only' : w.air ? ', ground and air' : ', ground only'}. No target in range.`}</div>`;
     });
   } else if (scenario && !infoOff) h = `<div class="mh"><b>${esc(scenario.n)}</b><button class="x" data-close aria-label="Close">✕</button></div><p>${esc(scenario.note)}</p><p class="mute">Blue ${value(scenario.blue)} value vs red ${value(scenario.red)}. Click any unit to see what it targets and why.</p>`;
   pan.hidden = !h;
@@ -1941,7 +1941,7 @@ function matchups(F, self) {
 const sec = (t, h) => `<div class="tt-sec"><div class="tt-st">${t}</div>${h}</div>`;
 const kv = l => `<div class="tt-kv">${l.filter(Boolean).map(([a, b]) => `<span><i>${a}</i><b>${b}</b></span>`).join('')}</div>`;
 function wTraits(w) {
-  return [w.melee && 'melee', w.splash && `blast radius ${w.splash}`, w.minRange && `not closer than ${w.minRange}`, w.brace && `x${w.brace} against riders`, w.charge && `x${w.charge} first strike`,
+  return [w.melee && 'melee', w.splash && `blast radius ${Math.round(w.splash)}`, w.minRange && `not closer than ${w.minRange}`, w.brace && `x${w.brace} against riders`, w.charge && `x${w.charge} first strike`,
     w.cleave && `cleaves ${w.cleave} around`, w.vsInf && `x${w.vsInf} against soldiers`, w.burn && 'sets on fire', w.sky && 'from the sky, ignores cover', w.jumps && `jumps to ${w.jumps} more`, w.level && 'level bombing'].filter(Boolean);
 }
 function weaponTable(ws) {
@@ -1954,7 +1954,7 @@ function weaponTable(ws) {
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `${U.sortie} bomb${U.sortie > 1 ? 's' : ''} per sortie, then rearms at its field` : U.raid ? 'flies straight for its target, bombs it and flies home' : 'flies'),
+  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `lays ${U.sortie} bombs in line per sortie, then rearms at its field` : U.raid ? `flies straight for its target, lays ${U.ammo} bombs in line across it and flies home` : U.stick ? `hovers, and drops ${U.stick} bombs in line at a time` : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -1987,7 +1987,7 @@ function tipMore(k) { // [under the icon, right column]
   if (d.shield) h += sec('Aegis veil', kv([['Absorbs', nf(d.shield.hp)], ['Radius', d.shield.radius], ['Recharge', `${nf(d.shield.regen)}/s`], ['After', `${d.shield.delay}s without hits`]]));
   if (d.strike) { const x = d.strike; h += sec('Strike', kv([['Every', `${x.cycle}s`], ['Damage', nf(x.dmg) + (x.shots ? ` x${x.shots}` : '')], ['Blast radius', x.splash], x.charge && ['Warning', `${x.charge}s`], x.flight && ['Flight', `${x.flight}s`], x.hqFrac && ['HQ', `${Math.round(1 / x.hqFrac)} hits destroy it`], d.aimR && ['Aim ring', d.aimR]])); }
   else if (d.cat === 'strike' && d.aimR) h += sec('Strike orders', `<p class="mute">Aim it at any spot on the map: every run lands inside a ring of ${d.aimR}.</p>`);
-  if (d.mine) h += sec('Charge', kv([['Damage', nf(d.mine.dmg)], ['Type', S.TYPES[d.mine.type]], ['Pen', nf(d.mine.pen)], ['Blast radius', d.mine.splash], d.mine.burn && ['Fire', 'burns']]) + `<p class="mute">In the lane now: ${g.mines.filter(m => m.alive && m.side === ME).length}.</p>`);
+  if (d.mine) h += sec('Charge', kv([['Damage', nf(d.mine.dmg)], ['Type', S.TYPES[d.mine.type]], ['Pen', nf(d.mine.pen)], ['Blast radius', Math.round(d.mine.splash)], d.mine.burn && ['Fire', 'burns']]) + `<p class="mute">In the lane now: ${g.mines.filter(m => m.alive && m.side === ME).length}.</p>`);
   if (d.family) {
     const sp = S.SUPPORT[d.family], docs = sp.specs.filter(x => (x.minAge || 1) <= d.age && x.names[d.age - 1]).sort((a, b) => (a.minAge || 1) - (b.minAge || 1)); // oldest Age first (stable)
     h += sec(`Doctrines in Age ${d.age}`, `<div class="tt-docs">${docs.map(x => `<div><span class="dtag dt-${x.tag.toLowerCase()}">${esc(x.tag)}</span> <b>${esc(x.names[d.age - 1])}</b> <small>${esc(x.text)}</small></div>`).join('')}</div>` +
@@ -3221,6 +3221,7 @@ function frame(ts) {
     guard('effects', eventFrame, simDt);
     lastDt = dt; lastFx = simDt; lastRaw = raw;
     guard('picture', drawFrame, dt, simDt);
+    if (!simDt && !isPaused()) guard('battle', () => S.Terrain.ahead(g)); // (a frame with no step in it: the ground's next piece of work, beside the battle)
     uiT -= raw; // real time: the countdowns keep up when frames are slow
     if (uiT <= 0) { uiT = 0.25; guard('panels', panelFrame); }
   } finally { requestAnimationFrame(frame); } // (last: three.js clears its counters in a callback of its own, which has to stay ahead of this one)

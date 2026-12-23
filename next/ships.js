@@ -7,10 +7,10 @@
 // so a ship keeps its size on the map. A pack is fetched the first time a ship of its Age shows; until it has loaded, or for a
 // ship and race it has no model for, the view keeps the low-poly ship (naval.js).
 import * as THREE from 'three/webgpu';
-import { rigMaterial } from './rig.js';
+import { rigMaterial, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
+import { bytes, unpack } from './unpack.js';
 
-const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 const packs = new Map(); // age -> { state: 'loading' | 'ready' | 'failed', models: Map(race:key -> model), mat }
 // the Ages whose pack is in the game: GEP sees every model before it goes in, so a pack's Age is added here once it is approved.
@@ -26,11 +26,12 @@ async function loadPack(age) {
   try {
     const res = await fetch(new URL('../assets/next/ships-a' + age + '.json', import.meta.url).href);
     if (!res.ok) throw new Error(res.status);
-    const J = await res.json();
+    const J = await unpack(res);
     // one atlas, or (an Age whose sharper textures need more room) several pages, each model naming its page
     const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, plates: true }));
     P.mat = mats[0];
     for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: d.id || k, d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
+    await warmUp(mats.map(mat => { const m = [...P.models.values()].find(m => m.mat === mat); return m && [shipGeometry(m, 20), mat]; }).filter(Boolean));
     P.state = 'ready';
   } catch (e) { P.state = 'failed'; if (String(e.message) !== '404') console.warn('next view: ship models of Age ' + age + ' not loaded, keeping the low-poly ships', e); }
 }
@@ -49,7 +50,7 @@ export function shipModel(age, race, key) {
 export function shipGeometry(mdl, len, at = null) {
   const k = Math.round(len * 100) / 100 + (at ? '@' + at : '');
   if (mdl.geo.has(k)) return mdl.geo.get(k);
-  const u8 = unb64(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
+  const u8 = bytes(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
   const sc = len / Math.max(1e-3, mdl.d.size[0]);
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), vc = new Float32Array(nv * 4);

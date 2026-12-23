@@ -10,6 +10,7 @@ import { attribute, vec2, vec3, vec4, float, positionGeometry, cameraViewMatrix,
 import { Pool } from './rig.js';
 import { Kit, F, col } from './kit.js';
 import { createToon, RAMP } from './toon.js';
+import { gustOf, mistPlain } from './air.js';
 
 export { RAMP };
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -53,10 +54,11 @@ class Batch {
     const A = attribute('pA', 'vec4'), B = attribute('pB', 'vec4'), Cc = attribute('pC', 'vec4');
     // soft edges: the particle's distance from the camera goes to the fragment, which fades it where the ground or a wall
     // comes close behind it (no hard line where a glow cuts into a hill or a crater's bowl)
-    const vDist = varyingProperty('float', 'vFxDist'), vSoft = varyingProperty('float', 'vFxSoft');
+    const vDist = varyingProperty('float', 'vFxDist'), vSoft = varyingProperty('float', 'vFxSoft'), vMist = varyingProperty('float', 'vFxMist');
     m.fog = false; // (it would haze by the quad's own place, not the particle's)
     m.vertexNode = Fn(() => {
       const q = positionGeometry.xy, r = Cc.x, c = cos(r), s = sin(r);
+      vMist.assign(mistPlain(A.xyz)); // (the mist between, by its middle)
       const local = vec2(q.x.mul(Cc.y), q.y); // stretched along x (a streak), then turned
       const off = vec2(local.x.mul(c).sub(local.y.mul(s)), local.x.mul(s).add(local.y.mul(c))).mul(A.w);
       if (flat) {
@@ -73,7 +75,7 @@ class Batch {
     const ring = smoothstep(0.4, 0.8, d).mul(float(1).sub(smoothstep(0.8, 1, d))); // a band at the rim (a shock ring)
     const sceneD = perspectiveDepthToViewZ(viewportDepthTexture().x, cameraNear, cameraFar).negate();
     const fade = smoothstep(0, 1, sceneD.sub(vDist).div(vSoft));
-    m.colorNode = vec4(B.rgb, B.w.mul(mix(soft.mul(soft), ring, Cc.z)).mul(fade));
+    m.colorNode = vec4(B.rgb, B.w.mul(mix(soft.mul(soft), ring, Cc.z)).mul(fade).mul(float(1).sub(vMist.mul(0.55))));
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = flat ? 4 : 6;
     scene.add(this.mesh);
   }
@@ -98,7 +100,7 @@ class Batch {
       if (this.age[i] < 0) continue; // not yet
       const j = i * 3, p = this.p, v = this.v, dr = Math.max(0, 1 - this.drag[i] * dt);
       v[j] *= dr; v[j + 1] = v[j + 1] * dr - this.grav[i] * dt; v[j + 2] *= dr;
-      const wk = this.wind[i] * dt;
+      const wk = this.wind[i] * dt && this.wind[i] * dt * (1 + gustOf(p[j], p[j + 2]) * 2.2); // (a gust sweeps along only what it passes over)
       p[j] += v[j] * dt + wind[0] * wk; p[j + 1] += v[j + 1] * dt; p[j + 2] += v[j + 2] * dt + wind[1] * wk;
       if (p[j + 1] < this.gy[i]) { p[j + 1] = this.gy[i]; v[j + 1] *= -0.3; v[j] *= 0.6; v[j + 2] *= 0.6; }
       this.rot[i] += this.spin[i] * dt;
@@ -272,8 +274,9 @@ export function createFx(scene, mat, opt = {}) {
       // streaks of fire thrown out of it in the first instant
       if (k >= 0.8) up.add({ sheet: 'hit', x, y: y + S * 0.18, z, life: 0.17 + 0.04 * q, s0: S * 0.45, s1: S * 0.95, rot: rnd(0, 6.28), cut: [0.4, 0.6], ramp: st.ramp, pull: 0.3 });
       // light: a glowing pool on the ground, and a real light for the bigger ones (on the higher levels)
-      if (!air) fx.groundGlow(x, y, z, 17 * k, o.flash || st.glow, 0.24 + 0.05 * k, 0.32);
-      if (k >= 1.2 || o.light) fx.light(x, y + 14 * q, z, o.flash || st.glow, 1 + k, 90 * q, 0.28 + 0.06 * k); // (high over it: whoever stands next to it is lit, not burnt white)
+      const kl = Math.min(k, 6.4); // (the widest blasts are wider, not brighter)
+      if (!air) fx.groundGlow(x, y, z, 17 * kl, o.flash || st.glow, 0.24 + 0.05 * kl, 0.32);
+      if (k >= 1.2 || o.light) fx.light(x, y + 14 * q, z, o.flash || st.glow, 1 + kl, 90 * q, 0.28 + 0.06 * kl); // (high over it: whoever stands next to it is lit, not burnt white)
       if (!air) {
         // the shock: a ring of dust racing out along the ground, and a fainter, wider one for big blasts
         fx.ring(x, y, z, S * 0.25, S * 1.15, 0.34 + 0.05 * q, 0.34, '#8f7a58');
@@ -297,7 +300,7 @@ export function createFx(scene, mat, opt = {}) {
           rnd(4.5, 6.5) * q, rnd(10, 14) * q, 0.85, st.smoke[0], st.smoke[1], { drag: 1.2, grav: -3, delay: rnd(0.15, 0.4), ramp: st.ramp, heat: [0.42 * st.fireK, -1.6], hold: 0.25 });
       }
       if (o.chunks !== false) fx.chunks(x, y + 2, z, Math.round(3 * q), 22 * q, o.cols || ['#6b5636', '#7d6a4f', '#4d4036']);
-      if (k >= 1.5) fx.addShake(0.25 * k);
+      if (k >= 1.5) fx.addShake(0.25 * kl);
     },
     // a short burst of light that lights the models round it (a blast's fireball); only on the levels that have lights
     light(x, y, z, c, power = 2, range = 80, life = 0.3) {

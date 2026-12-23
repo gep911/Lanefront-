@@ -256,7 +256,7 @@ const SPECS = {
     blurb: 'An orc on a giant war-vulture with a swivel blunderbuss: hunts balloons and airships. A living beast: it keeps healing, even in a fight.' },
   orc_crowcaller: { name: 'Crow-caller', race: 'orc', from: 'balloon', blurb: 'A crow-caller on a tethered hide balloon whose birds fly ahead and spot for the guns.' },
   orc_sawbones: { name: 'Sawbones', race: 'orc', from: 'surgeon', cost: 1.1, blurb: 'Saws, hot irons and grog: tends the two most hurt orcs nearby at once. Does not fight.' },
-  orc_drumcrew: { name: 'Drum-crew', race: 'orc', from: 'colours', cost: 1.1, blurb: 'Two orcs with a drum the size of a cart: friendly units near it attack faster and hit harder. Does not fight.' },
+  orc_drumcrew: { name: 'Drum-crew', race: 'orc', from: 'colours', cost: 1.1, r: 8, blurb: 'Two orcs with a drum the size of a cart: friendly units near it attack faster and hit harder. Does not fight.' },
   orc_emberwitch: { name: 'Ember-witch', race: 'orc', from: 'galvanist', cost: 1.1, w: [{ name: 'Ember arc', rangeK: 0.95 }, { name: 'Boil blood', rangeK: 0.9 }],
     blurb: 'A witch with a brazier of powder-embers: fire jumps between two foes in a packed line, and she boils one foe\'s blood from afar.' },
   orc_powderchief: { name: 'Powder chieftain', race: 'orc', from: 'general', sprint: RUSH, w: [{ name: 'Great cleaver' }, { name: 'Hand-cannons', rangeK: 0.85 }],

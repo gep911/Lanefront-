@@ -9,8 +9,9 @@
 // Until the pack has loaded, or for anything it has no model for, the view keeps drawing the low-poly units (units.js).
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionLocal, normalLocal, positionWorld, vec3, vec4, float, int, ivec2, mix, dot, sin, cos, uv, texture, textureLoad, max, clamp, time } from 'three/tsl';
-import { seenAt, fogged } from './rig.js';
-import { ANISO } from './atlas.js';
+import { seenAt, fogged, warmUp } from './rig.js';
+import { ANISO, toCard } from './atlas.js';
+import { bytes, pictureOf, slices, unpack } from './unpack.js';
 
 // The packs: one per Age (assets/next/skins.json = Age 1, skins-a2.json .. skins-a5.json = Ages 2-5), each self-contained: its
 // own inverse binds, clip rows, clips, atlas and models. A model knows its pack (mat, clips, skels, fps, seats, riderSeat), so
@@ -18,7 +19,6 @@ import { ANISO } from './atlas.js';
 // as mnt_horse is copied into each pack that needs it), so a rider's mount is found in its own pack and pools are keyed per pack.
 // SKIN.ready / SKIN.failed keep their old meaning (the Age 1 pack); SKIN.packs[age] = { age, state: 'loading'|'ready'|'failed' }.
 export const SKIN = { ready: false, failed: false, models: new Map(), byUnit: new Map(), packs: {}, clips: null, fps: 24, mat: null };
-const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 export const packState = (age) => (SKIN.packs[age] && SKIN.packs[age].state) || null;
 
 // one pack: atlas (webp data url, decoded without fetch: the claude.ai viewer refuses fetches of data: urls), the matrix rows,
@@ -28,23 +28,25 @@ export async function loadSkins(url, age = 1) {
   const pk = SKIN.packs[age] = { age, url, state: 'loading', models: new Map() };
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await res.json();
+    const P = await unpack(res);
     if (P.age && P.age !== age) console.info('next view: ' + url + ' says Age ' + P.age + ', loaded as Age ' + age); // (the file name decides)
     const nB = P.nb || P.bones.length, W = nB * 3; // the widest rig's bones, 3 texels each
     // rows: one column, or (page) wrapped into columns of `page` rows side by side: row r at (r % page), column r / page
     const page = P.page || 0, cols = page ? Math.ceil(P.rows / page) : 1;
-    const anim = new Uint16Array(unb64(P.anim).buffer);
+    const anim = new Uint16Array(bytes(P.anim).buffer);
     const animTex = new THREE.DataTexture(anim, W * cols, page || P.rows, THREE.RGBAFormat, THREE.HalfFloatType);
     animTex.magFilter = animTex.minFilter = THREE.NearestFilter; animTex.generateMipmaps = false; animTex.needsUpdate = true;
-    const m = /^data:([^;]+);base64,(.*)$/.exec(P.atlas), blob = new Blob([unb64(m[2])], { type: m[1] });
+    const pic = pictureOf(P.atlas), blob = new Blob([pic.u8], { type: pic.type });
     const img = await createImageBitmap(blob, { imageOrientation: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
     const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = ANISO;
     atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
+    await toCard(animTex, anim.byteLength / 1e6); await toCard(atlas, img.width * img.height * 4 * 4 / 3 / 1e6);
+    const breath = slices();
     Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W }), clips: P.clips, fps: P.fps, skels: P.skels, page, rows: P.rows,
-      seats: P.seats ? new Int16Array(unb64(P.seats).buffer) : null, riderSeat: P.riderSeat || [0, 0.6, 0] });
+      seats: P.seats ? new Int16Array(bytes(P.seats).buffer) : null, riderSeat: P.riderSeat || [0, 0.6, 0] });
     for (const [k, d] of Object.entries(P.models)) {
       const geoOf = (b64, tris) => {
-        const g = decode(unb64(b64), P.posQ), n = g.attributes.position.count;
+        const g = decode(bytes(b64), P.posQ), n = g.attributes.position.count;
         // the model's hunch (d.build[2], see buildOf in the bake), the same on every vertex: the material bends the body by it
         // (a float: WebGPU has no one-byte vertex format in three.js 0.187, and one attribute it cannot lay out stops the whole frame, so
         // the view went black with the first soldier on the field: GEP 2026-12-21)
@@ -54,8 +56,9 @@ export async function loadSkins(url, age = 1) {
       const mdl = { key: k, pool: age + ':' + k, pk, geo: geoOf(d.b64, d.tris), style: d.style, dwarf: d.dwarf, h: d.h, riderSeat: d.riderSeat || null, race: k.slice(0, 3), mountKey: d.mount || null, beast: !!d.beast, fly: !!d.fly, scale: d.scale || 1, build: d.build || null };
       // far: the same soldier with about a quarter of the triangles, drawn when small on screen or on low graphics
       mdl.far = d.far ? { ...mdl, key: k + '~far', pool: age + ':' + k + '~far', geo: geoOf(d.far.b64, d.far.tris) } : mdl;
-      pk.models.set(k, mdl);
+      pk.models.set(k, mdl); await breath();
     }
+    const first = [...pk.models.values()][0]; if (first) await warmUp([[first.far.geo, pk.mat]]);
     for (const m of pk.models.values()) if (m.mountKey) m.far.mount = m.mount = pk.models.get(m.mountKey) || null; // a rider's mount (in its own pack)
     for (const [k, d] of Object.entries(P.models)) for (const u of d.units || []) { if (!SKIN.byUnit.has(u)) SKIN.byUnit.set(u, []); SKIN.byUnit.get(u).push(pk.models.get(k)); }
     pk.state = 'ready';

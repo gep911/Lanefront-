@@ -6,6 +6,7 @@
 // it, and adding heat to a smoke puff turns it into fire that cools through the bands back to smoke.
 import * as THREE from 'three/webgpu';
 import { attribute, vec2, vec3, vec4, float, positionGeometry, cameraViewMatrix, cameraProjectionMatrix, texture, smoothstep, sin, cos, mix, clamp, fwidth, select, Fn, uv, varyingProperty, viewportDepthTexture, perspectiveDepthToViewZ, cameraNear, cameraFar } from 'three/tsl';
+import { AIR, gustOf, mistCol, mistPlain } from './air.js';
 
 const lin = s => { const c = new THREE.Color(s); return [c.r, c.g, c.b]; };
 // ---------------------------------------------------------------- the ramps
@@ -82,8 +83,9 @@ export class Toon {
     // card hangs on its point (x, y), how far it is drawn in front of it, how dark smoke's shadow side is
     const A = attribute('tA', 'vec4'), B = attribute('tB', 'vec4'), C = attribute('tC', 'vec4'), D = attribute('tD', 'vec4'), E = attribute('tE', 'vec4'), G = attribute('tF', 'vec4');
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }); m.forceSinglePass = true; m.fog = false; // (both sides: a mirrored card, asp < 0, shows its back)
-    const vDist = varyingProperty('float', 'vTnDist'), flat = this.flat;
+    const vDist = varyingProperty('float', 'vTnDist'), vMist = varyingProperty('float', 'vTnMist'), vMistC = varyingProperty('vec3', 'vTnMistC'), flat = this.flat;
     m.vertexNode = Fn(() => {
+      vMist.assign(mistPlain(A.xyz)); vMistC.assign(mistCol(A.xyz)); // (the mist between it and the eye, by its middle: air.js)
       const l = vec2(positionGeometry.x.add(G.x).mul(C.y), positionGeometry.y.add(G.y)), c = cos(C.x), s = sin(C.x);
       const off = vec2(l.x.mul(c).sub(l.y.mul(s)), l.x.mul(s).add(l.y.mul(c))).mul(A.w);
       if (flat) { const q = cameraViewMatrix.mul(vec4(A.x.add(off.x), A.y, A.z.sub(off.y), 1)); vDist.assign(q.z.negate()); return cameraProjectionMatrix.mul(q); }
@@ -97,7 +99,8 @@ export class Toon {
     const sceneD = perspectiveDepthToViewZ(viewportDepthTexture().x, cameraNear, cameraFar).negate(), near = smoothstep(0, 1, sceneD.sub(vDist).div(flat ? 3 : A.w.mul(0.12).max(0.8))); // (eaten away where it meets the ground)
     const cut = C.w.add(float(1).sub(near).mul(0.5)), w = fwidth(f.g).mul(0.8).max(0.03);
     const body = smoothstep(cut.sub(w), cut.add(w), f.g), heat = select(f.r.lessThan(0.37), C.z.max(0).mul(f.g.mul(1.35).add(0.1)), C.z), r = this.ramp.sample(vec2(clamp(f.r.add(heat), 0.002, 0.998), E.w)); // (smoke burns longest in the thick of it, and keeps its light and shade once it is out)
-    m.colorNode = vec4(mix(mix(B.rgb.mul(G.w).mul(vec3(0.93, 0.98, 1.1)), B.rgb, r.r), r.rgb, r.a), body.mul(B.w));
+    const smoke = mix(B.rgb.mul(G.w).mul(vec3(0.93, 0.98, 1.1)), B.rgb, r.r).mul(AIR.lit); // (cards take no light of their own: the weather's)
+    m.colorNode = vec4(mix(mix(smoke, r.rgb, r.a), vMistC, vMist.mul(float(1).sub(r.a.mul(0.6)))), body.mul(B.w));
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = flat ? 4 : 5; this.mesh.visible = false; scene.add(this.mesh);
     this.use({ tex: o.standIn, w: 64, h: 64, sheets: {} });
   }
@@ -136,7 +139,7 @@ export class Toon {
       if (p[j + N.age] >= p[j + N.life]) { const L = --this.n; if (i !== L) p.copyWithin(j, L * STRIDE, (L + 1) * STRIDE); i--; continue; }
       if (p[j + N.age] < 0) continue; // not yet
       if (p[j + N.dir] !== 1) {
-        const dr = Math.max(0, 1 - p[j + N.drag] * dt), wk = p[j + N.wind] * dt;
+        const dr = Math.max(0, 1 - p[j + N.drag] * dt), wk = p[j + N.wind] && p[j + N.wind] * dt * (1 + gustOf(p[j], p[j + 2]) * 2.2); // (a gust sweeps along only what it passes over)
         p[j + 3] *= dr; p[j + 4] = p[j + 4] * dr - p[j + N.grav] * dt; p[j + 5] *= dr;
         p[j] += p[j + 3] * dt + wind[0] * wk; p[j + 1] += p[j + 4] * dt; p[j + 2] += p[j + 5] * dt + wind[1] * wk;
         if (p[j + 1] < p[j + N.gy]) { p[j + 1] = p[j + N.gy]; p[j + 4] *= -0.25; p[j + 3] *= 0.6; p[j + 5] *= 0.6; }

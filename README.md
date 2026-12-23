@@ -28,7 +28,7 @@ It only holds the built game for GitHub Pages: the game's scripts, the 3D view's
 (`assets/next/`) and music (`assets/music/`), copied by `tools/publish-pages.js` from the game's development repository
 (three.js comes from the jsDelivr CDN). Don't edit them here: the next build replaces them. `build-files.txt` lists what the build wrote.
 
-Current build: Lanefront online build 378763a, 2026-12-22.
+Current build: Lanefront online build 93ddfeb, 2026-12-23.
 
 ## Credits
 
@@ -72,6 +72,9 @@ Current build: Lanefront online build 378763a, 2026-12-22.
 | ["Free VFX Asset Pack"](https://opengameart.org/content/free-vfx-asset-pack) | CodeManu | CC0 1.0 | Hits on armour |
 | ["2D Explosion Animations"](https://opengameart.org/content/2d-explosion-animations-frame-by-frame) #1 and #2 | Sinestesia | CC0 1.0 | Small bursts, flak |
 | The water splash | Made for this game | Ours | Shells and bombs into water |
+| ["Thunder, Very Close, Rain, 01"](https://opengameart.org/content/thunder-very-close-rain-01) | InspectorJ (www.jshaw.co.uk) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | The clap of a near stroke |
+| ["Thunder / Lightning Ambience - Field Recording"](https://opengameart.org/content/thunder-lightning-ambience-field-recording) | Gregor Quendel | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Far-off thunder |
+| ["wind1"](https://opengameart.org/content/wind1) | qubodup | CC0 1.0 | The wind and its gusts |
 | ["Medieval Sound Effects: Weapon Impacts"](https://opengameart.org/content/medieval-sound-effects-weapon-impacts) and ["Weapon Textures"](https://opengameart.org/content/medieval-sound-effects-weapon-textures) | Still North Media (uploaded by MedicineStorm) | CC0 1.0 | Sword and axe swings, steel on steel, hafts and shields, arrows flying past, the ring under blows on armour |
 | ["Fleshy Fight Sounds"](https://opengameart.org/content/fleshy-fight-sounds) | will_leamon | [OGA-BY 3.0](https://opengameart.org/content/oga-by-30-faq) | Blades and blows on flesh and on armour |
 | ["37 hits/punches"](https://opengameart.org/content/37-hitspunches) and ["35 wooden cracks/hits/destructions"](https://opengameart.org/content/35-wooden-crackshitsdestructions) | qubodup (recordings from the independent.nu sound bank) | CC0 1.0 | Blunt blows, arrows in wood, catapult and ballista knocks, wood breaking |

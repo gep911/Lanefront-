@@ -4,6 +4,7 @@
 // is moving, attack, team colour, hit flash, turret yaw, fall, char, build cut, pitch, and a turret blown off its hull:
 // lift, tumble, aside). The vertex shader moves the model's parts (legs, arms, turret, rotors, banners, swaying leaves)
 // from those numbers, so hundreds of soldiers cost the CPU one small buffer upload a frame and the GPU a handful of draws.
+import { AIR, windAt } from './air.js';
 import * as THREE from 'three/webgpu';
 import { frontFacing, dFdx, dFdy, log2, sqrt, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, mx_noise_float, normalize, cross, cameraPosition, positionView, normalView } from 'three/tsl';
 
@@ -18,10 +19,11 @@ export const seenAt = Fn(([wp]) => {
   const uv = vec2(wp.x.mul(U.fogXf.x).add(U.fogXf.y), wp.z.mul(U.fogXf.z).add(U.fogXf.w));
   return mix(float(1), fogNode.sample(uv).r, U.fogOn);
 });
-// what is out of sight: darker, greyer, a little blue (the ground, models and water all use it)
+// what is out of sight: darker, greyer, a little blue (the ground, models and water all use it); less dark in the storm, whose
+// light is dim already
 export const fogged = Fn(([c, k]) => {
   const l = dot(c, vec3(0.299, 0.587, 0.114));
-  const dim = mix(vec3(l, l, l), c, 0.4).mul(0.34).add(vec3(0.004, 0.007, 0.016));
+  const dim = mix(vec3(l, l, l), c, 0.4).mul(mix(float(0.34), float(0.45), AIR.on)).add(vec3(0.004, 0.007, 0.016));
   return mix(dim, c, k);
 });
 
@@ -98,12 +100,16 @@ export function rigMaterial(o = {}) {
       .ElseIf(type.lessThan(8.5), () => { // leaves in the wind (more the higher), stilled once fallen
         const s = q.y.mul(0.028).mul(float(1).sub(abs(iD.y)));
         const w = time.mul(1.3).add(iA.x.mul(0.031)).add(iA.z.mul(0.047));
-        q.x.addAssign(sin(w).mul(s)); q.z.addAssign(cos(w.mul(0.8).add(1.3)).mul(s).mul(0.6));
+        // the wind where it stands (air.js; 0 in still air): it bends over downwind, the more the taller, sways wider and shivers
+        const W = windAt(iA.xyz), lean = rotY(vec3(AIR.dir.x, 0, AIR.dir.y), iA.w.negate()), y = max(q.y, 0), bend = min(y.mul(y).mul(0.0032).add(y.mul(0.05)), y.mul(0.3)).mul(W).mul(float(1).sub(abs(iD.y)));
+        const quake = sin(time.mul(6.3).add(iA.x.mul(0.21)).add(q.y.mul(0.09))).mul(W).mul(0.42);
+        q.x.addAssign(sin(w).mul(W.mul(1.1).add(1)).add(quake).mul(s).add(lean.x.mul(bend))); q.z.addAssign(cos(w.mul(0.8).add(1.3)).mul(0.6).mul(W.mul(1.1).add(1)).add(quake.mul(0.7)).mul(s).add(lean.z.mul(bend)));
       })
       .ElseIf(type.lessThan(9.5), () => { q.assign(rotZ(q, sin(phase.mul(1.0).add(sub.mul(Math.PI * 0.5))).mul(0.6).mul(mv))); }) // horse legs
       .ElseIf(type.lessThan(10.5), () => { // cloth: 0 a flag along +x, 1 a banner hanging down
-        If(sub.lessThan(0.5), () => { q.z.addAssign(sin(time.mul(5).add(q.x.mul(0.35)).add(iA.x)).mul(q.x).mul(0.09)); })
-          .Else(() => { q.z.addAssign(sin(time.mul(3).add(q.y.mul(0.4)).add(iA.x)).mul(q.y.negate()).mul(0.05)); });
+        const W = windAt(iA.xyz); // (a gust makes it snap)
+        If(sub.lessThan(0.5), () => { q.z.addAssign(sin(time.mul(5).add(q.x.mul(0.35)).add(iA.x)).mul(0.09).add(sin(time.mul(14).add(q.x.mul(0.9)).add(iA.x)).mul(W).mul(0.07)).mul(q.x)); })
+          .Else(() => { q.z.addAssign(sin(time.mul(3).add(q.y.mul(0.4)).add(iA.x)).mul(0.05).add(sin(time.mul(8.5).add(q.y.mul(0.7)).add(iA.x)).mul(W).mul(0.06)).mul(q.y.negate())); });
       })
       .ElseIf(type.lessThan(11.5), () => { // big walker legs: a slow stride that lifts the foot
         const s = sin(phase.add(sub.mul(Math.PI)));
@@ -269,12 +275,21 @@ export class Pool {
   dispose() { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); }
 }
 
+// A model that has just arrived takes the place of its simple stand-in only when the card can draw it: its shaders are made ready
+// first, on a pool with nothing in it (stage.js quietStarts sets WARM.mesh). Before, everything of its kind on the field was gone
+// for as long as that took. `mats`: [geometry, material] each. It never waits long: a page in the background draws no frames.
+export const WARM = { mesh: null };
+export function warmUp(mats) {
+  if (!WARM.mesh || !mats.length) return Promise.resolve();
+  return Promise.race([Promise.all(mats.map(([geo, mat]) => WARM.mesh(sc => new Pool(sc, geo, mat, { cap: 1 }).mesh))), new Promise(ok => setTimeout(ok, 3000))]);
+}
+
 // A family of pools: one per model key, made on first use. get(key, build) -> Pool (build() returns {geo, mat?, o?}).
 export class Pools {
   constructor(scene, mat, o = {}) { this.scene = scene; this.mat = mat; this.o = o; this.map = new Map(); this.list = []; }
   get(key, build) {
     let p = this.map.get(key);
-    if (!p) { const r = build(); p = new Pool(this.scene, r.geo || r, r.mat || this.mat, Object.assign({}, this.o, r.o)); p.key = key; this.map.set(key, p); this.list.push(p); }
+    if (!p) { const r = build(); p = new Pool(this.scene, r.geo || r, r.mat || this.mat, Object.assign({}, this.o, r.o)); p.key = p.mesh.name = key; this.map.set(key, p); this.list.push(p); }
     return p;
   }
   begin() { for (const p of this.list) p.begin(); }

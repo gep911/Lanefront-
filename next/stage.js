@@ -1,10 +1,13 @@
 // Lanefront "next" renderer: the stage. WebGPU renderer (three.js falls back to WebGL 2 on its own when the browser has no
-// WebGPU), the warm late-afternoon light, soft shadows, haze, and the picture's finish (ambient occlusion, glow, grade) by
-// graphics level. Used by the battle view (view.js) and the style board (gallery.js).
+// WebGPU), the light, soft shadows, haze, and the picture's finish (ambient occlusion, glow, grade) by graphics level.
+// Two lights: the battle view's storm (view.js asks for it: o.storm; GEP 2026-12-22: dimmer, cooler, soft shadows, calmer
+// colours, mist that hides the far sides; storm.js moves it) and the clear late-afternoon sun of the model board (gallery.js).
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, vec3, vec4, float, uniform, mix, dot, smoothstep, length, screenUV, Fn } from 'three/tsl';
+import { pass, mrt, output, normalView, vec2, vec3, vec4, float, uniform, mix, dot, max, min, clamp, smoothstep, length, screenUV, screenCoordinate, texture, reference, interleavedGradientNoise, vogelDiskSample, acesFilmicToneMapping, Fn } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { AIR, mistNode } from './air.js';
+import { WARM } from './rig.js';
 
 // Graphics levels, the same five the old view had (ui.js shows them as Lowest..High and Auto moves between them):
 // res = picture resolution (x devicePixelRatio, capped), shadow = shadow map size (0 = none), every = redraw shadows every Nth
@@ -17,6 +20,68 @@ export const LEVELS = [
   { res: 2, shadow: 4096, every: 1, fx: 1, decor: 1, post: 2, soft: 3 }];
 
 export const SKY = { haze: new THREE.Color('#c3cfca'), sun: new THREE.Color('#ffd9a8'), hemiSky: new THREE.Color('#bcd2f0'), hemiGround: new THREE.Color('#857350') };
+
+// the storm's light: a dim, cool sun through the clouds, more light from the whole sky, softer and paler shadows
+// (soft: how wide a shadow's edge is, in world px; a soldier is 13 tall)
+export const STORM = {
+  sun: new THREE.Color('#c4d1e6'), sunK: 2.1, hemiSky: new THREE.Color('#9db0cb'), hemiGround: new THREE.Color('#6a6964'), hemiK: 1.65,
+  fill: new THREE.Color('#8ea4cc'), fillK: 0.35, exposure: 0.98, shade: 0.82, soft: 5.5, mist: new THREE.Color('#8391a1'), lit: new THREE.Color(0.6, 0.64, 0.7), bolt: new THREE.Color('#dce7ff')
+};
+// the storm's grade, part of the tone mapping so every graphics level has it: colours turned down, the greens and yellow-greens
+// of grass and woods the most, team colours and fire the least, and a cool cast
+const stormTone = Fn(([color, exposure]) => {
+  const c = acesFilmicToneMapping(color, exposure), l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  const green = clamp(c.g.sub(max(c.r.mul(0.82), c.b)).div(c.g.add(0.02)).mul(4), 0, 1);
+  return max(mix(vec3(l, l, l), c, mix(float(0.88), float(0.64), green)), 0).mul(vec3(0.955, 1, 1.075));
+});
+// soft shadows: eight taps on a turning disc `radius` texels wide. A wide disc on ground that slopes away from the light would
+// shade itself, so the taps are compared along the ground's own slope as the light sees it (tilt)
+const softFilter = tilt => Fn(({ depthTexture, shadowCoord, shadow }) => {
+  const size = reference('mapSize', 'vec2', shadow), radius = reference('radius', 'float', shadow);
+  const phi = interleavedGradientNoise(screenCoordinate.xy).mul(Math.PI * 2); let sum = float(0);
+  for (let i = 0; i < 8; i++) {
+    const d = vogelDiskSample(i, 8, phi).mul(radius).div(size);
+    sum = sum.add(texture(depthTexture, shadowCoord.xy.add(d)).compare(shadowCoord.z.add(min(d.y.mul(tilt), 0))));
+  }
+  return sum.div(8);
+});
+
+// A new kind of thing in view needs its shaders written and a pipeline made on the graphics card. three.js does both inside the
+// frame, and the card holds the picture until its part is done: 200 ms the first time a new model or effect came into view (GEP
+// 2026-12-22, "serious fps issues"; measured on their card). In a battle the new thing waits instead of the picture: the
+// pipelines are made aside and the thing is drawn from the first frame that has them, and the shaders are written for a few
+// new things a frame (`ms`, more on a slow machine). Effects not in use yet are made ready too, so none starts late.
+// (three.js 0.187 internals: compileAsync() does the same, but only for a whole scene at once and while nobody plays.)
+function quietStarts(renderer, scene) {
+  const N = renderer._nodes, P = renderer._pipelines, G = renderer._geometries, B = renderer._bindings, needs = N.needsRefresh, warm = new WeakSet(), Q = { late: 0, making: 0, built: 0, longest: 0, ms: 8 };
+  const aside = { push(p) { Q.making++; p.finally(() => Q.making--); } };
+  let spent = 0, last = 0, skip = null, held = [];
+  N.needsRefresh = function (ro) {
+    if (ro.scene !== scene || built(ro) || N.nodeBuilderCache.has(ro.initialCacheKey)) return needs.call(N, ro);
+    if (spent > Q.ms) { skip = ro; Q.late++; return 0; } // (0: nothing to refresh; not ready, so it is not drawn)
+    const t = performance.now(); ro.getNodeBuilderState(); const d = performance.now() - t; spent += d; Q.built++; if (d > Q.longest) Q.longest = d;
+    return needs.call(N, ro);
+  };
+  // something that goes, or whose pool grows, before its shader was built: three.js would build it only to clean up after it, outside
+  // the picture and so for the wrong targets, and hand that shader to everything like it (GEP's card, 2026-12-22: "Color target has
+  // no corresponding fragment stage output", and a page's models stay hidden)
+  const built = ro => N.get(ro).nodeBuilderState !== undefined;
+  for (const [o, k] of [[G, 'deleteNodeAttributes'], [B, 'deleteForRender']]) { const f = o[k]; o[k] = function (ro) { if (built(ro)) f.call(this, ro); }; }
+  P.updateForRender = function (ro) { if (ro === skip) { skip = null; return; } P.getForRender(ro, ro.scene === scene ? aside : null); };
+  const idle = m => m.visible === false && !warm.has(m) && (m.isInstancedMesh ? m.count === 0 : m.isMesh && m.geometry.isInstancedBufferGeometry && m.geometry.instanceCount === 0);
+  Q.before = () => {
+    const now = performance.now(), dt = now - last; last = now; spent = 0; Q.ms = Math.max(8, Math.min(200, dt * 0.5)); Q.late = 0; held = [];
+    const hold = m => { held.push(m); m.visible = true; return held.length > 3; }; // (shown with no copies: made ready, nothing drawn; four a frame)
+    for (const c of scene.children) if (idle(c) ? hold(c) : c.isGroup && c.visible && c.children.some(m => idle(m) && hold(m))) break;
+  };
+  let asked = []; // new models waiting to be made ready (rig.js warmUp): [mesh, done]
+  Q.after = () => {
+    for (const m of held) { m.visible = false; if (!Q.late) warm.add(m); } Q.waiting = Q.late + Q.making;
+    if (asked.length && !Q.making) asked = asked.filter(([m, done]) => !warm.has(m) || done());
+  };
+  Q.mesh = make => new Promise(ok => { const m = make(scene); m.visible = false; asked.push([m, () => { ok(); return false; }]); }); // (the empty pool stays: its pipeline goes with its last user)
+  return Q;
+}
 
 export async function createStage(host, o = {}) {
   const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', forceWebGL: !!o.forceWebGL });
@@ -31,12 +96,15 @@ export async function createStage(host, o = {}) {
   cv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block';
   if (o.before) host.insertBefore(cv, o.before); else host.appendChild(cv);
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+  const storm = !!o.storm;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+  if (storm) { renderer.library.addToneMapping(stormTone, THREE.CustomToneMapping); renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = STORM.exposure; }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
   scene.background = SKY.haze.clone();
   scene.fog = new THREE.Fog(SKY.haze.clone(), 900, 4200);
+  if (storm) { scene.fog = null; scene.background = AIR.mist.value; AIR.on.value = 1; AIR.mist.value.copy(STORM.mist); scene.fogNode = mistNode(); }
   const camera = new THREE.PerspectiveCamera(o.fov || 32, 1, 4, 9000);
 
   const hemi = new THREE.HemisphereLight(SKY.hemiSky, SKY.hemiGround, 1.35); scene.add(hemi);
@@ -49,13 +117,20 @@ export async function createStage(host, o = {}) {
   // a faint fill from the opposite side keeps the shadow sides from going flat
   const fill = new THREE.DirectionalLight('#9fb8e0', 0.45); fill.position.set(0.6, 0.5, -0.6); scene.add(fill);
 
+  const tilt = uniform(0), ELEV = Math.asin(SUN_DIR.y); // (tilt: how much the ground's depth changes across the shadow map, per map height)
+  if (storm) {
+    hemi.color.copy(STORM.hemiSky); hemi.groundColor.copy(STORM.hemiGround); hemi.intensity = STORM.hemiK;
+    sun.color.copy(STORM.sun); sun.intensity = STORM.sunK; sun.shadow.intensity = STORM.shade; sun.shadow.filterNode = softFilter(tilt); sun.shadow.normalBias = 0.6;
+    fill.color.copy(STORM.fill); fill.intensity = STORM.fillK;
+  }
+
   // ---- the finish: scene pass (+ normals for AO) -> AO -> glow -> warm grade + vignette
   let pipe = null, post = -1, aoNode = null, bloomNode = null;
   const grade = Fn(([c]) => {
     const l = dot(c, vec3(0.299, 0.587, 0.114));
-    const sat = mix(vec3(l, l, l), c, 1.1); // a touch more colour
-    const warm = sat.mul(vec3(1.03, 1.0, 0.95)); // late-afternoon warmth
-    const d = length(screenUV.sub(0.5)), vig = float(1).sub(smoothstep(0.42, 0.95, d).mul(0.28));
+    const sat = storm ? c : mix(vec3(l, l, l), c, 1.1); // a touch more colour
+    const warm = storm ? c : sat.mul(vec3(1.03, 1.0, 0.95)); // late-afternoon warmth (the storm's grade is in its tone mapping)
+    const d = length(screenUV.sub(0.5)), vig = float(1).sub(smoothstep(0.42, 0.95, d).mul(storm ? 0.36 : 0.28));
     return warm.mul(vig);
   });
   // the normals the AO works from are the solid things' only: what writes no depth (smoke, fire, shields, rings, water) leaves
@@ -83,12 +158,18 @@ export async function createStage(host, o = {}) {
     // grade after tone mapping would need a manual output transform; grading in linear before it works well enough here
   }
 
+  const quiet = o.quiet ? quietStarts(renderer, scene) : null; if (quiet) WARM.mesh = quiet.mesh;
   const st = {
-    renderer, scene, camera, sun, hemi, fill, backend, canvas: cv, level: -1, L: LEVELS[2], frame: 0, SUN_DIR,
+    renderer, scene, quiet, camera, sun, hemi, fill, backend, canvas: cv, level: -1, L: LEVELS[2], frame: 0, SUN_DIR, storm,
+    lightDir: SUN_DIR.clone(), // where the light comes from now: the sun, or for an instant a stroke of lightning (storm.js; as high as the sun)
     // look at (tx, tz), span = half-width of ground to cover with the sun's shadow map
     aimSun(tx, tz, span) {
       span = Math.max(120, Math.min(1400, span));
-      sun.position.set(tx + SUN_DIR.x * 1400, SUN_DIR.y * 1400, tz + SUN_DIR.z * 1400);
+      const D = st.lightDir; sun.position.set(tx + D.x * 1400, D.y * 1400, tz + D.z * 1400);
+      if (storm) { // the shadows' edges stay as soft at every zoom
+        sun.shadow.radius = Math.max(1.5, Math.min(st.L.shadow > 2048 ? 14 : 8, STORM.soft / (2 * span / st.L.shadow)));
+        tilt.value = -2 * span / Math.tan(ELEV) / 2800; // (sc.far - sc.near below)
+      }
       sun.target.position.set(tx, 0, tz); sun.target.updateMatrixWorld();
       const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 200; sc.far = 3000; sc.updateProjectionMatrix();
     },
@@ -98,7 +179,7 @@ export async function createStage(host, o = {}) {
       st.level = l; const L = st.L = LEVELS[l];
       const sz = L.shadow;
       if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-      sun.shadow.radius = L.soft;
+      if (!storm) sun.shadow.radius = L.soft;
       if (L.post !== post) { post = L.post; buildPipe(post); }
       st.resize(true);
     },
@@ -116,7 +197,8 @@ export async function createStage(host, o = {}) {
       const L = st.L;
       sun.shadow.autoUpdate = L.every <= 1;
       if (L.every > 1) sun.shadow.needsUpdate = st.frame % L.every === 0;
-      if (pipe) pipe.render(); else renderer.render(scene, camera);
+      if (quiet) quiet.before();
+      try { if (pipe) pipe.render(); else renderer.render(scene, camera); } finally { if (quiet) quiet.after(); }
     },
     // three.js gives up half way when the device is already gone (its dispose() is async: nothing to catch at the call), which
     // would keep all of WebGPU's graphics memory next to the WebGL 2 view's: the device itself is what frees it

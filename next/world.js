@@ -9,8 +9,9 @@
 //     (the water sinks and shrinks, steam rises, the bed it leaves dries to cracked mud), boulders cracked into rubble.
 // The sim's world x/y maps to three.js x/z (x - W/2, y - MID), 1 sim pixel = 1 unit, heights x VH.
 import * as THREE from 'three/webgpu';
-import { texture, attribute, vec3, vec4, float, mix, positionWorld, uv, Fn, step, smoothstep, sin, time, dot, normalize, cameraPosition, pow, max } from 'three/tsl';
+import { texture, attribute, vec2, vec3, vec4, float, mix, positionWorld, uv, Fn, step, smoothstep, sin, time, dot, normalize, cameraPosition, pow, max } from 'three/tsl';
 import { Pool, Pools, rigMaterial, seenAt, fogged } from './rig.js';
+import { AIR, gustAt, gustSheen } from './air.js';
 import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cropGeometry, propGeometry, farmsteadGeometry, HOUSE, ROOFS } from './scenery.js';
 import { Kit, P, F as KF, col, rng, shade } from './kit.js';
 import { BLD, natModel, bldGeometry, bldMaterial, natMaterial, snowMaterial } from './blds.js';
@@ -317,7 +318,10 @@ export function createWorld(st, ctx) {
     const grain = n0.r.mul(0.24).add(n1.g.mul(0.16)).add(0.8).mul(n2.r.mul(0.16).add(n2.g.mul(0.08)).add(n3.r.mul(0.1)).add(0.83));
     // broad patches of warmer, drier and of cooler, lusher ground (a slight hue shift, not only lighter and darker)
     const hue = mix(vec3(1.05, 1.0, 0.88), vec3(0.95, 1.02, 1.05), smoothstep(0.3, 0.7, texture(noise, wp.xz.mul(1 / 410).add(0.21)).r));
-    const c = base.mul(grain).mul(hue);
+    // a gust running over the grass: pale streaks of bent blades (green ground only; over the rest a gust's own pale air shows it: air.js)
+    const grass = smoothstep(0.004, 0.05, base.g.sub(base.r.max(base.b).mul(0.92))), blow = gustSheen(wp).toVar();
+    const snow = smoothstep(0.3, 0.5, base.r.min(base.g)); // (on snow the wisps show dark: pale on white would not)
+    const c = base.mul(grain).mul(hue).mul(blow.x.mul(blow.y).mul(AIR.on).mul(grass.mul(0.42).sub(snow.mul(0.34))).add(1));
     m.colorNode = fogged(c, seenAt(wp));
     return m;
   }
@@ -542,6 +546,19 @@ export function createWorld(st, ctx) {
     t.restore();
     t.strokeStyle = side ? 'rgba(214,72,56,.7)' : 'rgba(62,122,214,.7)'; t.lineWidth = 3; t.strokeRect(F.x(x0 + 6), F.y(y0), (YW - 12) * PX, hh * PX);
   }
+  // a side reached its next Age: only its yards are painted again (and the marks of the battle in them), not the whole map
+  function newPlaza(side) {
+    if (!paintCv || !W.F) return;
+    const t = paintCv.getContext('2d'), F = W.F, LH = S.LANE_H || S.H, x0 = side ? S.W - YW : 0;
+    for (const oy of S.BASE_DY > 0 ? [0, S.BASE_DY] : [0]) {
+      plaza(t, F, side, oy, LH, W.ages[side] || 1);
+      const y0 = oy + 28, hh = LH - 56;
+      t.save(); t.beginPath(); t.rect(F.x(x0 + 6), F.y(y0), (YW - 12) * PX, hh * PX); t.clip();
+      for (const m of W.marks) if (m.x + m.r * 1.5 > x0 && m.x - m.r * 1.5 < x0 + YW && m.y + m.r * 1.5 > y0 && m.y - m.r * 1.5 < y0 + hh) drawMark(t, F, m);
+      t.restore();
+      for (let y = y0; y <= y0 + hh + TILE; y += TILE) for (let x = x0; x <= x0 + YW + TILE; x += TILE) touched(Math.min(x, x0 + YW), Math.min(y, y0 + hh), 2);
+    }
+  }
   // Medieval: a village yard of trodden earth: soft darker and lighter swathes, grass creeping in at the edges, a cobbled road
   // from the HQ out to the wall line, worn cart tracks between the build rows, pebbles
   function plazaDirt(t, F, side, oy, x0, y0, hh, R) {
@@ -603,11 +620,39 @@ export function createWorld(st, ctx) {
     else { g.addColorStop(0, 'rgba(124,112,96,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); }
     t.fillStyle = g; t.fillRect(F.x(m.x) - r, F.y(m.y) - r, r * 2, r * 2);
   }
+  // The paint is one big picture (2752 px wide): after a mark only the 256 px tiles it touches go to the graphics card again, copied
+  // into the texture there. Sending the whole picture (9 MB and up) two or three times a second made every fight stutter.
+  const TILE = 256, dirty = new Set();
+  let tileTex = null;
+  function touched(x, y, r) { // battlefield px, a circle
+    if (!paintCv || !W.F) return;
+    const nx = Math.ceil(paintCv.width / TILE), ny = Math.ceil(paintCv.height / TILE), t = v => Math.floor(v / TILE), px = W.F.x(x), py = W.F.y(y), pr = r * PX + 2;
+    for (let j = Math.max(0, t(py - pr)); j <= Math.min(ny - 1, t(py + pr)); j++) for (let i = Math.max(0, t(px - pr)); i <= Math.min(nx - 1, t(px + pr)); i++) { dirty.add(j * nx + i); W.paintDirty = true; } // (a mark past the edge of the ground touches none)
+  }
+  const touchedPond = p => touched(p.x, p.y, Math.max(p.rx, p.ry) * 1.4 + 60); // (its bed and the marks round it)
+  function sendPaint() {
+    const n = dirty.size, w = paintCv.width, h = paintCv.height, nx = Math.ceil(w / TILE), R = st.renderer;
+    if (n * TILE * TILE > w * h / 2 || w < TILE || h < TILE) { dirty.clear(); paintTex.needsUpdate = true; return; }
+    if (!tileTex) {
+      const c = document.createElement('canvas'); c.width = c.height = TILE;
+      tileTex = new THREE.CanvasTexture(c); tileTex.colorSpace = THREE.SRGBColorSpace; tileTex.generateMipmaps = false; tileTex.minFilter = THREE.LinearFilter;
+    }
+    const cx = tileTex.image.getContext('2d'), at = new THREE.Vector3(); let left = n;
+    R.initTexture(paintTex);
+    for (const k of dirty) {
+      const x = Math.min((k % nx) * TILE, w - TILE), y = Math.min(((k / nx) | 0) * TILE, h - TILE);
+      cx.clearRect(0, 0, TILE, TILE); cx.drawImage(paintCv, x, y, TILE, TILE, 0, 0, TILE, TILE); tileTex.needsUpdate = true;
+      paintTex.generateMipmaps = --left === 0; // (the smaller sizes are made once, after the last tile)
+      R.copyTextureToTexture(tileTex, paintTex, null, at.set(x, h - y - TILE, 0)); // (canvas pictures lie upside down in a texture)
+    }
+    paintTex.generateMipmaps = true; dirty.clear();
+  }
+
   // s (craters): how strong the blast was, 0.35..1 (the crater's rays, clods and soot)
   function mark(x, y, r, k, s) {
     if (W.marks.length > 1400) W.marks.splice(0, 100);
     const m = { x, y, r, k }; if (s != null) m.s = s; W.marks.push(m);
-    if (paintCv && W.F) { drawMark(paintCv.getContext('2d'), W.F, m); W.paintDirty = true; }
+    if (paintCv && W.F) { drawMark(paintCv.getContext('2d'), W.F, m); touched(x, y, r * 1.5); } // (1.5: a crater's rays reach past its rim)
   }
 
   // ---------------------------------------------------------------- water
@@ -620,7 +665,7 @@ export function createWorld(st, ctx) {
     const c = mix(deep, sky, fres.mul(0.7).add(n.r.mul(0.12)).add(n2.g.mul(0.1)));
     m.colorNode = fogged(c, seenAt(wp));
     m.opacityNode = float(op).add(fres.mul(0.25));
-    m.emissiveNode = vec3(1, 0.95, 0.8).mul(smoothstep(0.72, 0.9, n2.g.mul(n.r).mul(1.6))).mul(0.25).mul(seenAt(wp));
+    m.emissiveNode = mix(vec3(1, 0.95, 0.8), vec3(0.5, 0.6, 0.7), AIR.on).mul(smoothstep(0.72, 0.9, n2.g.mul(n.r).mul(gustAt(wp).mul(0.5).add(1.6)))).mul(0.25).mul(seenAt(wp)); // (glints; under a gust, more of them: ruffled water)
     return m;
   }
   const waterMat = makeWaterMat([0.05, 0.16, 0.2], [0.55, 0.68, 0.74], 0.72);
@@ -689,7 +734,7 @@ export function createWorld(st, ctx) {
         if (Math.abs(q - pv.q) > 0.012 || pv.t >= 1) { pv.q = pv.t >= 1 ? pv.to : q; pondSheet(pv); }
         if (pv.t >= 1) pondWL(pv);
       }
-      if (pv.dryPaint && clock >= pv.dryPaint) { pv.dryPaint = 0; if (paintCv && W.F) { const t = paintCv.getContext('2d'); W.marks = W.marks.filter(m => m.k !== 'mud' || pondQ(pv.p, m.x, m.y) >= 1.04); paintBed(t, W.F, pv.p, waterQ(pv.p), false); for (const m of W.marks) if (pondQ(pv.p, m.x, m.y) < 1.4) drawMark(t, W.F, m); W.paintDirty = true; } } // (splashes in the wet mud dry over)
+      if (pv.dryPaint && clock >= pv.dryPaint) { pv.dryPaint = 0; if (paintCv && W.F) { const t = paintCv.getContext('2d'); W.marks = W.marks.filter(m => m.k !== 'mud' || pondQ(pv.p, m.x, m.y) >= 1.04); paintBed(t, W.F, pv.p, waterQ(pv.p), false); for (const m of W.marks) if (pondQ(pv.p, m.x, m.y) < 1.4) drawMark(t, W.F, m); touchedPond(pv.p); } } // (splashes in the wet mud dry over)
     }
   }
   function pondSteam(dt) {
@@ -1206,7 +1251,8 @@ export function createWorld(st, ctx) {
 
   // ---------------------------------------------------------------- api
   return {
-    hS, hU, grad, mark, dent, X, Z, water: WATER,
+    hS, hU, grad, mark, ground: (x, y) => W.map && (x < 0 || x > S.W || y < -MARGIN || y > S.H + MARGIN) ? farH(W.map, x, y) : hS(x, y), // (ground: past the map's edge too)
+    dent, X, Z, water: WATER,
     get map() { return W.real || null; },
     setSeen(f) { seenFn = f; },
     build(s) {
@@ -1228,8 +1274,8 @@ export function createWorld(st, ctx) {
       clock += dt; simT = s.t;
       // each side's plaza follows its Age
       const ages = [0, 0]; for (const p of s.players) if (p && p.side != null) ages[p.side] = Math.max(ages[p.side], p.age || 1);
-      if (ages[0] !== W.ages[0] || ages[1] !== W.ages[1]) { W.ages = ages; paint(W.map); }
-      if (W.paintDirty && clock - W.paintAt > 0.4) { W.paintDirty = false; W.paintAt = clock; paintTex.needsUpdate = true; }
+      if (ages[0] !== W.ages[0] || ages[1] !== W.ages[1]) { const was = W.ages; W.ages = ages; for (const side of [0, 1]) if (ages[side] !== was[side]) newPlaza(side); }
+      if (W.paintDirty && clock - W.paintAt > 0.4) { W.paintDirty = false; W.paintAt = clock; sendPaint(); }
       if (s.map && s.map.ver !== W.ver) { W.ver = s.map.ver; buildWalls(s.map); treeActive = true; }
       snagHits(s);
       if (treeActive) drawTrees(s);
@@ -1260,7 +1306,7 @@ export function createWorld(st, ctx) {
       } else if (e.k === 'pond' || e.k === 'dry') { // a step down: the water sinks to its new edge; gone: a cloud of steam over the bed
         const pv = ponds[e.pond]; if (!pv) return;
         pv.from = pv.q; pv.to = waterQ(pv.p); pv.t = 0; pv.fast = !!e.flash;
-        if (paintCv && W.F) { paintBed(paintCv.getContext('2d'), W.F, pv.p, pv.to, true); W.paintDirty = true; }
+        if (paintCv && W.F) { paintBed(paintCv.getContext('2d'), W.F, pv.p, pv.to, true); touchedPond(pv.p); }
         pv.dryPaint = clock + (e.flash ? 2.5 : 9); // the bared mud bakes and cracks
         if (e.k === 'dry' && vis && ctx.fx) {
           const p = pv.p, n = e.flash ? 90 : 40;

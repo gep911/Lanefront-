@@ -18,6 +18,9 @@ import { createWorld } from './world.js';
 import { createFx, RAMP } from './fx.js';
 import { createVeils } from './veil.js';
 import { createSfx } from './sfx.js';
+import { AIR } from './air.js';
+import { createStorm } from './storm.js';
+import { createStormSfx } from './storm-sfx.js';
 import { Kit, F, M, P, col } from './kit.js';
 import { abs, cameraPosition, dot, mix, normalize, normalWorld, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
 
@@ -33,7 +36,7 @@ const ALT = 1.4; // the view's height per sim altitude unit (aircraft), as the c
 export async function createView(host, overlay, S, opt = {}) {
   const TR = S.Terrain || window.LanefrontTerrain;
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {}; } catch (e) { saved = {}; }
-  const st = await createStage(host, { before: overlay, level: saved.level != null ? saved.level : 3, forceWebGL: opt.forceWebGL, onLost: info => { dead = true; if (opt.onLost) opt.onLost(info); } });
+  const st = await createStage(host, { before: overlay, level: saved.level != null ? saved.level : 3, forceWebGL: opt.forceWebGL, storm: opt.storm !== false, quiet: true, onLost: info => { dead = true; if (opt.onLost) opt.onLost(info); } });
   let dead = false;
   const { scene, camera, renderer } = st;
   overlay.style.background = 'transparent';
@@ -45,7 +48,7 @@ export async function createView(host, overlay, S, opt = {}) {
   } catch (e) { /* unknown */ }
   GPU.soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(GPU.name);
   let level = saved.level != null ? saved.level : GPU.soft ? 0 : 3, auto = saved.auto != null ? !!saved.auto : true;
-  st.setLevel(level); atlasStart(level);
+  st.setLevel(level); atlasStart(level, renderer);
 
   // ---------------------------------------------------------------- materials, pools, world, effects
   const mat = { inf: rigMaterial({ bob: 0.35 }), cav: rigMaterial({ bob: 0.7 }), still: rigMaterial({}) };
@@ -109,6 +112,10 @@ export async function createView(host, overlay, S, opt = {}) {
   // combat sounds (sfx.js): played from the same events, placed by where the camera looks
   const sfx = opt.sfx === false ? null : createSfx(S, { map: () => world.map, mine: e => e.side === ME });
 
+  // the weather: lightning, gusts and what they carry (storm.js)
+  const stormSfx = st.storm && opt.sfx !== false ? createStormSfx() : null;
+  const storm = st.storm ? createStorm(st, { S, scene, camera, fx, world, mat: mat.still, sound: () => stormSfx, level: () => level }) : null;
+
   // projectile models, built along +Y (the instance's fall and yaw lay them along their flight)
   const PROJ = {
     arrow: () => { const k = new Kit(1); k.cyl(0.17, 0.17, 6.4, 0, -3.2, 0, P.plank, 4); k.cone(0.4, 1, 0, 3.2, 0, P.steel, 4); k.box(0.08, 1.2, 0.75, 0, -3.1, 0, P.linen); k.box(0.75, 1.2, 0.08, 0, -3.1, 0, P.linen); return k.geometry(); }, // about a metre: sized to the real soldiers
@@ -147,7 +154,7 @@ export async function createView(host, overlay, S, opt = {}) {
     x.restore(); x.strokeStyle = '#fff'; x.lineWidth = 8; if (kind !== 'veil') x.setLineDash([30, 18]); x.beginPath(); x.arc(C, C, R, 0, 7); x.stroke();
   }));
   const flatGeo = new THREE.PlaneGeometry(2, 2).rotateX(-HALF);
-  const flatMat = (tex, c, o = {}) => { const m = new THREE.MeshBasicNodeMaterial({ map: tex, color: new THREE.Color(c), transparent: true, depthWrite: false, depthTest: o.depthTest !== false, blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false }); m.opacity = o.opacity != null ? o.opacity : 1; return m; };
+  const flatMat = (tex, c, o = {}) => { const m = new THREE.MeshBasicNodeMaterial({ map: tex, color: new THREE.Color(c), transparent: true, depthWrite: false, depthTest: o.depthTest !== false, blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false }); m.opacity = o.opacity != null ? o.opacity : 1; m.fog = false; return m; }; // (the player's marks: the mist never hides them)
   const flats = []; let flatN = 0; // a reusable pool of flat overlay planes
   function flat(x, y, z, r, tex, c, opacity, o = {}) {
     let m = flats[flatN];
@@ -185,6 +192,7 @@ export async function createView(host, overlay, S, opt = {}) {
     camera.lookAt(cam.tx + sx, gy, cam.tz);
     camera.updateMatrixWorld();
     if (scene.fog) { scene.fog.near = cam.dist * 1.1 + 200; scene.fog.far = cam.dist * 3.2 + 1600; } // haze over the far hills, never over the battle
+    AIR.focus.value.set(cam.tx, cam.tz, -Math.sin(y), -Math.cos(y)); AIR.reach.value = Math.max(330, cam.dist) + 60; AIR.land.value.set(S.W / 2, S.H / 2, 0, S.H / 2 - S.MID); // the mist closes in round what the camera looks at
     // the sun's shadow box follows what is in view
     const span = Math.min(1300, cam.dist * (1.0 + 0.6 * (1.45 - cam.pitch)) + 140);
     const fwd = 0.25 * cam.dist * cp;
@@ -278,8 +286,7 @@ export async function createView(host, overlay, S, opt = {}) {
   });
 
   // ---------------------------------------------------------------- fog of war (what this side sees): a small map the materials read
-  const fogCv = document.createElement('canvas'), fogCtx = fogCv.getContext('2d', { willReadFrequently: true });
-  let fogAt = 0, fogFor = null, fogData = null, fogOn = false;
+  let fogAt = 0, fogFor = null, fogData = null, fogOn = false, fogW = 0, fogH = 0, fogBase = null, fogWas = [];
   function updateFog(g) {
     const on = !!(g.fog && !(g.reveal && g.reveal[ME] && g.reveal[ME].all > 0));
     if (on !== fogOn) { fogOn = on; RU.fogOn.value = on ? 1 : 0; }
@@ -287,21 +294,32 @@ export async function createView(host, overlay, S, opt = {}) {
     const now = performance.now(); if (fogFor === g && now - fogAt < 100 && now >= fogAt) return;
     fogAt = now; fogFor = g;
     const GH = S.H + 260, w = 300, h = Math.round(w * GH / S.W), k = w / S.W;
-    if (fogCv.width !== w || fogCv.height !== h) { fogCv.width = w; fogCv.height = h; fogData = new Uint8Array(w * h); fogTex.image = { data: fogData, width: w, height: h }; fogTex.dispose(); }
-    const c = fogCtx;
-    c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h);
-    const wch = S.watchOf ? S.watchOf(g, ME) : g.players[ME] && g.players[ME].watch; if (wch) { c.fillStyle = '#fff'; c.fillRect(ME ? (S.W - wch) * k : 0, 0, wch * k, h); }
-    for (const o of g.units) if (o.alive && o.side === ME) blot(c, o, k);
-    for (const o of g.buildings) if (o.alive && o.side === ME) blot(c, o, k);
-    const img = c.getImageData(0, 0, w, h).data;
-    for (let i = 0; i < w * h; i++) fogData[i] = img[i * 4 + 3];
+    if (fogW !== w || fogH !== h) { fogW = w; fogH = h; fogData = new Uint8Array(w * h); fogBase = new Uint8Array(w * h); fogWas = []; fogTex.image = { data: fogData, width: w, height: h }; fogTex.dispose(); }
+    // the watch strip and the buildings stand still: they are painted again only when one of them changed
+    const wch = (S.watchOf ? S.watchOf(g, ME) : g.players[ME] && g.players[ME].watch) || 0, was = [wch, ME];
+    for (const o of g.buildings) if (o.alive && o.side === ME) was.push(o.x, o.y, S.sightOf(o));
+    if (was.length !== fogWas.length || was.some((v, i) => v !== fogWas[i])) {
+      fogWas = was; fogBase.fill(0);
+      if (wch) { const x0 = Math.round(ME ? (S.W - wch) * k : 0), x1 = Math.round(ME ? w : wch * k); for (let y = 0; y < h; y++) fogBase.fill(255, y * w + Math.max(0, x0), y * w + Math.min(w, x1)); }
+      for (let i = 2; i < was.length; i += 3) blot(fogBase, was[i] * k, (was[i + 1] + 130) * k, was[i + 2] * k);
+    }
+    fogData.set(fogBase);
+    for (const o of g.units) if (o.alive && o.side === ME) blot(fogData, o.x * k, (o.y + 130) * k, S.sightOf(o) * k);
     fogTex.needsUpdate = true;
     RU.fogXf.value.set(1 / S.W, 0.5, 1 / GH, (S.MID + 130) / GH);
   }
-  function blot(c, o, k) {
-    const r = S.sightOf(o) * k, x = o.x * k, y = (o.y + 130) * k; if (!(r > 0)) return;
-    const gr = c.createRadialGradient(x, y, r * 0.7, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  // a round patch of sight: full to 0.7 of its radius, then thinner to nothing. Written by hand: reading a canvas back took 3-7 ms, ten times a second
+  function blot(a, x, y, r) {
+    if (!(r > 0)) return;
+    const w = fogW, q = r * 0.7, y1 = Math.min(fogH - 1, Math.floor(y + r - 0.5));
+    for (let j = Math.max(0, Math.ceil(y - r - 0.5)); j <= y1; j++) {
+      const dy = j + 0.5 - y, d2 = dy * dy, hw = Math.sqrt(Math.max(0, r * r - d2)), x0 = Math.max(0, Math.ceil(x - hw - 0.5)), x1 = Math.min(w - 1, Math.floor(x + hw - 0.5));
+      for (let i = x0, n = j * w + x0; i <= x1; i++, n++) {
+        const v = a[n]; if (v === 255) continue;
+        const dx = i + 0.5 - x, D = dx * dx + d2;
+        if (D <= q * q) a[n] = 255; else { const f = (r - Math.sqrt(D)) / (r - q); if (f > 0) a[n] = v + (255 - v) * f + 0.5; }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- units
@@ -349,14 +367,21 @@ export async function createView(host, overlay, S, opt = {}) {
       let ux = r.ox + (r.tx - r.ox) * glide, uy = r.oy + (r.ty - r.oy) * glide; r.vx = ux; r.vy = uy; // where it is drawn
       if (r.kx) { ux += r.kx; uy += r.ky; } // knocked back by a hit, springing back (knock())
       const d = u.def || {}, dx = u.x - r.px, dy = u.y - r.py, step = Math.hypot(dx, dy), moved = step > 0.02;
-      const simDt = r.gt != null ? g.t - r.gt : 0, shoved = moved && simDt > 0 && step / simDt < (d.speed || 20) * 0.4; r.gt = g.t; // (px per sim second)
+      const simDt = r.gt != null ? g.t - r.gt : 0; r.gt = g.t; // (sim seconds since the last picture: most pictures fall between two steps)
       let want = r.yaw;
       if (u.plane && u.head != null) want = -u.head;
       else if (d.sea && u.hx != null) want = Math.atan2(-u.hy, u.hx); // a ship: the sim's own heading (it turns slowly to lay its guns; a nudge from another hull does not turn it)
-      // facing its target while fighting, also when the crowd shoves it a little (a step well under its marching pace),
-      // so a melee line does not keep turning to each nudge
-      else if (u.aim && u.aim.alive && !d.turret && !d.sea && (!moved || shoved)) want = Math.atan2(-(u.aim.y - u.y), u.aim.x - u.x); // (a ship keeps its heading: its guns turn)
-      else if (moved) want = Math.atan2(-dy, dx);
+      else if (d.sea || u.fly) { if (moved) want = Math.atan2(-dy, dx); }
+      else {
+        // On land it faces its target while it fights, however the crowd pushes it, and for half a second after (r.aimT); on
+        // the way it faces where it is going over a few steps (r.wx, r.wy), never each nudge. Before, a soldier in a crowd
+        // twisted to every push (2026-12-22: twice the turning, tools/move-check.js counts it as fidget).
+        if (stepped && simDt > 0) { const e = Math.min(1, simDt * 5); r.wx = (r.wx || 0) + ((r.tx - r.ox) / simDt - (r.wx || 0)) * e; r.wy = (r.wy || 0) + ((r.ty - r.oy) / simDt - (r.wy || 0)) * e; }
+        const v = Math.hypot(r.wx || 0, r.wy || 0), pace = u.spd || d.speed || 20;
+        if (u.aim && u.aim.alive) { r.aimT = 0.5; r.aimA = Math.atan2(-(u.aim.y - u.y), u.aim.x - u.x); } else if (r.aimT > 0) r.aimT -= simDt;
+        if (r.aimT > 0 && !d.turret && (!u.moving || v < pace * 0.65)) want = r.aimA;
+        else if (u.moving !== false && v > pace * 0.25) want = Math.atan2(-r.wy, r.wx);
+      }
       const dd = wrap(want - r.yaw), turnRate = dt > 0 ? dd / dt : 0;
       r.yaw = wrap(r.yaw + (u.plane ? dd : dd * Math.min(1, dt * 7)));
       // turning on the spot (a new target behind it): the feet step round, a few paces of the walk, instead of the body
@@ -774,7 +799,9 @@ export async function createView(host, overlay, S, opt = {}) {
       if (t && t.alive) { const w2 = Math.atan2(-(t.y - b.y), t.x - b.x); r.aux += wrap(w2 - yaw - r.aux) * Math.min(1, dt * 2.5); }
       r.act = Math.max(0, r.act - dt * 2.5);
       if (b.hp < r.hp - 0.5) r.fl = 0.5; r.hp = b.hp; r.fl = Math.max(0, r.fl - dt * 5);
-      const hf = b.hp / b.maxHp, ch = hf < 0.5 ? (0.5 - hf) * 0.9 : 0;
+      // health as drawn: a building site starts at 15% and fills up as it is built (sim placeBuilding), so it is measured against
+      // what it should have by now; before, every site was charred, smoking and on fire until it was two thirds up
+      const hf = b.hp / (b.maxHp * (b.cons != null ? Math.min(1, 0.15 + 0.85 * b.cons) : 1)), ch = hf < 0.5 ? (0.5 - hf) * 0.9 : 0;
       const cut = b.cons != null ? Math.max(0.5, top * b.cons) : 1e5;
       const gy = def.cat === 'wall' ? world.hS(b.x, b.y) * 0 : 0;
       pool.put(x, gy, z, yaw, bs, clock * 3, 0, r.act, c[0], c[1], c[2], r.fl, r.aux, 0, ch, cut / bs);
@@ -1051,7 +1078,7 @@ export async function createView(host, overlay, S, opt = {}) {
     fx.light(x, y, z, '#9fdcff', 6, 480, 0.9); fx.addShake(0.8);
   }
   function lance(x, z, y0 = 0) {
-    const mt = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const mt = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }); mt.fog = false;
     const face = abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld)))); mt.colorNode = vec4(mix(vec3(0.2, 0.55, 1), vec3(0.95, 0.99, 1), smoothstep(0.45, 0.8, face)), smoothstep(0, 0.75, face)); // a white core in a blue sheath, soft at its sides
     const m = new THREE.Mesh(beamGeo, mt);
     m.position.set(x, (900 + y0) / 2, z); m.scale.set(13, 900 - y0, 13); OV.add(m); beams.push({ m, age: 0, life: 0.7 });
@@ -1206,13 +1233,23 @@ export async function createView(host, overlay, S, opt = {}) {
           fx.airburst(x, y + 40, z, clamp((e.r || 14) / 14, 0.7, 1.8)); break;
         }
         if (e.type === 'pierce') { fx.dust(x, y + 1, z, 2, 0.4); break; }
-        const k = clamp((e.r || 14) / 14, 0.6, 4) * clamp(Math.sqrt((e.dmg || 100) / 200), 0.6, 1.6);
+        // as big as the ground it covers (sim BLAST_K: 10% wider every Age), and a bit more or less by how hard it hits; a bomb of
+        // a stick is never drawn smaller than its blast, so neighbours in the line meet. The base strikes keep their own size.
+        const base = !e.proj || e.proj === 'vesper', k = Math.min(12, clamp((e.r || 14) / 14, 0.6, base ? 4 : 8) * clamp(Math.sqrt((e.dmg || 100) / 200), e.proj === 'bomb' ? 1 : 0.6, 1.6));
         const tw = world.map ? TR.typeAt(world.map, e.x, e.y) : TR.OPEN, wet = tw === TR.WATER || tw === TR.DEEP || tw === TR.SEA || tw === TR.FORD;
         if (e.proj === 'vesper') { vesperBurst(e, x, wet ? Math.max(y, world.water) : y, z, k, wet); break; } // a Vesper bolt (seen by both sides, like every strike)
         if (wet) { fx.splash(x, Math.max(y, world.water), z, Math.min(2.5, k)); break; }
         // the look by Age and weapon: black powder before World War, blue-white for Techgothic energy, napalm for fire (a plasma
         // gun that sets cover alight still bursts blue-white)
         const age = sideAge(e.side), pl = e.proj === 'plasma', style = e.type === 'energy' || pl ? 'plasma' : age <= 2 ? 'powder' : 'he', fire = e.burn && !pl;
+        // the ICBM (a base strike of its own; 'blast', no proj): the biggest explosion there is, as wide as the ring it was
+        // announced with, its cloud climbing over it. (With the bombs growing every Age, it had become smaller than theirs.)
+        if (!e.proj && e.type === 'blast' && (e.r || 0) >= 90) {
+          fx.blast(x, y, z, Math.min(15, e.r / 14 * 1.7), { style: 'he' });
+          fx.blast(x, y + e.r * 0.62, z, 6, { style: 'he', air: true }); fx.blast(x + rnd(-14, 14), y + e.r * 0.95, z, 8, { style: 'he', air: true });
+          fx.ring(x, y + 0.4, z, e.r * 0.6, e.r * 3.4, 0.9, 0.3, '#c9b48a'); fx.flash(x, y + 20, z, '#fff1d0', e.r * 2.2, 0.16); fx.addShake(0.6);
+          break;
+        }
         fx.blast(x, y, z, k, { burn: fire, style: fire ? null : style });
         break;
       }
@@ -1327,8 +1364,8 @@ export async function createView(host, overlay, S, opt = {}) {
 
   // ---------------------------------------------------------------- the api (same shape as view3d.js)
   const api = {
-    next: true, st, world, fx, sfx,
-    reset() { if (sfx) sfx.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); veils.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
+    next: true, st, world, fx, sfx, storm,
+    reset() { if (sfx) sfx.reset(); if (storm) storm.reset(); objs.clear(); corpses.length = 0; rubble.length = 0; fx.clear(); veils.clear(); for (const b of beams) OV.remove(b.m); beams.length = 0; vBolts.clear(); vFrom.clear(); game = null; },
     onEvent,
     groundAt(x, y) { return world.hU(x, y); },
     render(g, o) {
@@ -1349,6 +1386,7 @@ export async function createView(host, overlay, S, opt = {}) {
       resize();
       if (!o.backdrop) watchFrames(o.frameMs);
       shakeV = o.reduceMotion ? 0 : fx.shake * 2;
+      if (storm) storm.step(o.fxDt || 0, cam, { calm: !!o.reduceMotion, backdrop: !!o.backdrop }); // (before the camera is placed: it aims the light)
       placeCam();
       updateFog(g);
       for (const k in pools) pools[k].begin();
@@ -1367,7 +1405,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (st.backend === 'WebGPU' && opt.onLost) { console.warn('3D view: a WebGPU frame failed', e); dead = true; opt.onLost({ reason: 'frame', message: String(e && e.message || e) }); return; }
         throw e;
       }
-      atlasTick(now, level, auto, scene, camera); // (the models' texture pages: sized by the graphics level and by what is on the map)
+      atlasTick(now, level, auto, scene, camera, renderer.domElement.height); // (the models' texture pages: sized by the graphics level and by what is on the map)
       const t2 = performance.now(); perf.cpu += (t1 - now - perf.cpu) * 0.1; perf.submit += (t2 - t1 - perf.submit) * 0.1;
       lastFrame = now;
     },
@@ -1394,7 +1432,7 @@ export async function createView(host, overlay, S, opt = {}) {
     quality(q, a) { if (q != null) setLevel(q >= 2 ? 4 : q >= 1 ? 3 : 2, a); return LEVELS[level].post; },
     gpu() { return { name: GPU.name, soft: GPU.soft, backend: st.backend }; },
     gfx(l, a) { if (l != null) setLevel(l, a); return { level, auto, post: LEVELS[level].post, pixelRatio: st.pixelRatio(), avg: +frameAvg.toFixed(1), backend: st.backend }; },
-    dispose() { dead = true; for (const [t, ev, f, c] of L) t.removeEventListener(ev, f, c); BLD.onReady.length = BIO.onReady.length = 0; st.dispose(); },
+    dispose() { dead = true; if (stormSfx) stormSfx.stop(); for (const [t, ev, f, c] of L) t.removeEventListener(ev, f, c); BLD.onReady.length = BIO.onReady.length = 0; st.dispose(); },
     // the soldier packs: their state by Age ('loading', 'ready', 'failed', or null: not asked for yet); loadSkinPacks([2, 3])
     // asks for those now (tests, boards), still one at a time
     skinPacks() { const o = {}; for (let n = 1; n <= 5; n++) o[n] = packState(n); return o; },
@@ -1404,7 +1442,7 @@ export async function createView(host, overlay, S, opt = {}) {
     probeUnit(id) { const r = objs.get(id); return r ? { clip: r.sa && r.sa.clip, t: r.sa && +r.sa.t.toFixed(3), spd: +r.spd.toFixed(2), mount: r.sm && r.sm.clip, mt: r.sm && +r.sm.t.toFixed(3), model: r.skin ? r.skin.key : null, pack: r.skin ? r.skin.pk.age : null, bank: +r.bank.toFixed(2), mach: r.mk || null, md: r.md != null ? +r.md.toFixed(1) : null, alt: +(r.alt || 0).toFixed(1), aux: +(r.aux || 0).toFixed(2), act: +(r.act || 0).toFixed(2) } : null; },
     // tests: the bodies of animated units (a flyer's falls to the ground: y, and the ground under it)
     probeCorpses() { return corpses.filter(c => c.skin).map(c => ({ model: c.skin.key, pack: c.skin.pk.age, fly: c.fly, clip: c.sa && c.sa.clip, t: +c.t.toFixed(2), sx: Math.round(c.sx), sy: Math.round(c.sy), y: +c.y.toFixed(1), ground: +world.hS(c.sx, c.sy).toFixed(1), bank: +(c.bank || 0).toFixed(2) })); },
-    stats() { const r = st.info(); let draws = 0, inst = 0, tris = 0; for (const k in pools) { const s = pools[k].stats(); draws += s.draws; inst += s.inst; tris += s.tris; } return { backend: st.backend, level, calls: r.calls, tris: r.tris, poolDraws: draws, instances: inst, poolTris: tris, fx: fx.stats(), world: world.stats(), corpses: corpses.length, rubble: rubble.length, atlas: atlasStats(), cpuMs: +perf.cpu.toFixed(2), submitMs: +perf.submit.toFixed(2) }; },
+    stats() { const r = st.info(); let draws = 0, inst = 0, tris = 0; for (const k in pools) { const s = pools[k].stats(); draws += s.draws; inst += s.inst; tris += s.tris; } return { backend: st.backend, level, calls: r.calls, tris: r.tris, poolDraws: draws, instances: inst, poolTris: tris, fx: fx.stats(), world: world.stats(), corpses: corpses.length, rubble: rubble.length, atlas: atlasStats(), shaders: st.quiet && { built: st.quiet.built, waiting: st.quiet.waiting, longest: +st.quiet.longest.toFixed(1) }, cpuMs: +perf.cpu.toFixed(2), submitMs: +perf.submit.toFixed(2) }; },
     _cam: cam
   };
   return api;

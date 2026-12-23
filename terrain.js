@@ -751,22 +751,28 @@ function rasterize(map) {
   derive(map);
 }
 // Signed distance to what each movement type cannot enter, cell costs, then the march fields.
+// The distance transforms are the dear part, and most changes (a felled tree) block or open nothing for most movement types: those
+// of the last call are kept beside the map (never in a snapshot) and used again wherever the blocked cells are the same.
+const DONE = new WeakMap();
+function distances(map, m, done, last) {
+  const { nx, ny, N } = map, mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = SPEED[m][map.type[i]] === 0 ? 1 : 0;
+  const same = d => { for (let i = 0; i < N; i++) if (d.mask[i] !== mask[i]) return false; return true; }, had = done.find(same); if (had) return had;
+  let d = last.find(same);
+  if (!d) {
+    // the lane edges count as obstacles for the proximity penalty only (a unit may still march along the edge): a gap
+    // between an obstacle and the lane edge is a narrow corridor, so routes prefer the open ground in between
+    const edged = mask.slice(); edged.fill(1, 0, map.cy0 * nx); edged.fill(1, (map.cy1 + 1) * nx);
+    d = { mask, dOut: edt(mask, nx, ny, 1), dIn: edt(mask, nx, ny, 0), dE: edt(edged, nx, ny, 1) };
+  }
+  done.push(d); return d;
+}
 function derive(map) {
   const { nx, ny, N } = map;
   map.sdf = []; map.cost = [];
-  const done = []; // movement types blocked by exactly the same ground (foot and walkers: only rocks) share the distance transforms
+  const done = [], last = DONE.get(map) || []; // movement types blocked by exactly the same ground (foot and walkers: only rocks) share the distance transforms
   for (let m = 0; m < NMOB; m++) {
-    const blocked = new Uint8Array(N);
-    for (let i = 0; i < N; i++) blocked[i] = SPEED[m][map.type[i]] === 0 ? 1 : 0;
-    const twin = done.find(d => { for (let i = 0; i < N; i++) if (d.mask[i] !== blocked[i]) return false; return true; });
-    const dOut = twin ? twin.dOut : edt(blocked, nx, ny, 1), dIn = twin ? twin.dIn : edt(blocked, nx, ny, 0), sdf = new Float32Array(N);
+    const { mask: blocked, dOut, dIn, dE } = distances(map, m, done, last), sdf = new Float32Array(N);
     for (let i = 0; i < N; i++) sdf[i] = blocked[i] ? -(dIn[i] - CELL / 2) : dOut[i] - CELL / 2;
-    const mask = twin ? null : blocked.slice();
-    // the lane edges count as obstacles for the proximity penalty only (a unit may still march along the edge): a gap
-    // between an obstacle and the lane edge is a narrow corridor, so routes prefer the open ground in between
-    for (let i = 0; i < N; i++) { const cy = (i / nx) | 0; if (cy < map.cy0 || cy > map.cy1) blocked[i] = 1; }
-    const dE = twin ? twin.dE : edt(blocked, nx, ny, 1);
-    if (!twin) done.push({ mask, dOut, dIn, dE });
     const cost = new Float32Array(N).fill(Infinity);
     for (let cy = map.cy0; cy <= map.cy1; cy++) for (let cx = 0; cx < nx; cx++) {
       const i = cy * nx + cx, sp = SPEED[m][map.type[i]];
@@ -777,27 +783,28 @@ function derive(map) {
     }
     map.sdf.push(sdf); map.cost.push(cost);
   }
+  DONE.set(map, done);
   if (map.ship) { map.sdf[SHIP] = map.ship.sdf; map.cost[SHIP] = map.ship.cost; map.sdf[SUBM] = map.subm.sdf; map.cost[SUBM] = map.subm.cost; } // the sea never changes: worked out once (deriveSea)
 }
-// 2D Euclidean distance transform (Felzenszwalb-Huttenlocher): distance in px from each cell to the nearest cell with mask == want
+// 2D Euclidean distance transform (Felzenszwalb-Huttenlocher): distance in px from each cell to the nearest cell with mask == want.
+// Down the columns it is a plain count of cells to the nearest one above and below; along the rows the lower envelope of parabolas.
 function edt(mask, nx, ny, want) {
-  const INF = 1e12, f = new Float64Array(Math.max(nx, ny)), d = new Float64Array(Math.max(nx, ny)), v = new Int32Array(Math.max(nx, ny)), z = new Float64Array(Math.max(nx, ny) + 1);
-  const g = new Float64Array(nx * ny);
-  for (let i = 0; i < nx * ny; i++) g[i] = mask[i] === want ? 0 : INF;
-  const pass = (n) => {
+  const INF = 1e12, N = nx * ny, g = new Float64Array(N), run = new Int32Array(nx).fill(1e6), out = new Float32Array(N);
+  for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) g[i] = run[x] = mask[i] === want ? 0 : run[x] + 1;
+  run.fill(1e6);
+  for (let y = ny - 1; y >= 0; y--) for (let x = 0, i = y * nx; x < nx; x++, i++) { const r = run[x] = g[i] === 0 ? 0 : run[x] + 1, d = r < g[i] ? r : g[i]; g[i] = d >= 1e6 ? INF : d * d; }
+  const h = new Float64Array(nx), v = new Int32Array(nx), z = new Float64Array(nx + 1);
+  for (let y = 0; y < ny; y++) {
+    const o = y * nx; for (let x = 0; x < nx; x++) h[x] = g[o + x] + x * x;
     let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
-    for (let q = 1; q < n; q++) {
-      let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-      while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+    for (let q = 1; q < nx; q++) {
+      const hq = h[q]; let p = v[k], s = (hq - h[p]) / (2 * q - 2 * p);
+      while (s <= z[k]) { k--; p = v[k]; s = (hq - h[p]) / (2 * q - 2 * p); }
       k++; v[k] = q; z[k] = s; z[k + 1] = INF;
     }
     k = 0;
-    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
-  };
-  for (let x = 0; x < nx; x++) { for (let y = 0; y < ny; y++) f[y] = g[y * nx + x]; pass(ny); for (let y = 0; y < ny; y++) g[y * nx + x] = d[y]; }
-  for (let y = 0; y < ny; y++) { for (let x = 0; x < nx; x++) f[x] = g[y * nx + x]; pass(nx); for (let x = 0; x < nx; x++) g[y * nx + x] = d[x]; }
-  const out = new Float32Array(nx * ny);
-  for (let i = 0; i < nx * ny; i++) out[i] = Math.min(9999, Math.sqrt(g[i]) * CELL);
+    for (let q = 0; q < nx; q++) { while (z[k + 1] < q) k++; const p = v[k]; out[o + q] = Math.min(9999, Math.sqrt((q - p) * (q - p) + g[o + p]) * CELL); }
+  }
   return out;
 }
 
@@ -820,61 +827,57 @@ const NBX = NB.map(n => n[0]), NBY = NB.map(n => n[1]), NBL = NB.map(n => n[2]);
 // March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
 // island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
 function buildField(map, m, side, goal) {
-  // Late-game speed (2026-12-16): the neighbours are walked by index and the clearance-band costs are worked out once per cell
-  // up front (zcost is a pure function of the cell); the search itself, its order and its arithmetic are unchanged, so the
-  // field is the same to the last bit. Rebuilds follow every bit of destroyed ground and used to stall the battle for a moment.
-  const { nx, cx0, cx1, cy0, cy1, N } = map, cost = map.cost[m];
-  const F = new Float64Array(N).fill(Infinity), next = new Int32Array(N).fill(-1), heap = new Heap(4096); // float64: a float32 store can round up and re-queue forever
+  // Late-game speed (2026-12-16, 2026-12-22): fields are rebuilt after every bit of destroyed ground, in the middle of the battle.
+  // The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays kept from call
+  // to call. Its order and its arithmetic are the plain search's, so the field is the same to the last bit.
+  const { nx, cx0, cx1, cy0, cy1, N } = map, cost = map.cost[m], W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1;
+  if (!BF || BF.C.length < M) BF = { C: new Float64Array(M), Z: new Float64Array(M), F: new Float64Array(M), next: new Int32Array(M), heap: new Heap(4096) };
+  const { C, Z, F, next, heap } = BF; heap.n = 0; // (F: float64, a float32 store can round up and re-queue forever)
+  C.fill(Infinity, 0, M); F.fill(Infinity, 0, M); next.fill(-1, 0, M);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) C[i] = cost[j];
+  const goals = (ga, gb, gy0, gy1) => { for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = at(cx, cy); if (C[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } } };
   if (map.kind === 'island') {
-    const ya = map.TOP + (goal ? map.bdy : 0), gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)), gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5));
-    const ga = side === 0 ? map.gx1 : cx0, gb = side === 0 ? cx1 : map.gx0;
-    for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = cy * nx + cx; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
-  } else {
-    const gc = side === 0 ? cx1 : cx0;
-    for (let cy = cy0; cy <= cy1; cy++) { const i = cy * nx + gc; if (cost[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } }
-  }
+    const ya = map.TOP + (goal ? map.bdy : 0);
+    goals(side === 0 ? map.gx1 : cx0, side === 0 ? cx1 : map.gx0, Math.max(cy0, Math.ceil(ya / CELL - 0.5)), Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)));
+  } else { const gc = side === 0 ? cx1 : cx0; goals(gc, gc, cy0, cy1); }
+  const STEP = NB.map(n => n[1] * W + n[0]), LEN = NBL.map(l => CELL * l);
   while (heap.n) {
     const i = heap.pop(), f = heap.top;
     if (f > F[i]) continue;
-    const cx = i % nx, cy = (i / nx) | 0;
+    const ci = C[i];
     for (let q = 0; q < 8; q++) {
-      const dx = NBX[q], dy = NBY[q], x = cx + dx, y = cy + dy;
-      if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
-      const j = y * nx + x;
-      if (cost[j] === Infinity) continue;
-      if (dx && dy && (cost[cy * nx + x] === Infinity || cost[y * nx + cx] === Infinity)) continue; // no corner cutting
-      const nf = f + CELL * NBL[q] * (cost[i] + cost[j]) * 0.5;
+      const j = i + STEP[q], cj = C[j];
+      if (cj === Infinity) continue;
+      if (q > 3 && (C[i + NBX[q]] === Infinity || C[i + NBY[q] * W] === Infinity)) continue; // no corner cutting
+      const nf = f + LEN[q] * (ci + cj) * 0.5;
       if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
     }
   }
   // Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
   // shoved in there by the crowd heads out the way it was going instead of to the nearest route cell (which can be behind it).
   // Route cells are final by now, so the band never becomes a short cut between them.
-  const zc = new Float64Array(N); // zcost(map, m, j, -CELL / 2) of every cell in the field
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) { const j = cy * nx + cx; zc[j] = zcost(map, m, j, -CELL / 2); }
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-    const i = cy * nx + cx; if (!(F[i] < Infinity)) continue;
-    for (let q = 0; q < 8; q++) {
-      const x = cx + NBX[q], y = cy + NBY[q]; if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
-      const j = y * nx + x; if (cost[j] === Infinity && zc[j] < Infinity) { heap.push(F[i], i); break; }
-    }
+  Z.fill(Infinity, 0, M); // zcost(map, m, j, -CELL / 2) of every cell routes may not use (the others count only as passable here)
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) Z[i] = C[i] < Infinity ? 0 : zcost(map, m, j, -CELL / 2);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy); cx <= cx1; cx++, i++) {
+    if (!(F[i] < Infinity)) continue;
+    for (let q = 0; q < 8; q++) { const j = i + STEP[q]; if (C[j] === Infinity && Z[j] < Infinity) { heap.push(F[i], i); break; } }
   }
   while (heap.n) {
     const i = heap.pop(), f = heap.top;
     if (f > F[i]) continue;
-    const cx = i % nx, cy = (i / nx) | 0, ci = cost[i] < Infinity ? cost[i] : zc[i];
+    const ci = C[i] < Infinity ? C[i] : Z[i];
     for (let q = 0; q < 8; q++) {
-      const dx = NBX[q], dy = NBY[q], x = cx + dx, y = cy + dy;
-      if (x < cx0 || x > cx1 || y < cy0 || y > cy1) continue;
-      const j = y * nx + x; if (cost[j] < Infinity) continue;
-      const cj = zc[j]; if (cj === Infinity) continue;
-      if (dx && dy && (zc[cy * nx + x] === Infinity || zc[y * nx + cx] === Infinity)) continue;
-      const nf = f + CELL * NBL[q] * (ci + cj) * 0.5;
+      const j = i + STEP[q], cj = Z[j]; if (cj === Infinity || C[j] < Infinity) continue;
+      if (q > 3 && (Z[i + NBX[q]] === Infinity || Z[i + NBY[q] * W] === Infinity)) continue;
+      const nf = f + LEN[q] * (ci + cj) * 0.5;
       if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
     }
   }
-  return { F: new Float32Array(F), next }; // stored at half size: only the route (next) needs exact values
+  const G = new Float32Array(N).fill(Infinity), nxt = new Int32Array(N).fill(-1); // stored at half size: only the route (next) needs exact values
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const n = next[i]; nxt[j] = n < 0 ? n : (((n / W) | 0) - 1 + cy0) * nx + (n % W) - 1 + cx0; }
+  return { F: G, next: nxt };
 }
+let BF = null; // buildField's working arrays
 // Travel cost of a cell inside the clearance band (passable ground, but closer to an obstacle than routes may go); it keeps
 // rising toward the obstacle. Cells nearer than minSdf, or impassable ones, are Infinity.
 function zcost(map, m, j, minSdf) {
@@ -1631,7 +1634,25 @@ function update(s, dt) {
   bucket(s);
   burn(s, dt || 1 / 30);
   if (map.dirty && s.t >= (map.rebuildAt || 0)) { map.dirty = false; map.rebuildAt = s.t + 0.75; derive(map); map.costVer = map.ver; }
-  if (!map.dirty && map.costVer === map.ver) for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver) { map.flow[k] = rebuildField(map, k); map.flowVer[k] = map.ver; break; }
+  const k = staleField(map);
+  if (k >= 0) { const A = AHEAD.get(map); map.flow[k] = A && A.k === k && A.ver === map.ver && A.cost === map.cost ? A.field : rebuildField(map, k); map.flowVer[k] = map.ver; AHEAD.delete(map); }
+}
+const staleField = map => { if (!map.dirty && map.costVer === map.ver) for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver) return k; return -1; };
+// The page calls this in frames that play no step: the next piece of that work is done there and then, beside the battle, and
+// update() picks it up when its step comes. It changes nothing in the battle (nor in a snapshot, nor between two players online):
+// the pieces are worked out from the ground alone, and are only used if the ground is still the same.
+const AHEAD = new WeakMap();
+function ahead(s) {
+  const map = s.map; if (!map || !map.flow) return false;
+  const A = AHEAD.get(map);
+  if (map.dirty) {
+    if (A && A.seen === map.ver) return false;
+    const list = DONE.get(map) || []; if (!DONE.has(map)) DONE.set(map, list);
+    for (let m = 0; m < NMOB; m++) { const n = list.length; distances(map, m, list, []); if (list.length > n) return true; }
+    AHEAD.set(map, { seen: map.ver }); return false;
+  }
+  const k = staleField(map); if (k < 0 || (A && A.k === k && A.ver === map.ver && A.cost === map.cost)) return false;
+  AHEAD.set(map, { k, ver: map.ver, cost: map.cost, field: rebuildField(map, k) }); return true;
 }
 
 // ---------------------------------------------------------------- snapshots (online play, lockstep.js)
@@ -1798,7 +1819,7 @@ const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 21661
 const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
   seaType, seaDepth, seaHW, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
-  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);

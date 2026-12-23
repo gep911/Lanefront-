@@ -13,11 +13,11 @@
 // defenses), each on its own atlas. assets/next/blds-index.json says which pack holds which model; a pack is fetched the first
 // time a building needs one of its models, and until it is in, that building keeps its low-poly model.
 import * as THREE from 'three/webgpu';
-import { rigMaterial } from './rig.js';
+import { rigMaterial, warmUp } from './rig.js';
 import { atlasPage, atlasPages } from './atlas.js';
+import { bytes, unpack } from './unpack.js';
 
 export const BLD = { ready: false, failed: false, models: new Map(), mat: null, matSmooth: null, matLeaf: null, onReady: [], index: new Map(), packs: new Map(), url: null };
-const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 
 export async function loadBlds(url) {
@@ -26,7 +26,7 @@ export async function loadBlds(url) {
   fetch(new URL('blds-index.json', url)).then(r => r.ok ? r.json() : null).then(I => { if (I) for (const [pk, keys] of Object.entries(I.packs)) for (const k of keys) BLD.index.set(k, pk); }).catch(() => {});
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await res.json();
+    const P = await unpack(res);
     const painting = P.kit && atlasPages(P.kit); // (all the pages at once)
     const atlas = await atlasPage(P.atlas, { fixed: true }); // (its leaf cards count on the page's size)
     BLD.mat = rigMaterial({ map: atlas, grain: 0.2 });         // flat-coloured models: faceted, like the low-poly ones, with a faint mottle
@@ -60,11 +60,12 @@ function loadPack(name) {
       const res = await fetch(new URL('blds-' + name + '.json', BLD.url)); if (!res.ok) throw new Error(res.status + ' ' + name);
       // one atlas page, or (a pack whose sharper textures need more room) several, each model naming its page: a page = its two
       // materials (with the page's relief) and its white square
-      const P = await res.json(), many = Array.isArray(P.atlas);
+      const P = await unpack(res), many = Array.isArray(P.atlas);
       const look = P.gain ? { gain: P.gain } : { painted: true, solid: true }; // (gain: plain colours under a painted page, like the kit's: works.py)
       const pages = (await atlasPages(P)).map(({ map, relief }, i) => ({ mat: rigMaterial({ map, relief, normals: true, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true }), white: (many ? P.white && P.white[i] : P.white) || [0, 0] }));
       Object.assign(pk, pages[0]); pk.pages = pages;
       for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pk, pg: pages[d.page || 0] || pages[0] });
+      await warmUp(pages.map(pg => { const m = [...BLD.models.values()].find(m => m.pg === pg); return m && [bldGeometry(m), bldMaterial(m)]; }).filter(Boolean));
       pk.ready = true;
     } catch (e) { pk.failed = true; console.warn('next view: building pack ' + name + ' not loaded, keeping the low-poly ones', e); }
   })();
@@ -72,7 +73,7 @@ function loadPack(name) {
 }
 // a model by key: in memory, or in a pack still to come (undefined: wait for it; null: there is none)
 function byKey(k) {
-  const m = BLD.models.get(k); if (m) return m;
+  const m = BLD.models.get(k); if (m) return m.pack && !m.pack.ready ? undefined : m; // (its pack is still being made ready for the card)
   const pn = BLD.index.get(k); if (!pn) return null;
   const pk = loadPack(pn); return pk.failed ? null : undefined;
 }
@@ -101,7 +102,7 @@ export function bldModel(race, own, base, age) {
 // A recolour (like) shares its model's positions and indices and brings only its own colours (and a squash, sy).
 function decode(mdl) {
   if (mdl.raw) return mdl.raw;
-  const u8 = unb64(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), what = dv.getUint32(12, true), Q = mdl.posQ;
+  const u8 = bytes(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), what = dv.getUint32(12, true), Q = mdl.posQ;
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2);
   for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q; o += 6; }
@@ -120,7 +121,7 @@ function colours(u8, o, nv) { const vc = new Float32Array(nv * 4); for (let i = 
 export function bldGeometry(mdl, extra = null, opt = null) {
   if (mdl.geo && !extra && !opt) return mdl.geo;
   const base = mdl.d.like ? BLD.models.get(mdl.d.like) : mdl, r = decode(base), sy = mdl.d.sy || 1;
-  let { pos, nor, uvs, idx } = r, vc = mdl.d.like ? colours(unb64(mdl.d.col), 0, r.nv) : r.vc, nv = r.nv;
+  let { pos, nor, uvs, idx } = r, vc = mdl.d.like ? colours(bytes(mdl.d.col), 0, r.nv) : r.vc, nv = r.nv;
   if (sy !== 1) pos = Float32Array.from(pos, (v, i) => i % 3 === 1 ? v * sy : v);
   if (opt && opt.scale) {
     const S = opt.scale; pos = Float32Array.from(pos, (v, i) => v * S[i % 3]);

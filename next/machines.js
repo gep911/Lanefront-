@@ -13,11 +13,11 @@
 // Packs load in the background the first time a unit of that Age is drawn; until then (or for a unit without a model) the
 // view keeps the low-poly one (units.js).
 import * as THREE from 'three/webgpu';
-import { rigMaterial, Pools } from './rig.js';
+import { rigMaterial, Pools, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
+import { bytes, unpack } from './unpack.js';
 
 export const MACH = { packs: new Map(), models: new Map() };
-const unb64 = (s) => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 const TAU = Math.PI * 2;
 // the crew of a crew-served gun: the soldiers' pack's '<unit>_crew', else its unarmed gun crew of the Age ('crew_a<age>', one
@@ -29,18 +29,20 @@ async function loadPack(age, url) {
   MACH.packs.set(age, pk);
   try {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await res.json();
+    const P = await unpack(res);
     // the atlas: one page, or (an Age whose sharper textures need more room) several, each model naming its near and far copy's page
     const mats = (await atlasPages(P)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, legs: true, solid: true, plates: true }));
     pk.mat = mats[0]; pk.mats = mats;
     for (const [k, d] of Object.entries(P.models)) MACH.models.set(k, { key: k, d, pk, posQ: P.posQ, geo: null, far: null, mat: mats[d.page || 0] || mats[0], farMat: mats[d.farpage || 0] || mats[0] });
+    // (one model a page is enough: the light copy where there is one on that page)
+    await warmUp(mats.map((mat, i) => { for (const m of MACH.models.values()) if (m.pk === pk && m.farMat === mat) return [m.far || (m.far = geometry(m, true)), mat]; for (const m of MACH.models.values()) if (m.pk === pk && m.mat === mat) return [m.geo || (m.geo = geometry(m, false)), mat]; return null; }).filter(Boolean));
     pk.ready = true;
   } catch (e) { pk.failed = true; console.warn('next view: machine models for Age ' + age + ' not loaded, keeping the low-poly ones', e); }
 }
 
 // the vertex stream (see the bake's encode): int16 xyz | int8 normal | uint16 uv | rgba8 (colour, alpha = flags) | part, weight
 function geometry(mdl, far) {
-  const b64 = far ? mdl.d.farb64 : mdl.d.b64, u8 = unb64(b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
+  const b64 = far ? mdl.d.farb64 : mdl.d.b64, u8 = bytes(b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), vc = new Float32Array(nv * 4), rig = new Float32Array(nv * 4), rig2 = new Float32Array(nv * 4);
   for (let i = 0; i < nv * 3; i++) { pos[i] = dv.getInt16(o, true) / Q; o += 2; }
