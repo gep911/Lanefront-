@@ -126,7 +126,7 @@ export async function createView(host, overlay, S, opt = {}) {
     bolt: () => { const k = new Kit(2); k.cyl(0.35, 0.35, 5, 0, -2.5, 0, P.timber, 4); k.cone(0.6, 1.2, 0, 2.5, 0, P.iron, 4); k.box(1.2, 1, 0.1, 0, -2.4, 0, P.leather); return k.geometry(); },
     shell: () => { const k = new Kit(3); k.cyl(0.9, 0.9, 3, 0, -1.5, 0, P.brass, 6, F.METAL); k.cone(0.9, 1.6, 0, 1.5, 0, P.ironD, 6, F.METAL); return k.geometry(); },
     ball: () => { const k = new Kit(4); k.ball(1.4, 0, 0, 0, P.ironD, 1, F.METAL); return k.geometry(); },
-    bomb: () => { const k = new Kit(5); k.cyl(1.3, 1.3, 4, 0, -2, 0, P.oliveD, 8, F.METAL); k.cone(1.3, 2, 0, 2, 0, P.oliveD, 8, F.METAL); for (const a of [0, HALF]) k.box(3.2, 1.4, 0.2, 0, -2.6, 0, P.iron, 0, { ry: a }); return k.geometry(); },
+    bomb: () => { const k = new Kit(5); k.cyl(1.3, 1.3, 4, 0, -2, 0, P.steelL, 8, F.METAL); k.cone(1.3, 2, 0, 2, 0, P.ironD, 8, F.METAL); for (const a of [0, HALF]) k.box(3.2, 1.6, 0.2, 0, -2.7, 0, P.iron, 0, { ry: a }); return k.geometry(); }, // (pale, so it shows against the ground)
     rocket: () => { const k = new Kit(6); k.cyl(0.6, 0.6, 5, 0, -2.5, 0, P.grey, 6, F.METAL); k.cone(0.6, 1.4, 0, 2.5, 0, P.red, 6); for (const a of [0, HALF]) k.box(2, 1.2, 0.15, 0, -2.6, 0, P.iron, 0, { ry: a }); k.cone(0.55, 2, 0, -3.2, 0, P.amber, 6, F.GLOW, { rx: Math.PI }); return k.geometry(); },
     plasma: () => { const k = new Kit(7); k.ball(2.2, 0, 0, 0, P.cyan, 1, F.GLOW); k.ball(1.3, 0, -2.4, 0, '#bff3ff', 0, F.GLOW); return k.geometry(); },
     vesper: () => { const k = new Kit(12); k.ball(3, 0, 0, 0, '#eef9ff', 1, F.GLOW, null, 1.9); k.ball(3.8, 0, -4.5, 0, '#7cc4ff', 1, F.GLOW, null, 2.3); k.ball(2.4, 0, -10, 0, '#9a8cff', 0, F.GLOW, null, 2.2); return k.geometry(); }, // a Vesper bolt: a white-hot head, a blue sheath and a violet tail
@@ -191,7 +191,7 @@ export async function createView(host, overlay, S, opt = {}) {
   function placeCam() {
     clampCam();
     const y = yaw(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), sx = (Math.random() - 0.5) * shakeV, sy = (Math.random() - 0.5) * shakeV;
-    const gy = Math.max(0, world.hS(cam.tx + S.W / 2, cam.tz + S.MID) * 0.6);
+    const gy = Math.max(0, world.hG(cam.tx + S.W / 2, cam.tz + S.MID) * 0.6); // (the ground's, not a mountain's: the camera does not jump over one)
     camera.position.set(cam.tx + Math.sin(y) * cp * cam.dist + sx, gy + sp * cam.dist + sy, cam.tz + Math.cos(y) * cp * cam.dist);
     camera.lookAt(cam.tx + sx, gy, cam.tz);
     camera.updateMatrixWorld();
@@ -290,6 +290,7 @@ export async function createView(host, overlay, S, opt = {}) {
   });
 
   // ---------------------------------------------------------------- fog of war (what this side sees): a small map the materials read
+  const EDGE = 260; // how wide the edge of the watch strip fades (px)
   let fogAt = 0, fogFor = null, fogData = null, fogOn = false, fogW = 0, fogH = 0, fogBase = null, fogWas = [];
   function updateFog(g) {
     const on = !!(g.fog && !(g.reveal && g.reveal[ME] && g.reveal[ME].all > 0));
@@ -304,7 +305,9 @@ export async function createView(host, overlay, S, opt = {}) {
     for (const o of g.buildings) if (o.alive && o.side === ME) was.push(o.x, o.y, S.sightOf(o));
     if (was.length !== fogWas.length || was.some((v, i) => v !== fogWas[i])) {
       fogWas = was; fogBase.fill(0);
-      if (wch) { const x0 = Math.round(ME ? (S.W - wch) * k : 0), x1 = Math.round(ME ? w : wch * k); for (let y = 0; y < h; y++) fogBase.fill(255, y * w + Math.max(0, x0), y * w + Math.min(w, x1)); }
+      if (wch) { const x0 = Math.round(ME ? (S.W - wch) * k : 0), x1 = Math.round(ME ? w : wch * k); for (let y = 0; y < h; y++) fogBase.fill(255, y * w + Math.max(0, x0), y * w + Math.min(w, x1));
+        // its edge fades out like a unit's sight does, inward, or it is a hard line right across the map (the pale low fog shows it)
+        const soft = wch < S.W ? Math.round(Math.min(EDGE, wch * 0.4) * k) : 0; for (let i = 0; i < soft; i++) { const t = (i + 0.5) / soft, v = t * t * (3 - 2 * t) * 255, x = ME ? x0 + i : x1 - 1 - i; if (x >= 0 && x < w) for (let y = 0; y < h; y++) fogBase[y * w + x] = v; } }
       for (let i = 2; i < was.length; i += 3) blot(fogBase, was[i] * k, (was[i + 1] + 130) * k, was[i + 2] * k);
     }
     fogData.set(fogBase);
@@ -404,8 +407,7 @@ export async function createView(host, overlay, S, opt = {}) {
       knockStep(r, dt);
       let y;
       if (u.fly) {
-        const ga = world.hS(ux, uy);
-        r.alt = Math.max(S.altOf(u) * ALT + (u.plane ? 0 : Math.sin(clock * 2 + u.id) * 1.5), ga + 9);
+        r.alt = Math.max(S.altOf(u) * ALT + (u.plane ? 0 : Math.sin(clock * 2 + u.id) * 1.5), world.ceil(ux, uy) + 9); // (up and over a mountain)
         y = r.alt;
         if (u.plane) r.bank += (clamp(-turnRate * 0.45, -0.8, 0.8) - r.bank) * Math.min(1, dt * 5);
         else r.bank = Math.sin(clock * 1.3 + u.id) * 0.06;
@@ -437,7 +439,7 @@ export async function createView(host, overlay, S, opt = {}) {
       else unitPool(u).put(X(ux), y, Z(uy), r.yaw, unitScale(d), r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, 1e5, r.kp || 0);
       if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) discPool(discR(d)).put(X(ux), y + 0.2, Z(uy), 0, unitScale(d) * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), 0, 0, 0, HOME_GLOW[0], HOME_GLOW[1], HOME_GLOW[2], 0, 0, 0, 0, 1e5); // fighting for its home: a warm ring, pulsing
       if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(X(ux), y, Z(uy), clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * unitScale(d), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
-      if (lowFog && !u.fly) lowFog.unit(X(ux), Z(uy), d.r || 5, r.spd, o.fxDt || 0); // it parts the low fog, which closes up behind it
+      if (lowFog && !u.fly) lowFog.unit(X(ux), Z(uy), d.r || 5, r.spd, o.fxDt || 0, r.act); // it parts the low fog, which closes up behind it
       // in the water: a ship's wake and the foam along its hull, the rings round whoever wades (water.js)
       if (d.sea) { if (!d.swim) wakes.ship(X(ux), world.water + 0.2, Z(uy), r.yaw, (d.r || 10) * (d.sub ? 1.3 : 1.15), clamp(r.spd / 6.5, 0, 1) * (d.sub ? 0.7 : 1)); }
       else if (!u.fly) { const wl = world.surface(ux, uy); if (wl != null) wakes.wade(X(ux), wl + 0.12, Z(uy), (d.r || 5) * 2.1 + 3, clamp(r.spd / 14, 0.15, 1), u.id); }
@@ -600,7 +602,7 @@ export async function createView(host, overlay, S, opt = {}) {
       const k = big ? 2.6 : u.cls === 'arm' ? 2 : 1.4; // (a fireball about the size of the hull)
       fx.blast(x, y + Math.max(3, (info ? info.top * 0.55 : 4) * sc), z, k, { style: plasma ? 'plasma' : 'fuel', cols: ['#2e2d2a', '#45423b', '#5e5a50', '#6b5636'] }); // (from the hull's top half: not hidden in it)
       fx.chunks(x, y + 6, z, big ? 4 : 2, 26, ['#2a2927', '#3c3a35'], { size: 1.6, smoke: true, life: 1.6 });
-      world.mark(u.x, u.y, (d.r || 10) * 1.5, 'scorch');
+      world.mark(u.x, u.y, (d.r || 10) * 1.5, 'scorch'); world.wreck(u.x, u.y, 13 * k, 160 * k, true); // (what stands beside it goes with it)
       c.burn = rnd(8, 14) * (big ? 1.4 : 1); c.cook = u.cls === 'arm' ? Math.floor(rnd(1, 3.99)) : Math.floor(rnd(0, 2.5)); c.cookT = rnd(0.7, 1.6);
       // the turret goes up: thrown aside, tumbling, and lands beside the hull (more often off a heavy tank killed by a penetrator)
       const ki = u.killType;
@@ -681,7 +683,7 @@ export async function createView(host, overlay, S, opt = {}) {
           if (c.y <= gy + 1.5) { // the crash
             c.y = gy; c.air = 0; c.hitT = c.t;
             fx.blast(c.x, gy + 2, c.z, c.big ? 2.4 : c.style === 'sink' ? 1.1 : 1.7, { style: 'fuel', cols: ['#2e2d2a', '#5e5a50', '#6b5636', '#4d4036'] });
-            world.mark(c.x + S.W / 2, c.z + S.MID, c.big ? 26 : 18, 'scorch');
+            world.mark(c.x + S.W / 2, c.z + S.MID, c.big ? 26 : 18, 'scorch'); world.wreck(c.x + S.W / 2, c.z + S.MID, c.big ? 34 : 24, c.big ? 600 : 350, true);
             if (world.dent && c.style === 'plane') world.dent(c.x + S.W / 2, c.z + S.MID, c.big ? 12 : 8, 1.6);
             c.burn = rnd(10, 16); c.skid = c.style === 'plane' ? 1 : 0; c.vh = 0;
             c.restRoll = c.style === 'heli' ? c.fall * rnd(0.9, 1.2) : c.style === 'plane' ? (Math.round(c.roll / Math.PI) * Math.PI + c.fall * rnd(0.2, 0.45)) : c.fall * 0.3;
@@ -899,10 +901,12 @@ export async function createView(host, overlay, S, opt = {}) {
       fx.chunks(x, (src.top || 20) * bs * 0.6, z, b.hq ? 9 : 5, 30, ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'], { size: b.hq ? 2.4 : 1.8, smoke: true, life: 2.2 });
       for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; fx.dust(x + Math.cos(a) * R * 0.8, 3, z + Math.sin(a) * R * 0.8, R * 0.6, 0.6); }
     }
-    world.mark(b.x, b.y, R * 1.6, 'scorch');
+    world.mark(b.x, b.y, R * 1.6, 'scorch'); if (!wall) world.wreck(b.x, b.y, R * 1.5, 300);
   }
 
   // ---------------------------------------------------------------- shots in flight
+  // how wide and how far a shot parts the low fog on its way (mist.js)
+  const SHOT_FOG = { arrow: [5, 0.5], bolt: [5.5, 0.65], ball: [7, 0.9], shell: [7.5, 1], rocket: [7.5, 1], plasma: [8.5, 1.1] };
   function drawProjs(g, o) {
     for (const p of g.projs) {
       if (!p.w) continue;
@@ -920,18 +924,20 @@ export async function createView(host, overlay, S, opt = {}) {
       if (kind === 'shell' && p.w.minRange) arc = S.shellLob ? S.shellLob(p.w, d).h : d * 0.25;
       else if (kind === 'shell' || kind === 'ball') arc = d * 0.04;
       else if (kind === 'arrow') arc = d * 0.16; else if (kind === 'bolt') arc = d * 0.06;
-      const pos = q => { const x = p.sx + (p.tx - p.sx) * q, y = p.sy + (p.ty - p.sy) * q, h0 = (p.a0 || 0) * ALT + surf(p.sx, p.sy) + 5, h1 = (p.a1 || 0) * ALT + surf(p.tx, p.ty) + 4; return [X(x), h0 + (h1 - h0) * q + arc * 4 * q * (1 - q), Z(y)]; };
+      const bomb = kind === 'bomb'; // it leaves the bomber at the bomber's own speed, loses it to the air, and falls faster and faster
+      const pos = q => { const f = bomb ? 1 - Math.pow(1 - q, 2.8) : q, x = p.sx + (p.tx - p.sx) * f, y = p.sy + (p.ty - p.sy) * f, h0 = (p.a0 || 0) * ALT + surf(p.sx, p.sy) + 5, h1 = (p.a1 || 0) * ALT + surf(p.tx, p.ty) + 4; return [X(x), h0 + (h1 - h0) * (bomb ? q * q : q) + arc * 4 * q * (1 - q), Z(y)]; };
       const a = pos(t), b = pos(Math.min(1, t + 0.02));
       const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1;
       const th = Math.acos(clamp(dy / L, -1, 1)), yw = Math.atan2(dx, dz);
       const key = kind === 'shell' && !p.w.minRange && (p.att && p.att.age === 1) ? 'ball' : kind === 'arrow' && /javelin/i.test(p.w.name || '') ? 'javelin' : PROJ[kind] ? kind : 'shell';
-      projPool(key).put(a[0], a[1], a[2], yw, kind === 'bomb' ? 1.3 : 1, 0, 0, 0, 1, 1, 1, 0, 0, th / HALF, 0, 1e5);
+      projPool(key).put(a[0], a[1], a[2], yw, bomb ? clamp((p.w.splash || 0) / 18, 1.6, 3.2) : 1, 0, 0, 0, 1, 1, 1, 0, 0, th / HALF, 0, 1e5);
       if (!(o.fxDt > 0)) continue;
+      const wake = lowFog && SHOT_FOG[kind]; if (wake) { const c = pos(Math.max(0, t - o.fxDt / p.max)), g0 = surf(p.sx + (p.tx - p.sx) * t, p.sy + (p.ty - p.sy) * t); lowFog.furrow(c[0], c[2], a[0], a[2], wake[0], wake[1], c[1] - g0, a[1] - g0); } // it tears the low fog open where it flies through it
       const bx = a[0] - dx / L * 4, by = a[1] - dy / L * 4, bz = a[2] - dz / L * 4;
       if (kind === 'rocket' || kind === 'plasma') { // fire at its tail, a line of smoke behind it: puffs a few paces apart, however fast it flies
         const go = Math.min(t * d, d / p.max * o.fxDt), n = Math.min(16, Math.floor(go / 2.8 + Math.random()));
         for (let i = 0; i < n; i++) { const w = (i + Math.random()) / n * go, qx = bx - dx / L * w, qy = by - dy / L * w, qz = bz - dz / L * w; if (kind === 'rocket') fx.trail(qx, qy, qz, -dx / L * 14, -dy / L * 14, -dz / L * 14, 1.1); else fx.trail(qx, qy, qz, 0, 0, 0, 1.3, [0.42, 0.56, 0.8], RAMP.plasma); }
-      } else if (kind === 'shell' && p.w.minRange && Math.random() < o.fxDt * 24) fx.smoke(bx, by, bz, 0.35, 0.45);
+      } else if (((kind === 'shell' && p.w.minRange) || bomb) && Math.random() < o.fxDt * 24) fx.smoke(bx, by, bz, 0.35, 0.45);
     }
   }
   // ICBMs, orbital lances, plasma salvos
@@ -1095,7 +1101,7 @@ export async function createView(host, overlay, S, opt = {}) {
   function drawDomes(g, o, dt) {
     veils.begin();
     for (const b of g.buildings) {
-      const d = b.alive && b.def; if (!d || !(d.shield || d.ward) || !(b.shMax > 0) || !o.seeable(b)) continue;
+      const d = b.alive && b.cons == null && b.def; if (!d || !(d.shield || d.ward) || !(b.shMax > 0) || !o.seeable(b)) continue; // (no dome over a generator still being built)
       veils.put(b.id, X(b.x), Z(b.y), d.shield ? d.shield.radius : d.ward.r, clamp(b.sh / b.shMax, 0, 1));
     }
     for (const u of g.units) { // a healer's barrier (gold) or a mage's ward (blue) round a unit
@@ -1182,6 +1188,11 @@ export async function createView(host, overlay, S, opt = {}) {
         const dx = e.tx - e.x, dy = e.ty - e.y, L = Math.hypot(dx, dy) || 1, ux = dx / L, uz = dy / L;
         const len = sh && (sh.cls === 'arm' || sh.cls === 'veh') && !fly ? (sh.r || 8) + 3 : 8, mx = X(e.x) + ux * len, mz = Z(e.y) + uz * len, age = sh ? sh.age || (sh.def && sh.def.age) || 1 : 1;
         const ty = e.proj === 'beam' || e.proj === 'bullet' || e.type === 'energy' ? (objs.get(e.id) && targetY(e)) || world.hU(e.tx, e.ty) + 5.5 : y0, rise = clamp((ty - y0) / L, -1.2, 1.2);
+        if (lowFog) { // the breath of the muzzle, and the way of a bullet or a beam, in the low fog (what flies slower: drawProjs)
+          const g0 = world.hU(e.x, e.y), h0 = y0 - g0, ray = e.proj === 'beam' || e.type === 'energy', gun = e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'flak' || e.proj === 'plasma';
+          if (h0 < 18 && (ray || gun || e.proj === 'bullet')) { const q = gun ? (e.big ? 22 : 15) : e.big ? 10 : 7.5; lowFog.shove(mx + ux * q * 0.45, mz + uz * q * 0.45, q, gun ? 1.05 : 0.65); }
+          if (ray || e.proj === 'bullet') lowFog.furrow(mx, mz, X(e.tx), Z(e.ty), ray ? (e.big ? 8.5 : 6) : e.big ? 6 : 5, ray ? 1.05 : e.big ? 0.65 : 0.5, h0, ty - world.hU(e.tx, e.ty));
+        }
         if (e.proj === 'beam' || e.type === 'energy') {
           const c = e.type === 'aa' ? '#7fd8ff' : '#ff5a3a', rp = e.type === 'aa' ? RAMP.plasma : RAMP.fire;
           beam(mx, y0, mz, X(e.tx), ty, Z(e.ty), c, e.big ? 3 : 1.8);
@@ -1198,12 +1209,16 @@ export async function createView(host, overlay, S, opt = {}) {
         break;
       }
       case 'swing': { const r = objs.get(e.id); if (r) { r.act = 1; startAttack(r); } break; }
-      case 'torpkill': if (vis && e.x != null) { fx.splash(X(e.x), world.water, Z(e.y), 1.3); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 5, 0.7); fx.flash(X(e.x), world.water + 1, Z(e.y), '#ffe2a0', 4, 0.1); } break; // a support ship stopped a torpedo
+      case 'torpkill': if (vis && e.x != null) { fx.splash(X(e.x), world.water, Z(e.y), 1.3); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 5, 0.7); fx.flash(X(e.x), world.water + 1, Z(e.y), '#ffe2a0', 4, 0.1); if (lowFog) lowFog.blast(X(e.x), Z(e.y), 14); } break; // a support ship stopped a torpedo
       case 'launch': if (vis && e.x != null) fx.smoke(X(e.x), world.water + 5, Z(e.y), 0.5, 0.35, 1); break; // an aircraft off a carrier's deck
       case 'hit': {
         hitKnock(e); // the shove (hits: knock)
         if (!vis || e.x == null) break;
-        if (e.block === 'shoal') { fx.splash(X(e.x), world.water, Z(e.y), 1); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 6, 0.8); break; } // a torpedo run aground on the shallows
+        if (e.block === 'shoal') { fx.splash(X(e.x), world.water, Z(e.y), 1); fx.foam(X(e.x), world.water + 0.1, Z(e.y), 6, 0.8); if (lowFog) lowFog.blast(X(e.x), Z(e.y), 14); break; } // a torpedo run aground on the shallows
+        if (lowFog && !e.a) { // every blow and every shot that lands stirs the low fog there, the heavy ones more
+          const big = e.type === 'torp' || e.proj === 'shell' || e.proj === 'rocket' || e.proj === 'ball' || e.proj === 'plasma' || (e.proj === 'beam' && e.dmg > 300), k = clamp(Math.sqrt((e.dmg || 60) / 300), 0.7, 1.7);
+          lowFog.shove(X(e.x), Z(e.y), e.melee ? 8 : big ? 12 * k : 6.5, e.melee ? 0.8 : big ? 1 : 0.55);
+        }
         if (e.cls === 'ship' || e.cls === 'sub') { // a hit on a hull: at the waterline
           if (Math.random() < 0.6) { const y = world.water + 2; if (e.type === 'torp') fx.splash(X(e.x), world.water, Z(e.y), 1); else if (e.type === 'pen' || e.type === 'blast' || e.type === 'energy') { fx.strike(X(e.x), y + 1, Z(e.y), 'metal', 9, e.type === 'energy' ? RAMP.plasma : RAMP.fire); fx.spark(X(e.x), y + 1, Z(e.y), 3, 26); fx.smoke(X(e.x), y + 2, Z(e.y), 0.6, 0.4, 1); } else fx.spark(X(e.x), y + 1, Z(e.y), 2, 20, '#ffeec4'); }
           break;
@@ -1265,24 +1280,25 @@ export async function createView(host, overlay, S, opt = {}) {
       case 'zap': case 'fork': {
         if (!vis) break;
         const at = i => [X(e.pts[i]), world.hU(e.pts[i], e.pts[i + 1]) + 8, Z(e.pts[i + 1])]; // (pts: x, y, x, y... from the caster on)
-        if (e.pts) for (let i = 2; i < e.pts.length; i += 2) { const a = at(i - 2), b = at(i); fx.bolt(a, b, 11); fx.crackle(b[0], b[1], b[2], 9, 2); } // forked lightning, from one to the next
+        if (e.pts) for (let i = 2; i < e.pts.length; i += 2) { const a = at(i - 2), b = at(i); fx.bolt(a, b, 11); fx.crackle(b[0], b[1], b[2], 9, 2); if (lowFog) { lowFog.furrow(a[0], a[2], b[0], b[2], 7, 1); lowFog.shove(b[0], b[2], 12, 1); } } // forked lightning, from one to the next
         else { // a thunderbolt out of the sky
           const b = [X(e.x), world.hS(e.x, e.y) + (e.a || 0) * ALT + 3, Z(e.y)];
-          fx.bolt([b[0] + rnd(-30, 30), b[1] + 230, b[2] - 20], b, 30); fx.crackle(b[0], b[1] + 4, b[2], 14, 3); fx.spark(b[0], b[1] + 3, b[2], 6, 40, '#bfe6ff'); fx.flash(b[0], b[1] + 3, b[2], '#a8d8ff', 16, 0.12); fx.light(b[0], b[1] + 16, b[2], '#9fdcff', 2, 110, 0.16);
+          fx.bolt([b[0] + rnd(-30, 30), b[1] + 230, b[2] - 20], b, 30); fx.crackle(b[0], b[1] + 4, b[2], 14, 3); fx.spark(b[0], b[1] + 3, b[2], 6, 40, '#bfe6ff'); fx.flash(b[0], b[1] + 3, b[2], '#a8d8ff', 16, 0.12); fx.light(b[0], b[1] + 16, b[2], '#9fdcff', 2, 110, 0.16); if (lowFog && !e.a) lowFog.blast(b[0], b[2], 16);
         }
         break;
       }
-      case 'heal': case 'massheal': if (vis && e.x != null) fx.motes(X(e.x), (e.fleet ? Math.max(world.hU(e.x, e.y), world.water) : world.hU(e.x, e.y)) + 2, Z(e.y), e.k === 'massheal' ? 16 : 5, '#c8ffa8', e.k === 'massheal' ? 10 : 6); break;
-      case 'root': if (vis && e.x != null) { const R = e.r || 40; for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.tracer(X(px), world.hU(px, py) + 0.5, Z(py), 0, rnd(6, 14), 0, rnd(0.5, 0.9), i % 3 ? '#9fd060' : '#e07ab0', 1.1); } world.mark(e.x, e.y, R * 0.9, 'moss'); } break; // an Elf Thorn-weaver's roots burst from the ground
+      case 'heal': case 'massheal': if (vis && e.x != null && lowFog && !e.a) lowFog.shove(X(e.x), Z(e.y), e.k === 'massheal' ? Math.min(60, (e.r || 40) * 0.8) : 13, 0.6);
+        if (vis && e.x != null) fx.motes(X(e.x), (e.fleet ? Math.max(world.hU(e.x, e.y), world.water) : world.hU(e.x, e.y)) + 2, Z(e.y), e.k === 'massheal' ? 16 : 5, '#c8ffa8', e.k === 'massheal' ? 10 : 6); break;
+      case 'root': if (vis && e.x != null) { const R = e.r || 40; for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.tracer(X(px), world.hU(px, py) + 0.5, Z(py), 0, rnd(6, 14), 0, rnd(0.5, 0.9), i % 3 ? '#9fd060' : '#e07ab0', 1.1); } world.mark(e.x, e.y, R * 0.9, 'moss'); if (lowFog) lowFog.shove(X(e.x), Z(e.y), R * 1.1, 1); } break; // an Elf Thorn-weaver's roots burst from the ground
       case 'emp': if (vis && e.x != null) {
         const R = e.r || 90, x = X(e.x), z = Z(e.y), y = world.hU(e.x, e.y); // a wave of blue light over the ground, and arcs crackling where it passed
-        fx.wave(x, y, z, R * 0.3, R * 2.2, 0.55); fx.ring(x, y, z, R * 0.4, R * 2.3, 0.5, 0.9, '#7fc8ff', true); fx.groundGlow(x, y, z, R * 1.7, '#5fb4ff', 0.6, 0.4); fx.flash(x, y + 10, z, '#cfeaff', R * 0.5, 0.18);
+        if (lowFog) lowFog.blast(x, z, R); fx.wave(x, y, z, R * 0.3, R * 2.2, 0.55); fx.ring(x, y, z, R * 0.4, R * 2.3, 0.5, 0.9, '#7fc8ff', true); fx.groundGlow(x, y, z, R * 1.7, '#5fb4ff', 0.6, 0.4); fx.flash(x, y + 10, z, '#cfeaff', R * 0.5, 0.18);
         for (let i = 0; i < 16; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.crackle(X(px), world.hU(px, py) + 5, Z(py), rnd(9, 18), 2, RAMP.plasma, 0.1 + q / R * 0.35); }
       } break;
       case 'built': if (vis && e.x != null) for (let i = 0; i < 8; i++) fx.dust(X(e.x) + rnd(-14, 14), 2, Z(e.y) + rnd(-14, 14), 6, 0.45); break;
-      case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } fx.addShake(0.6); } break;
-      case 'treefall': if (vis && e.x != null) fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.4); break;
-      case 'wallbreak': case 'crush': if (vis && e.x != null) { fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.5); fx.chunks(X(e.x), world.hS(e.x, e.y) + 3, Z(e.y), 4, 10, ['#a39c8d', '#8f877a', '#6b4a30']); } break;
+      case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } if (h && lowFog) lowFog.blast(X(h.x), Z(h.y), Math.max(h.w, h.d)); fx.addShake(0.6); } break;
+      case 'treefall': if (vis && e.x != null && lowFog) lowFog.shove(X(e.x), Z(e.y), 20, 0.8); if (vis && e.x != null) fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.4); break;
+      case 'wallbreak': case 'crush': if (vis && e.x != null) { if (lowFog) lowFog.shove(X(e.x), Z(e.y), 18, 0.9); fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.5); fx.chunks(X(e.x), world.hS(e.x, e.y) + 3, Z(e.y), 4, 10, ['#a39c8d', '#8f877a', '#6b4a30']); } break;
       case 'domehit': { const p = veils.spot(e.id, X(e.x), Z(e.y)); if (p) { veils.hit(e.id, p[0], p[1], p[2], 0.4); if (vis) fx.strike(p[0], p[1], p[2], 'ping', 7, RAMP.plasma); } break; } // a shot soaked by a ward pylon's dome
       case 'domebreak': veilBreak(e.id, [X(e.x), 40, Z(e.y)]); break;
       case 'wardbreak': if (vis && e.x != null) { const y = world.hU(e.x, e.y) + 7 + (e.a || 0) * ALT; fx.strike(X(e.x), y, Z(e.y), 'ping', 13, RAMP.plasma); fx.spark(X(e.x), y, Z(e.y), 7, 34, '#bfe6ff'); } break; // the barrier round a unit gives way
@@ -1402,7 +1418,7 @@ export async function createView(host, overlay, S, opt = {}) {
       if (mach) mach.pools.begin();
       if (lowFog) lowFog.begin(o.fxDt || 0);
       drawUnits(g, o, dt); drawCorpses(o.fxDt || 0); drawBuildings(g, o, dt); drawProjs(g, o); drawStrikes(g, o); drawDomes(g, o, o.fxDt || 0);
-      if (g.mines) { const c = TEAM[ME]; const mp_ = pools.still.get('mine', () => { const k = new Kit(3); k.cyl(2.2, 2, 0.9, 0, 0, 0, P.ironD, 8, F.METAL); k.cyl(0.6, 0.6, 0.5, 0, 0.9, 0, P.brass, 6, F.TEAM); return k.geometry(); }); for (const m of g.mines) if (m.alive !== false && m.side === ME) { mp_.put(X(m.x), world.hS(m.x, m.y), Z(m.y), 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5); if (lowFog) lowFog.unit(X(m.x), Z(m.y), 0, 0, o.fxDt || 0); } } // (your own mines stay to be found in the fog)
+      if (g.mines) { const c = TEAM[ME]; const mp_ = pools.still.get('mine', () => { const k = new Kit(3); k.cyl(2.2, 2, 0.9, 0, 0, 0, P.ironD, 8, F.METAL); k.cyl(0.6, 0.6, 0.5, 0, 0.9, 0, P.brass, 6, F.TEAM); return k.geometry(); }); for (const m of g.mines) if (m.alive !== false && m.side === ME) { mp_.put(X(m.x), world.hS(m.x, m.y), Z(m.y), 0, 1, 0, 0, 0, c[0], c[1], c[2], 0, 0, 0, 0, 1e5); if (lowFog) lowFog.unit(X(m.x), Z(m.y), 2.5, 0, o.fxDt || 0); } } // (your own mines stay to be found in the fog)
       if (lowFog) lowFog.end();
       for (const k in pools) pools[k].end();
       if (mach) mach.pools.end();
@@ -1424,7 +1440,7 @@ export async function createView(host, overlay, S, opt = {}) {
     drawn(o) { const [x, y] = drawnAt(o); return { x, y }; }, // where a unit is drawn this frame (it glides between sim steps)
     pick(sx, sy, h) {
       let p = pickN(sx / CW, sy / CH, h);
-      if (p && h == null) for (let i = 0; i < 3; i++) { const q = pickN(sx / CW, sy / CH, world.hS(p.x + S.W / 2, p.z + S.MID)); if (!q) break; p = q; }
+      if (p && h == null) for (let i = 0; i < 3; i++) { const q = pickN(sx / CW, sy / CH, world.hG(p.x + S.W / 2, p.z + S.MID)); if (!q) break; p = q; }
       return p ? { x: p.x + S.W / 2, y: p.z + S.MID } : null;
     },
     height(o) { return S.altOf(o) * ALT; },

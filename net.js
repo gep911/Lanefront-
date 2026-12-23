@@ -103,6 +103,7 @@ function hostTick() {
   const g = N.game, cmds = N.queue; N.queue = [];
   N.tick++;
   for (const c of cmds) runOrder(c);
+  L.pauseTick(g, TICK); // a pause being voted on or running out (GEP 2026-12-23)
   if (!g.paused && !g.winner) S.step(g, TICK);
   const o = N.out || (N.out = { k: 't', a: N.tick, n: 0, c: [] });
   o.n++; for (const c of cmds) o.c.push([N.tick, c[0], c[1], c[2], c[3]]);
@@ -118,6 +119,7 @@ function clientTick(e) {
   if (e.t !== N.tick + 1) { requestSnap('gap'); return false; }
   N.tick = e.t;
   for (const c of e.c) runOrder(c);
+  L.pauseTick(N.game, TICK);
   if (!N.game.paused && !N.game.winner) S.step(N.game, TICK);
   const h = N.expect.get(e.t);
   if (h != null) { N.expect.delete(e.t); if (h !== L.hash(N.game)) { N.desyncs++; requestSnap('drift'); return false; } }
@@ -141,16 +143,19 @@ function frame(dt) {
   const g = N.game; if (!g) return;
   if (N.host) {
     if (g.winner || g.result) { flush(); return; }
-    N.acc += dt * 30 * (g.paused ? 1 : g.speed || 1);
+    // A pause is counted by the clock on the wall, so its five minutes are five minutes on a slow computer too: its ticks cost
+    // nothing, so none is skipped and none waits for a guest.
+    const now = performance.now(), real = Math.min(10, (now - (N.frameAt || now)) / 1000), idle = !!g.paused; N.frameAt = now;
+    N.acc += 30 * (idle ? real : dt * (g.speed || 1));
     let n = Math.floor(N.acc); N.acc -= n;
     // a long stall: skip ahead rather than freeze the next frames
-    if (n > 8) { n = 8; N.acc = 0; }
-    const room = guestRoom(), want = n;
+    if (n > 8 && !idle) { n = 8; N.acc = 0; }
+    const room = idle ? Infinity : guestRoom(), want = n;
     if (n > room) { n = Math.max(0, room); N.acc = Math.min(N.acc, 1); } // wait for a guest that is behind
     // share of the ticks wanted lately that waited: past a tenth, the room chip names the guest the battle is waiting for
     if (want > 0) N.held += ((want - n) / want - N.held) * 0.05;
     N.waitFor = N.held > 0.1 ? N.slowName : '';
-    while (n-- > 0) hostTick();
+    while (n-- > 0) { hostTick(); if (idle && !g.paused) { N.acc = 0; break; } } // (the pause ended: the battle goes on at its own pace)
     flush();
   } else {
     if (N.awaitSnap) return;
@@ -381,7 +386,7 @@ function begin(cfg, tick, state) {
   N.cfg = cfg; N.seat = cfg.cmdrs.findIndex(c => c.pid === N.pid);
   const g = state ? L.restore(state) : S.createGame({ mode: 'match', seed: cfg.seed, cmdrs: cfg.cmdrs, map: cfg.map });
   if (!state) { g.speed = 1; g.paused = false; }
-  Object.assign(N, { game: g, playing: true, tick, queue: [], out: null, inq: [], acc: 0, due: 0, awaitSnap: false, desyncs: 0, acked: -1, ackAt: 0, waitFor: '', held: 0 });
+  Object.assign(N, { game: g, playing: true, tick, queue: [], out: null, inq: [], acc: 0, due: 0, awaitSnap: false, desyncs: 0, acked: -1, ackAt: 0, waitFor: '', held: 0, frameAt: 0 });
   for (const c of N.conns) { c.ack = null; c.ackAt = 0; }
   N.expect.clear(); N.cbs.clear();
   show(false);

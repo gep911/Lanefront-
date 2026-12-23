@@ -19,6 +19,40 @@ const owned = (s, pl, v) => { const want = new Set((Array.isArray(v) ? v : [v]).
 // a support building whose doctrine raises sell refunds: sold last, so the bonus still counts for the rest of the selection
 const refunds = b => !!(b.def.family && b.cons == null && (b.picks || []).some(i => { const x = S.SUPPORT[b.def.family].specs[i]; return x && x.fx && x.fx.refund; }));
 const HOST_ONLY = new Set(['ai', 'speed', 'kick']);
+
+// ---------- pausing a match with friends (GEP 2026-12-23) ----------
+// One player asks for a pause and the other people in the match answer. At least half of them saying yes pauses the game, so in a
+// 1v1 the opponent has to agree; no answer within ASK_S counts as no. Only the player who asked can end the pause, and it ends by
+// itself after PAUSE_S. If that player leaves the match meanwhile, anyone still there can end it. A player alone against AIs
+// has nobody to ask: the pause starts at once and has no limit, as in a solo match.
+// It all sits in the battle (s.ask, s.askAt, s.paused, s.pausedBy, s.pauseLeft) and is counted in ticks, so every browser agrees
+// and a snapshot carries it.
+const ASK_S = 20, ASK_AGAIN = 30, PAUSE_S = 300; // seconds: to answer, before the same player may ask again after a no, the longest pause
+const voters = (s, by) => (s.cmdrs || []).filter(c => !c.ai && c.id !== by); // the others at the controls right now
+const people = s => (s.cmdrs || []).filter(c => !c.ai || c.away).length; // everyone who plays this match, also those who are away
+const news = (s, what, by, more) => { s.events.push(Object.assign({ k: 'pause', what, by }, more)); }; // for the players' screens
+// whether this player may end the pause
+function canResume(s, id) { const c = s.cmdrs && s.cmdrs[s.pausedBy]; return !c || c.id === id || !!c.ai; }
+function dropAsk(s, what, more) {
+  const by = s.ask.by; s.ask = null;
+  (s.askAt || (s.askAt = {}))[by] = s.t + ASK_AGAIN * (s.speed || 1); // (battle time: at 4x it runs four times as fast)
+  news(s, what, by, more);
+}
+function settleAsk(s) {
+  const q = s.ask; if (!q) return;
+  const all = voters(s, q.by), yes = all.filter(c => q.yes.includes(c.id)).length, no = all.filter(c => q.no.includes(c.id)).length;
+  if (s.cmdrs && s.cmdrs[q.by].ai) dropAsk(s, 'off'); // the player who asked has left
+  else if (yes * 2 >= all.length) {
+    s.ask = null; s.paused = true; s.pausedBy = q.by; s.pauseLeft = people(s) > 1 ? PAUSE_S : null;
+    news(s, 'on', q.by);
+  } else if (no * 2 > all.length || q.left <= 0) dropAsk(s, 'no', { yes, no, of: all.length });
+}
+function endPause(s, what, by) { s.paused = false; s.pauseLeft = null; news(s, what, by); }
+// Once a tick on every browser, after the tick's orders and before the battle's step: the two clocks.
+function pauseTick(s, dt) {
+  if (s.ask) { s.ask.left -= dt / (s.speed || 1); settleAsk(s); }
+  else if (s.paused && s.pauseLeft != null) { s.pauseLeft -= dt; if (s.pauseLeft <= 0) endPause(s, 'limit', s.pausedBy); }
+}
 // Each order returns what the sim returns: null/undefined on success, or a short reason it could not be done.
 const ORDERS = {
   // [key, x, y]: on that spot of the player's land (GEP 2026-12-21: no build tiles; the sim rounds it); [key]: wherever the AI's
@@ -92,7 +126,29 @@ const ORDERS = {
   testClear: (s, c) => S.testClear(s, c.pl),
   testWall: (s, c, a) => S.testWall(s, a[0] == null ? null : !!a[0]),
   testMat: (s, c, a) => S.testMat(s, c.pl, int(a[0])),
-  pause: (s, c, a) => { s.paused = !!a[0]; s.pausedBy = c.id; },
+  // [true]: ask for a pause (or agree to the one asked for: both players pressing pause pauses the game); [false]: end the pause, or
+  // call off my own request
+  pause: (s, c, a) => {
+    const q = s.ask;
+    if (s.paused) {
+      if (a[0]) return null;
+      if (!canResume(s, c.id)) return `Only ${s.cmdrs[s.pausedBy].name} can end the pause`;
+      endPause(s, 'end', c.id); return null;
+    }
+    if (!a[0]) { if (q && q.by === c.id) dropAsk(s, 'off'); return null; }
+    if (q) return q.by === c.id ? null : ORDERS.pauseVote(s, c, [true]);
+    const wait = ((s.askAt && s.askAt[c.id]) || 0) - s.t;
+    if (wait > 0) return `You can ask for a pause again in ${Math.ceil(wait / (s.speed || 1))} s`;
+    s.ask = { by: c.id, yes: [], no: [], left: ASK_S };
+    if (voters(s, c.id).length) news(s, 'ask', c.id);
+    settleAsk(s); return null;
+  },
+  pauseVote: (s, c, a) => { // [yes?]: my answer to the request that is open (it can be changed while the vote runs)
+    const q = s.ask; if (!q || q.by === c.id) return 'That request is over';
+    q.yes = q.yes.filter(i => i !== c.id); q.no = q.no.filter(i => i !== c.id);
+    (a[0] ? q.yes : q.no).push(c.id);
+    settleAsk(s); return null;
+  },
   // host only: game speed, and handing a seat to the AI while its player is away (and back)
   speed: (s, c, a) => { s.speed = [1, 2, 4].includes(int(a[0])) ? int(a[0]) : 1; },
   ai: (s, c, a) => { const t = s.cmdrs && s.cmdrs[int(a[0])]; if (t) { const back = t.ai && !a[1]; t.ai = !!a[1]; t.away = !!a[1] && !!a[2]; t.next = s.t + 1; if (back) S.aiHandBack(s, t.pl); } }
@@ -174,10 +230,11 @@ function hash(s) {
   let h = 2166136261 | 0;
   const mix = v => { F64[0] = v; h = Math.imul(h ^ U32[0], 16777619); h = Math.imul(h ^ U32[1], 16777619); };
   mix(s.t); mix(s.nextId); mix(s.rs); mix(s.units.length); mix(s.buildings.length); mix(s.projs.length); mix(s.mines.length);
+  mix(s.paused ? 1 : 0); mix(s.pauseLeft || 0); if (s.ask) { mix(s.ask.by); mix(s.ask.left); mix(s.ask.yes.length); mix(s.ask.no.length); }
   for (const P of s.players) { mix(P.mat); mix(P.age); mix(P.research); mix(P.perks.length); }
   for (const u of s.units) { mix(u.id); mix(u.x); mix(u.y); mix(u.hp); }
   for (const b of s.buildings) { mix(b.id); mix(b.hp); mix(b.level); mix(b.cons == null ? -1 : b.cons); mix(b.up ? b.up.p : -1); } // (b.up: a level or Age refit under way)
-  if (s.map) { const m = s.map; mix(m.ver); mix(m.burning ? m.burning.length : 0); for (const x of m.houses) mix(x.hp); for (const p of m.ponds) mix(p.heat || 0); for (const r of m.rocks) mix(r.dmg || 0); } // destroyed ground, boiling ponds, chipped boulders
+  if (s.map) { const m = s.map; mix(m.ver); mix(m.burning ? m.burning.length : 0); for (const x of m.houses) mix(x.hp); for (const p of m.ponds) mix(p.heat || 0); for (const r of m.rocks) mix(r.dmg || 0); let w = 0; for (const t of m.trees) if (t.dmg) w += t.dmg; for (const x of m.walls) if (x.dmg) w += x.dmg; mix(w); } // destroyed ground, boiling ponds, chipped boulders, trees and walls worn down
   return h >>> 0;
 }
 
@@ -201,6 +258,6 @@ function cut(text, max) {
 // Fingerprint of this file and the simulation: players on different versions cannot play together.
 const VERSION = (() => { const src = String(lanefrontLockstep); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return S.FINGERPRINT + '.' + (h >>> 0).toString(36); })();
 
-const api = { exec, seatOf, ORDERS, HOST_ONLY, snapshot, restore, hash, WIRE_MAX, wireSize, cut, VERSION };
+const api = { exec, seatOf, ORDERS, HOST_ONLY, pauseTick, voters, canResume, ASK_S, ASK_AGAIN, PAUSE_S, snapshot, restore, hash, WIRE_MAX, wireSize, cut, VERSION };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lockstep = api;
 })(typeof window !== 'undefined' ? window : globalThis);

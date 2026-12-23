@@ -1,12 +1,13 @@
 // Lanefront "next" renderer: the battlefield's ground and everything neutral on it.
 // Reads the sim's map (s.map, made by terrain.js) and never changes it. Draws:
-//   - the ground: a heightfield over the lane (hills, mountains, pond basins, the island map's sea) painted with meadow, dirt
-//     roads, crop fields, village yards, forest floor and each side's base plaza in the look of its Age; past the lane, rolling
+//   - the ground: a heightfield over the lane (swells, hills, pond basins, the rock mountains' stony feet: mountains.js draws them, the island map's sea) painted with meadow,
+//     crop fields, village yards, forest floor and each side's base plaza in the look of its Age; past the lane, rolling
 //     wooded hills to the horizon,
 //   - water, trees, houses, field walls, boulders, crags, ruins, crops and yard props, all low-poly and instanced,
 //   - what the battle does to them: craters dented into the ground and scorched, trees blown down, crushed or burnt, houses
 //     shot to pieces in stages and collapsing into rubble, burning, walls knocked down; ponds that boil away under the shelling
-//     (the water sinks and shrinks, steam rises, the bed it leaves dries to cracked mud), boulders cracked into rubble.
+//     (the water sinks and shrinks, steam rises, the bed it leaves dries to cracked mud), boulders cracked into rubble; yard props,
+//     hedgerows, ruins and what grows on the mountains smashed (wreckables.js).
 // The sim's world x/y maps to three.js x/z (x - W/2, y - MID), 1 sim pixel = 1 unit, heights x VH.
 import * as THREE from 'three/webgpu';
 import { texture, attribute, vec3, mix, positionWorld, uv, step, smoothstep } from 'three/tsl';
@@ -17,14 +18,18 @@ import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cr
 import { Kit, P, F as KF, col, rng, shade } from './kit.js';
 import { BLD, natModel, bldGeometry, bldMaterial, natMaterial, snowMaterial } from './blds.js';
 import { BIO, loadBio, bioModel, bioGeometry, bioMaterial } from './biomes.js';
+import { createMountains, MV } from './mountains.js';
+import { createWreckables, KINDS, kindOf, blastK } from './wreckables.js';
 import FNL from '../vendor/FastNoiseLite.js'; // FastNoise Lite (MIT, Jordan Peck): the ground's patches, relief, crags and far hills
 
-const VH = 1.3, WATER = -1.2, WADE = 3.4, MARGIN = 130, GD = 6, PX = 1;
+// HV: the rolling maps' land (terrain.js map.roll) is drawn a little taller, so its swells and hills read from high above
+const VH = 1.3, HV = 2.3, WATER = -1.2, WADE = 3.4, MARGIN = 130, GD = 6, PX = 1;
 const BURN_T = 7, HOUSE_BURN = 16;
 const sstep = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 // a pond's bed, from its rim (q 1: 0) to its middle (q 0: 1): steep near the shore, then still sinking a little to the middle,
 // so the water a boiling pond has left always stands in a bowl (its sheet meets the bed all round)
 const bedK = q => q >= 1 ? 0 : 0.82 * sstep((1 - q) / 0.42) + 0.18 * (1 - q * q);
+const LOST = new WeakSet(); // the map's trees of which nothing is left (scorchTrees)
 const DRAIN_T = 2.6; // seconds the water takes to sink to its next step
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -61,7 +66,7 @@ const PLAZA = {
 };
 
 // a battle with no terrain (the counter sandbox): open meadow
-function emptyMap() { return { hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], roads: [], x0: 540, x1: 1860, seed: 1, ver: 0, empty: true }; }
+function emptyMap() { return { hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], x0: 540, x1: 1860, seed: 1, ver: 0, empty: true }; }
 
 export function createWorld(st, ctx) {
   const { scene } = st, S = ctx.S, TR = ctx.TR;
@@ -69,7 +74,7 @@ export function createWorld(st, ctx) {
   const noise = noiseTexture(), detail = detailTexture();
   const still = rigMaterial({}), sway = still; // trees sway through their rig codes; one material does all of it
   const pools = new Pools(grp, still);
-  const W = { map: null, game: null, HG: null, UG: null, WL: null, gnx: 0, gny: 0, ver: -1, decorK: -1, marks: [], ages: [0, 0], paintAt: 0, paintDirty: false };
+  const W = { map: null, game: null, HG: null, UG: null, WL: null, MG: null, CG: null, gnx: 0, gny: 0, ver: -1, decorK: -1, marks: [], ages: [0, 0], paintAt: 0, paintDirty: false };
   let GHt = 836, ground = null, outer = null, water = [], paintCv = null, paintTex = null, groundMat = null, dentBox = null, dentAt = 0, clock = 0, simT = 0, craters = 0;
   let ponds = [], snags = [], snagAt = 0, clods = [], clodPool = null, clodDirty = false, crops = [], cropsOf = null, cropPools = {}, cropDirty = false, rockP = null, cover = [], coverPools = {}, coverDirty = false, trees = [], treeActive = true, houses = [], wallsMesh = null, wallBroken = '', staticPool = null, decorPools = null, cragN = 0;
 
@@ -101,7 +106,7 @@ export function createWorld(st, ctx) {
     let k = sstep(bx / 90);
     for (const f of map.farms) { const c = Math.cos(f.rot), sn = Math.sin(f.rot), dx = x - f.x, dy = y - f.y, d = Math.max(Math.abs(dx * c + dy * sn) - f.w / 2, Math.abs(-dx * sn + dy * c) - f.d / 2); if (d < 14) k *= sstep(d / 14); }
     for (const m of map.mtns || []) { if (x < m.bx0 || x > m.bx1 || y < m.by0 || y > m.by1) continue; const q = TR.mtnQ(m, x, y); if (q < TR.MTN_SKIRT) k *= sstep((q - 1) / (TR.MTN_SKIRT - 1)); }
-    return k > 0.001 ? k * 1.8 * NZ.relief.GetNoise(x, y) : 0;
+    return k > 0.001 ? k * (map.roll ? 0.8 + 2.2 * sstep(TR.landAtH(map, x, y) / 7) : 1.8) * NZ.relief.GetNoise(x, y) : 0; // (rolling maps: the uplands are rough, the low ground by the water lies flat)
   }
 
   // how thick the wild flowers grow (0..1): in the flower patches, thinning out over the lane's edge
@@ -112,7 +117,9 @@ export function createWorld(st, ctx) {
 
   // ---------------------------------------------------------------- heights
   const X = x => x - S.W / 2, Z = y => y - S.MID;
-  function hillH(map, x, y) {
+  const landK = map => map.roll ? HV : VH;
+  function hillH(map, x, y) { // the land without its water; of the steep mountains only the stony foot (the rock stands on it: mountains.js)
+    if (map.roll) return TR.landAtH(map, x, y) * HV + mtnH(map, x, y);
     let h = 0;
     for (const k of map.hills) { const dx = x - k.x, dy = y - k.y; if (Math.abs(dx) < k.r && Math.abs(dy) < k.r) { const t = Math.hypot(dx, dy) / k.r; if (t < 1) h += k.h * (0.5 + 0.5 * Math.cos(Math.PI * t)); } }
     return h * VH + mtnH(map, x, y);
@@ -135,6 +142,7 @@ export function createWorld(st, ctx) {
     for (const m of map.mtns) {
       if (x < m.bx0 || x > m.bx1 || y < m.by0 || y > m.by1) continue;
       const q = TR.mtnQ(m, x, y); if (q >= TR.MTN_SKIRT) continue;
+      if (m.steep) { h += m.h * TR.mtnProf(Math.max(1, q)) * HV / VH; continue; }
       let v = TR.mtnProf(q);
       if (q < 1) v += sstep((1 - q) / 0.3) * (crag(x + m.id * 211, y - m.id * 97) - 0.5) * 0.42;
       h += m.h * v;
@@ -170,14 +178,39 @@ export function createWorld(st, ctx) {
       if (sea && Math.abs(y - sea.y) < span) { const d = TR.seaDepth(sea, x, y); if (d !== 0) { h -= d * VH; if (h < WATER - 0.02) WL[k] = WATER; } }
       HG[k] = h; UG[k] = WL[k] === WL[k] ? Math.max(h, WL[k] - WADE) : h;
     }
+    buildTops(map);
+  }
+  // how far the steep mountains' rock stands above the ground (MG, 0 off them), and the ceiling aircraft keep above (CG, a
+  // coarse grid: the highest land and rock within a few strides, smoothed, so they rise and sink gently over a mountain)
+  const CD = 24, stackH = (m, p) => m.h * p.k * MV;
+  function buildTops(map) {
+    const n = W.gnx + 1, MG = W.MG = new Float32Array(W.HG.length), HG = W.HG;
+    for (const m of map.mtns || []) if (m.steep) for (const p of m.parts) {
+      const R = Math.max(p.rx, p.ry) * 1.21, H = stackH(m, p), gc = sampleG(HG, p.x, p.y);
+      for (let j = Math.max(0, Math.floor((p.y - R + MARGIN) / GD)); j <= Math.min(W.gny, (p.y + R + MARGIN) / GD); j++) for (let i = Math.max(0, Math.floor((p.x - R) / GD)); i <= Math.min(W.gnx, (p.x + R) / GD); i++) {
+        const q = TR.blobQ(p, i * GD, j * GD - MARGIN); if (q >= 0.97) continue;
+        const k = j * n + i; MG[k] = Math.max(MG[k], gc + H * (1 - 0.9 * sstep((q - 0.76) / 0.24)) - HG[k]);
+      }
+    }
+    const cx = W.cnx = Math.ceil(S.W / CD) + 1, cy = W.cny = Math.ceil(GHt / CD) + 1; let G = new Float32Array(cx * cy);
+    for (let j = 0; j <= W.gny; j++) for (let i = 0; i <= W.gnx; i++) { const c = Math.min(cy - 1, Math.round(j * GD / CD)) * cx + Math.min(cx - 1, Math.round(i * GD / CD)), v = HG[j * n + i] + MG[j * n + i]; if (v > G[c]) G[c] = v; }
+    const pass = (r, f) => { for (const [dx, dy] of [[1, 0], [0, 1]]) { const O = new Float32Array(cx * cy); for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) { let v = 0; for (let o = -r; o <= r; o++) v = f(v, G[clamp(j + o * dy, 0, cy - 1) * cx + clamp(i + o * dx, 0, cx - 1)], r); O[j * cx + i] = v; } G = O; } };
+    pass(4, Math.max); for (let t = 0; t < 2; t++) pass(2, (a, b, r) => a + b / (2 * r + 1)); // (widened by as much as the two smoothings reach: never below the rock)
+    W.CG = G;
+  }
+  function ceil(x, y) {
+    const G = W.CG; if (!G) return 0;
+    const fx = clamp(x / CD, 0, W.cnx - 1.001), fy = clamp((y + MARGIN) / CD, 0, W.cny - 1.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * W.cnx + i, n = W.cnx;
+    return (G[k] * (1 - tx) + G[k + 1] * tx) * (1 - ty) + (G[k + n] * (1 - tx) + G[k + n + 1] * tx) * ty;
   }
   function sampleG(G, x, y) {
     if (!G) return 0;
     const fx = clamp(x / GD, 0, W.gnx - 0.001), fy = clamp((y + MARGIN) / GD, 0, W.gny - 0.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, n = W.gnx + 1, k = j * n + i;
     return (G[k] * (1 - tx) + G[k + 1] * tx) * (1 - ty) + (G[k + n] * (1 - tx) + G[k + n + 1] * tx) * ty;
   }
-  const hS = (x, y) => sampleG(W.HG, x, y), hU = (x, y) => sampleG(W.UG, x, y);
-  const grad = (x, y) => [(hS(x + 3, y) - hS(x - 3, y)) / 6, (hS(x, y + 3) - hS(x, y - 3)) / 6];
+  // hG: the ground's surface, hS: with the rock of the mountains on it (what a shell, smoke or lightning meets), hU: where units stand
+  const hG = (x, y) => sampleG(W.HG, x, y), hS = (x, y) => sampleG(W.HG, x, y) + sampleG(W.MG, x, y), hU = (x, y) => sampleG(W.UG, x, y);
+  const grad = (x, y) => [(hG(x + 3, y) - hG(x - 3, y)) / 6, (hG(x, y + 3) - hG(x, y - 3)) / 6];
   // the far hills past the lane: 0 at the lane's ground edge, rising and rolling outward
   function farH(map, x, y) {
     const dx = x < 0 ? -x : x > S.W ? x - S.W : 0, dy = y < -MARGIN ? -MARGIN - y : y > S.H + MARGIN ? y - S.H - MARGIN : 0, d = Math.hypot(dx, dy);
@@ -185,6 +218,7 @@ export function createWorld(st, ctx) {
     let h;
     if (NZ) { const n = NZ.far.GetNoise(x, y), r = 0.5 + 0.5 * NZ.farR.GetNoise(x, y); h = k * (16 + n * 26 + r * r * 34 * sstep((d - 250) / 700) + Math.min(70, d * 0.05)); } // rolling hills, ridgelines further out
     else { const n = Math.sin(x * 0.0041 + 1.3) * Math.cos(y * 0.0053 - 0.7) + 0.6 * Math.sin(x * 0.0093 + y * 0.0071 + 2.1) + 0.35 * Math.sin(x * 0.019 - y * 0.017); h = k * (18 + n * 22 + Math.min(70, d * 0.05)); }
+    if (map.roll && d < 520) h += TR.landAtH(map, clamp(x, 0, S.W), y) * HV * (1 - sstep((d - 60) / 460)); // (the lane's swells run on past its edge)
     if (map.sea) { const cx = clamp(x, 1, S.W - 1); const span = seaReach(map.sea); if (Math.abs(y - map.sea.y) < span) h -= TR.seaDepth(map.sea, cx, y) * VH * (1 - k); }
     return h;
   }
@@ -249,6 +283,7 @@ export function createWorld(st, ctx) {
     dwarf: { pine: ['tree-snowpine', 'tree-snowfirs', 'tree-snowspruce'], leaf: ['tree-snowbirch', 'tree-snowyoung', 'tree-snowpine'], old: ['tree-snowspruce', 'tree-snowbirch'] } };
   const BIO_ROCK = { orc: ['rock-cracked', 'rock-fangs'], elf: ['rock-mossy', 'rock-mossy', 'all:rock-ledge'], dwarf: ['rock-snowboulder', 'rock-ice', 'rock-snowboulder'], human: ['all:rock-boulder', 'all:rock-boulders', 'all:rock-ledge'] }; // ('all:' the models every land shares)
   const BIO_CRAG = { orc: ['rock-spire', 'rock-fangs', 'rock-cracked'], dwarf: ['rock-snowcrag', 'rock-snowboulder', 'rock-snowcrag'], elf: ['all:rock-cliff', 'all:rock-ledge', 'all:rock-peak'], human: ['all:rock-cliff', 'all:rock-peak', 'all:rock-ledge'] };
+  const BIO_FOOT = { ...BIO_ROCK, orc: ['rock-cracked'] }; // (lying at a mountain's foot)
   const BIO_HOUSE = { cottage: 'house-cottage', farmhouse: 'house-hall', barn: 'house-barn', townhouse: 'house-tower' };
   const BIO_COVER = { orc: [0.55, ['grass-dry', 'bush-thorn', 'grass-dry']], elf: [0.3, ['fern', 'bush-flower']] }; // [share of patches, plants]
   const BIO_YARD = { orc: ['totem', 'all:crates', 'totem', 'all:barrels'], elf: ['log-mossy', 'all:beehives', 'all:barrow', 'all:table'], dwarf: ['sledge', 'brazier', 'all:woodshed', 'all:barrels'], human: ['haycart', 'stook', 'vines', 'all:woodshed', 'all:barrow', 'all:table', 'all:trough', 'all:sacks', 'all:beehives', 'all:handcart'] };
@@ -279,7 +314,7 @@ export function createWorld(st, ctx) {
       if (L > 0.28) c = mixA(c, C.straw, clamp((L - 0.28) * 1.6, 0, 0.55));
       if (F < -0.3) c = mixA(c, C.lush, (-0.3 - F) * 0.45); else if (F > 0.45) c = mixA(c, C.bloom, (F - 0.45) * 0.45); // tufts
       if (cv > lk.scorch) c = mixA(c, C.scorch, 0.5 * rim * dk); else if (cv > 0.66) c = mixA(c, C.clover, 0.5 * rim); else if (cv < lk.earth) c = mixA(c, C.earth, (lk.earth > -0.8 ? 0.6 : 0.45) * rim * dk * clamp(0.6 + M, 0, 1)); else if (cv > 0.22 && cv < 0.4) c = mixA(c, C.bloom, 0.4 * rim);
-      if (h > 8) c = mixA(c, C.dry, clamp((h - 8) / (far ? 90 : 30), 0, far ? 0.25 : 0.4) * (0.7 + 0.3 * M)); // hilltops are drier
+      if (h > 8) c = mixA(c, C.dry, clamp((h - 8) / (far ? 90 : map.roll ? 60 : 30), 0, far ? 0.25 : 0.4) * (0.7 + 0.3 * M)); // hilltops are drier
       if (lk.snowGround) { // snowed in: drifts over most of it, the grass showing through in the hollows and on the windswept patches
         const sc = 0.72 + 0.62 * L + 0.34 * M + 0.12 * F + Math.max(0, h - 4) * 0.03;
         c = mixA(c, mixA(C.snowS, C.snow, clamp(0.55 + M * 1.4 + F * 0.6, 0, 1)), sstep((sc - 0.38) / 0.28) * 0.94);
@@ -294,6 +329,7 @@ export function createWorld(st, ctx) {
       if (x < m.bx0 || x > m.bx1 || y < m.by0 || y > m.by1) continue;
       const q = TR.mtnQ(m, x, y); if (q >= TR.MTN_SKIRT) continue;
       const r = q < 1 ? 1 : 0.85 * sstep((TR.MTN_SKIRT - q) / (TR.MTN_SKIRT - 1) * 1.15 - 0.15);
+      if (m.steep) { const v = NZ ? NZ.mottle.GetNoise(x * 1.7, y * 1.7) : 0; c = mixA(c, mixA(C.foot || C.scree, C.scree, clamp(0.35 + v, 0, 1)), sstep((TR.MTN_SKIRT + v * 0.22 - q) / 0.3) * 0.9); continue; } // sand and scree at the rock's foot
       // up: how high on this mountain itself (the ground's height counts the hill it may stand on, which made whole mountains snowy)
       const cr = NZ ? crag(x + m.id * 211, y - m.id * 97) : 0.5, sn = NZ ? NZ.mottle.GetNoise(x * 1.7, y * 1.7) : 0;
       const up = NZ ? clamp(TR.mtnProf(q) + (q < 1 ? sstep((1 - q) / 0.3) * (cr - 0.5) * 0.42 : 0), 0, 1) : clamp(h / (m.h * VH), 0, 1);
@@ -340,19 +376,29 @@ export function createWorld(st, ctx) {
     g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals(); g.computeBoundingSphere();
     return g;
   }
+  // The lie of the land in its colour, so swells and hills read from high above in the storm's soft light: the sides turned to the
+  // sun a little brighter, the lee sides darker, hollows damp and green, brows dry, bare earth where a slope is steep.
+  function lieShade(map, c, x, y, h) {
+    const s = 24, a = hG(x - s, y), b = hG(x + s, y), d = hG(x, y - s), e = hG(x, y + s), gx = (b - a) / (2 * s), gy = (e - d) / (2 * s), dip = (a + b + d + e) / 4 - h, sl = Math.hypot(gx, gy);
+    const w = landW(map, x, y), P = w ? PAL[w[0][0]] : C;
+    if (dip > 0.4) c = mixA(c, landMix(map, x, y, 'lush'), clamp((dip - 0.4) * 0.12, 0, 0.3)); else if (dip < -0.4) c = mixA(c, landMix(map, x, y, 'straw'), clamp((-dip - 0.4) * 0.1, 0, 0.3));
+    if (sl > 0.36) c = mixA(c, P.earth, sstep((sl - 0.36) / 0.32) * 0.5);
+    const k = 1 + clamp((gx * 0.62 - gy * 0.48) * 0.9, -0.28, 0.24) + clamp(-dip * 0.03, -0.13, 0.1);
+    return [c[0] * k, c[1] * k, c[2] * k];
+  }
   function buildGround(map) {
     for (const m of [ground, outer]) if (m) { grp.remove(m); m.geometry.dispose(); }
     const xs = [], ys = [];
     for (let i = 0; i <= W.gnx; i++) xs.push(i * GD);
     for (let j = 0; j <= W.gny; j++) ys.push(j * GD - MARGIN);
     const n = W.gnx + 1;
-    ground = new THREE.Mesh(makeGrid(xs, ys, (x, y, i, j) => W.HG[j * n + i], (x, y, h, i, j) => groundColor(map, x, y, h, W.WL[j * n + i] === W.WL[j * n + i])), groundMat);
+    ground = new THREE.Mesh(makeGrid(xs, ys, (x, y, i, j) => W.HG[j * n + i], (x, y, h, i, j) => { const wet = W.WL[j * n + i] === W.WL[j * n + i], c = groundColor(map, x, y, h, wet); return wet || !map.roll ? c : lieShade(map, c, x, y, h); }), groundMat);
     ground.receiveShadow = true; grp.add(ground);
     // the far ground: coarse, from 2200 past each end and 1500 past each side; inside the lane it tucks under the near ground,
     // deep under it away from the lane's edge (its 60 px triangles would poke up through a pond's bed or a deep crater)
     const ox = [], oy = [], step = 60;
-    for (let x = -2200; x <= S.W + 2200; x += step) ox.push(x);
-    for (let y = -MARGIN - 1500; y <= S.H + MARGIN + 1500; y += step) oy.push(y);
+    for (let x = -2200; x <= S.W + 2200; x += map.roll && x >= -240 && x < S.W + 240 ? step / 2 : step) ox.push(x);
+    for (let y = -MARGIN - 1500; y <= S.H + MARGIN + 1500; y += map.roll && ((y >= -MARGIN - 240 && y < -MARGIN) || (y >= S.H + MARGIN && y < S.H + MARGIN + 240)) ? step / 2 : step) oy.push(y); // (finer beside the lane, where its swells run on)
     for (const v of [0, S.W]) if (!ox.includes(v)) ox.push(v);
     for (const v of [-MARGIN, S.H + MARGIN]) if (!oy.includes(v)) oy.push(v);
     ox.sort((a, b) => a - b); oy.sort((a, b) => a - b);
@@ -412,11 +458,12 @@ export function createWorld(st, ctx) {
     dentBox = null; dentAt = clock; treeActive = true;
     if (coverDirty) drawCover();
     if (clods.length) drawClods(); // (they sit on the ground as dug now)
+    return true;
   }
 
-  // ---------------------------------------------------------------- the paint: roads, fields, yards, plazas, scorch
+  // ---------------------------------------------------------------- the paint: fields, yards, plazas, scorch
   // the painted ground's colours per land: trodden ground (rgb), forest floor [lone wood, wood, litter a, litter b], pond shore
-  // rings [outer .. inner], road [verge, track, ruts]
+  // rings [outer .. inner]
   const TRODDEN = { human: '146,124,86', elf: '128,120,82', dwarf: '178,176,168', orc: '150,112,74' };
   const FLOOR = { human: ['rgba(52,70,30,0.35)', 'rgba(64,74,34,0.55)', 'rgba(130,88,40,0.45)', 'rgba(40,52,24,0.45)'],
     elf: ['rgba(44,78,34,0.4)', 'rgba(46,82,36,0.6)', 'rgba(150,120,50,0.45)', 'rgba(34,60,28,0.45)'],
@@ -426,17 +473,6 @@ export function createWorld(st, ctx) {
     elf: ['rgba(120,134,84,0.4)', 'rgba(172,164,116,0.85)', 'rgba(96,106,66,0.9)', 'rgba(46,78,60,0.9)'],
     dwarf: ['rgba(222,230,236,0.5)', 'rgba(238,243,246,0.92)', 'rgba(178,198,210,0.9)', 'rgba(66,88,104,0.9)'],
     orc: ['rgba(112,96,66,0.45)', 'rgba(118,102,72,0.88)', 'rgba(66,56,40,0.92)', 'rgba(52,54,34,0.9)'] };
-  const ROAD = { human: ['rgba(112,94,60,0.4)', 'rgba(156,128,86,0.92)', 'rgba(178,152,106,0.5)'], elf: ['rgba(100,98,64,0.4)', 'rgba(150,134,94,0.9)', 'rgba(176,162,120,0.5)'],
-    dwarf: ['rgba(124,120,114,0.35)', 'rgba(152,146,138,0.9)', 'rgba(198,198,194,0.5)'], orc: ['rgba(122,90,58,0.4)', 'rgba(162,122,82,0.92)', 'rgba(186,150,106,0.5)'] };
-  function landRuns(map, pts) { // a road's points split into runs, each in one land (each run shares its end point with the next)
-    if (!map.lands) return [['human', pts]];
-    const out = []; let cur = null;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)], lr = landOf(map, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-      if (!cur || cur[0] !== lr) { if (cur) cur[1].push(a); cur = [lr, [a]]; out.push(cur); } else cur[1].push(a);
-    }
-    return out.filter(r => r[1].length > 1);
-  }
   function paint(map) {
     const w = Math.round(S.W * PX), h = Math.round(GHt * PX);
     const c = paintCv || (paintCv = document.createElement('canvas'));
@@ -486,14 +522,6 @@ export function createWorld(st, ctx) {
       t.fillStyle = cr[0]; t.fillRect(-f.w / 2 * PX, -f.d / 2 * PX, f.w * PX, f.d * PX);
       t.fillStyle = cr[1]; for (let y = -f.d / 2 + 3; y < f.d / 2 - 2; y += 5) t.fillRect((-f.w / 2 + 2) * PX, y * PX, (f.w - 4) * PX, cr[2] * PX);
       t.restore();
-    }
-    // dirt roads
-    t.lineJoin = t.lineCap = 'round';
-    for (const rd of map.roads) for (const [lr, pts] of landRuns(map, rd.pts)) { // (a slushy track in the snow, a dusty one in the badlands)
-      const rc = ROAD[lr];
-      t.filter = 'blur(3px)'; path(pts); t.strokeStyle = rc[0]; t.lineWidth = (rd.w + 12) * PX; t.stroke(); t.filter = 'none';
-      path(pts); t.strokeStyle = rc[1]; t.lineWidth = rd.w * 0.8 * PX; t.stroke();
-      path(pts); t.strokeStyle = rc[2]; t.lineWidth = rd.w * 0.3 * PX; t.stroke();
     }
     // village yards
     t.filter = 'blur(6px)';
@@ -693,13 +721,20 @@ export function createWorld(st, ctx) {
   // ---------------------------------------------------------------- what grows and floats in a pond: reeds and water lilies in the
   // Humans' farm ponds and the Elves' pools (boiled away once the water has sunk a step), ice floes on the dwarves' lakes (gone once
   // a blast heats the water), dead reeds round the orcs' bogs
-  let pondDecoSig = '';
-  const pondDeco = {};
+  let pondDecoSig = '', pondHitN = 0, pondHitAt = 0;
+  const pondDeco = {}, POND_HITS = new WeakMap(); // (the blasts a map's reeds, lilies and floes have taken; kept if the view starts again)
+  // a blast tears up the reeds and lilies it reaches and breaks the ice floes (the pond itself boils away with the shelling: below)
+  function hitPondDeco(x, y, r, dmg) {
+    const map = W.map; if (dmg < 60 || !map.ponds.some(p => Math.abs(p.x - x) < p.rx * 1.6 + r && Math.abs(p.y - y) < Math.max(p.rx, p.ry) * 1.6 + r)) return;
+    let h = POND_HITS.get(map); if (!h) POND_HITS.set(map, h = []);
+    if (!h.some(q => Math.hypot(q[0] - x, q[1] - y) + r * 0.8 <= q[2])) { h.push([x, y, r * 0.8]); pondHitN++; } // (not one inside an earlier, wider one)
+  }
   function drawPondDeco() {
     const map = W.map; if (!map) return;
-    const sig = (BIO.ready ? 'b' : '-') + ponds.map(pv => (pv.p.dry ? 'd' : (pv.p.stage ?? 4)) + (pv.t < 1 ? 'm' : '')).join('');
-    if (sig === pondDecoSig) return; pondDecoSig = sig;
-    const lay = (k, make, x, y, h, yaw, sc) => { let p = pondDeco[k]; if (!p) { p = make(); if (!p) return; pondDeco[k] = p; p.on = 0; } if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
+    const sig = (BIO.ready ? 'b' : '-') + ponds.map(pv => (pv.p.dry ? 'd' : (pv.p.stage ?? 4)) + (pv.t < 1 ? 'm' : '')).join('') + pondHitN;
+    if (sig === pondDecoSig || (pondDecoSig && clock < pondHitAt)) return; pondDecoSig = sig; pondHitAt = clock + 0.2;
+    const hits = POND_HITS.get(map) || [], hit = (x, y) => hits.some(q => Math.hypot(q[0] - x, q[1] - y) < q[2]);
+    const lay = (k, make, x, y, h, yaw, sc) => { if (hits.length && hit(x, y)) return; let p = pondDeco[k]; if (!p) { p = make(); if (!p) return; pondDeco[k] = p; p.on = 0; } if (!p.on) { p.begin(); p.on = 1; } p.put(X(x), h, Z(y), yaw, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); };
     const put = (k, x, y, h, yaw, sc) => lay(k, () => { const m = bioModel(k); return m && new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 64, shadow: false }); }, x, y, h, yaw, sc);
     const grow = (kind, v, x, y, h, yaw, sc) => lay(kind + v, () => new Pool(grp, pondPlantGeometry(kind, v), still, { cap: 48, shadow: kind === 'reeds' }), x, y, h, yaw, sc);
     for (const p of Object.values(pondDeco)) { p.begin(); p.on = 1; }
@@ -863,6 +898,7 @@ export function createWorld(st, ctx) {
     for (const k in P_) P_[k].begin(); stump.begin();
     snags = [];
     for (const tv of trees) {
+      if (LOST.has(tv.t)) continue;
       const t = tv.t, x = X(t.x), z = Z(t.y), y = hS(t.x, t.y) - 0.4, pk = (nat && tv.bio && P_[tv.bio]) ? tv.bio : (nat && tv.m && P_[tv.m]) ? tv.m : t.kind + tv.v, tn = nat ? tv.tint : TINT1, sn = nat ? tv.snow : 0, md = nat ? tv.mode : 0;
       if (t.alive) {
         let ch = tv.sc || 0; if (t.fire != null) { ch = Math.max(ch, Math.min(0.8, (now - t.fire) / BURN_T)); active = true; }
@@ -899,7 +935,10 @@ export function createWorld(st, ctx) {
         const tv = trees[id]; if (!tv) continue; const t = tv.t, d = Math.hypot(t.x - e.x, t.y - e.y); if (d > R) continue;
         const f = 1 - d / R;
         if (t.alive) { tv.sc = Math.min(0.62, Math.max(tv.sc || 0, (e.burn ? 0.4 : 0.18) + 0.4 * k * f)); treeActive = true; }
-        else if (t.how === 'burn' && !tv.top && d < r * 1.3 + 4 && Math.random() < 0.75) topple(tv, Math.atan2(t.y - e.y, t.x - e.x));
+        else if (t.how === 'burn' && !tv.top) { if (d < r * 1.1 + 2 || (d < r * 1.6 + 4 && Math.random() < 0.75)) topple(tv, Math.atan2(t.y - e.y, t.x - e.x)); }
+        else if (e.dmg >= 250 && d < r + 3 && !LOST.has(t)) { // a fallen trunk (and its stump) where a crater opens is blown to splinters
+          LOST.add(t); treeActive = true; if (ctx.fx && seen(t.x, t.y)) ctx.fx.chunks(X(t.x), hS(t.x, t.y) + 3, Z(t.y), 5, 24, t.how === 'burn' ? ['#2a2420', '#3a302a'] : ['#5c4231', '#7a5b42', '#c9a46e'], { size: 0.9, life: 1.5 });
+        }
       }
     }
   }
@@ -907,20 +946,22 @@ export function createWorld(st, ctx) {
     if (!ctx.fx || !dt) return;
     for (const tv of trees) {
       const t = tv.t;
-      if (!t.alive) { if (t.how === 'burn' && simT - (t.downT || 0) < 25 && Math.random() < dt * 0.8 && seen(t.x, t.y)) ctx.fx.smoke(X(t.x) + rnd(-1, 1), hS(t.x, t.y) + (tv.top ? 2 : 9 * t.s), Z(t.y) + rnd(-1, 1), 0.7, 0.3); continue; }
+      if (!t.alive) { if (t.how === 'burn' && !LOST.has(t) && simT - (t.downT || 0) < 25 && Math.random() < dt * 0.8 && seen(t.x, t.y)) ctx.fx.smoke(X(t.x) + rnd(-1, 1), hS(t.x, t.y) + (tv.top ? 2 : 9 * t.s), Z(t.y) + rnd(-1, 1), 0.7, 0.3); continue; }
       if (t.fire == null || !seen(t.x, t.y)) continue;
       const y = hS(t.x, t.y) + 12 * t.s; ctx.fx.fire(X(t.x) + rnd(-3, 3), y + rnd(-3, 4), Z(t.y) + rnd(-3, 3), dt * 10, 1.1); if (Math.random() < dt * 3) ctx.fx.smoke(X(t.x), y + 8, Z(t.y), 1.2, 0.5);
     }
   }
 
   // ---------------------------------------------------------------- houses
+  // where a house's rubble lies: on the ground as it is dug now (its corners and its middle)
+  const heapY = h => { const c = Math.cos(h.rot) * 0.42, s = Math.sin(h.rot) * 0.42; let y = hS(h.x, h.y); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) y += hS(h.x + a * h.w * c - b * h.d * s, h.y + a * h.w * s + b * h.d * c); return y / 5; };
   function buildHouses(map) {
     for (const hv of houses) for (const p of Object.values(hv.pools)) p.dispose();
     houses = map.houses.map(h => {
       const c = Math.cos(h.rot), s = Math.sin(h.rot); let lo = Infinity, hi = -Infinity;
       for (const [lx, ly] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) { const y = hS(h.x + lx * h.w / 2 * c - ly * h.d / 2 * s, h.y + lx * h.w / 2 * s + ly * h.d / 2 * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
       const land = landOf(map, h.x, h.y), bio = land !== 'human' && bioOf(land, [BIO_HOUSE[h.style] || 'house-cottage'], 0); // (a race's own house carries its own snow)
-      return { h, y: hi, fd: hi - lo + 1.5, pools: {}, models: {}, stage: -1, roofOff: 0, fall: null, hp: h.hp, hitT: 0, land, snow: land === 'dwarf' && !bio ? 0.9 : 0 };
+      return { h, y: h.alive ? hi : heapY(h), fd: hi - lo + 1.5, pools: {}, models: {}, stage: -1, roofOff: 0, fall: null, hp: h.hp, hitT: 0, land, snow: land === 'dwarf' && !bio ? 0.9 : 0 };
     });
   }
   // a village house as the RTS pack's house of its style (blds.js nat:house0..), stretched a little to the house's footprint,
@@ -935,8 +976,9 @@ export function createWorld(st, ctx) {
     const mdl = natModel(st[0]); return mdl && mdl.d.split != null ? { mdl, tgt: st[1] } : null;
   }
   // the plinth: courses of cut stone round a mortar core, the top course wide enough to show as flagstones round the walls
+  // (the core goes on down: a crater beside the house bares its footing, not the air under it)
   function stonePlinth(kp, w, h, d, y, c) {
-    const n = Math.max(1, Math.round(h / 2.1)), rh = h / n, out = 0.3; kp.box(w, h - 0.12, d, 0, y, 0, shade(c, 0.6));
+    const n = Math.max(1, Math.round(h / 2.1)), rh = h / n, out = 0.3, deep = 9; kp.box(w, h - 0.12 + deep, d, 0, y - deep, 0, shade(c, 0.6));
     for (let r = 0; r < n; r++) for (const [L, D, ry] of [[w, d, 0], [w, d, Math.PI], [d, w, Math.PI / 2], [d, w, -Math.PI / 2]]) {
       const m = Math.max(2, Math.round(L / 4)), bw = L / m, deep = r === n - 1 ? 2.6 : 0.8, off = r % 2 ? 0.5 : 0;
       for (let i = -off; i < m; i++) {
@@ -963,7 +1005,7 @@ export function createWorld(st, ctx) {
         hv.pools[key] = new Pool(grp, geo, hm.bio ? bioMaterial(hm.mdl) : hv.snow ? snowMaterial(hm.mdl) : bldMaterial(hm.mdl), { cap: 1 }); // (snow on the roofs in the dwarves' highlands)
         return hv.pools[key];
       }
-      if (!hv.models[k]) hv.models[k] = houseGeometry(hv.h, k, hv.fd);
+      if (!hv.models[k]) hv.models[k] = houseGeometry(hv.h, k, hv.fd, k === 3 && bioOf(hv.land, [BIO_HOUSE[hv.h.style] || 'house-cottage'], 0) ? hv.land : null);
       const geo = part === 'r' ? hv.models[k].roof : hv.models[k].geo; if (!geo) return null;
       hv.pools[key] = new Pool(grp, geo, still, { cap: 1 });
     }
@@ -976,12 +1018,13 @@ export function createWorld(st, ctx) {
     for (const hv of houses) {
       const h = hv.h, k = stageOf(h);
       if (k !== hv.stage) {
-        if (hv.stage >= 0 && k > hv.stage) { if (k === 3) hv.fall = { k: hv.stage, t: 0, tilt: rnd(-0.1, 0.1) }; burst(hv, k === 3 ? 1.6 : 0.6); }
+        if (hv.stage >= 0 && k > hv.stage) { if (k === 3) { hv.fall = { k: hv.stage, t: 0, tilt: rnd(-0.1, 0.1) }; wreck(h.x, h.y, Math.hypot(h.w, h.d) / 2 + 12, 280, !!h.burnt, seen(h.x, h.y)); } burst(hv, k === 3 ? 1.6 : 0.6); } // (its walls come down on what stands beside it)
         hv.stage = k;
       }
       for (const p of Object.values(hv.pools)) p.begin();
       const burnt = !!h.burnt || (!h.alive && hv.burnt), ch = burnt ? 0.82 : h.fire != null ? Math.min(0.6, (simT - h.fire) / HOUSE_BURN * 0.8) : 0;
       if (h.burnt) hv.burnt = true;
+      if (k === 3 && dt) hv.y += (heapY(h) - hv.y) * Math.min(1, dt * 3); // the rubble settles into the craters round it
       const x = X(h.x), z = Z(h.y), yaw = -h.rot, rc = ROOF_RGB[h.roof % 3] || ROOF_RGB[1], bp = housePool(hv, k, 'b'), M0 = hv.models[k] || {};
       bp.put(x, hv.y, z, yaw, 1, 0, 0, hv.snow, rc[0], rc[1], rc[2], 0, 0, 0, M0.rts && k === 2 ? Math.max(ch, 0.35) : ch, M0.rts && k === 2 ? M0.top * 0.5 : 1e5);
       if (k === 0 || (k === 1 && M0.rts)) {
@@ -1057,7 +1100,7 @@ export function createWorld(st, ctx) {
     if (!rockP) { rockP = []; for (let v = 0; v < 4; v++) { const m = natModel('rock' + v); rockP.push(m ? new Pool(grp, bldGeometry(m), natMaterial(m), { cap: 32 }) : new Pool(grp, rockGeometry(v), still, { cap: 32 })); } rockP.bio = {}; }
     for (const p of rockP) p.begin(); for (const p of Object.values(rockP.bio)) p.begin();
     map.rocks.forEach((r, i) => {
-      const land = landOf(map, r.x, r.y), bk = bioOf(land, BIO_ROCK[land], hash01(i * 31 + 7)); // (its land's own boulders: red and cracked, mossy, snowed on)
+      const land = landOf(map, r.x, r.y), foot = (map.mtns || []).some(m => m.steep && TR.mtnQ(m, r.x, r.y) < 1.5), bk = bioOf(land, (foot ? BIO_FOOT : BIO_ROCK)[land], hash01(i * 31 + 7)); // (its land's own boulders: red and cracked, mossy, snowed on)
       if (bk && !rockP.bio[bk]) { const m = bioModel(bk); rockP.bio[bk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 32 }); rockP.bio[bk].begin(); }
       const rl = bk ? AS_IS : ROCK_LOOK[land], tn = rl.tint, rp = (v) => bk ? rockP.bio[bk] : rockP[v % 4]; // (red in the badlands, snowed on in the highlands)
       if (!r.broken) { rp(r.kind | 0).put(X(r.x), hS(r.x, r.y) - r.r * 0.15, Z(r.y), r.rot % 6.283, r.r * 1.05, 0, rl.mode, rl.snow, tn[0], tn[1], tn[2], 0, 0, 0, 0, 1e5); return; }
@@ -1090,19 +1133,75 @@ export function createWorld(st, ctx) {
     wallsMesh.begin(); wallsMesh.still(0, 0, 0, 0); wallsMesh.end();
   }
 
-  // ---------------------------------------------------------------- everything that never moves: boulders, crags, ruins, crops, props
+  // ---------------------------------------------------------------- the steep mountains (mountains.js) and what grows and lies on them
+  const mountains = createMountains(grp, { noise, detail, X, Z });
+  let farStacks = [];
+  function buildMountains(map) {
+    const list = []; farStacks = [];
+    for (const m of map.mtns || []) if (m.steep) m.parts.forEach((p, i) => list.push({ p, H: stackH(m, p), hG, seed: (map.seed || 1) * 977 + m.id * 131 + i * 17 + 3, land: landOf(map, p.x, p.y), ds: 2.6 }));
+    if (map.roll) { // more of them past the edge of the map (only to look at), lower the closer, so none stands in the camera's way
+      const R = rng(map.seed * 401 + 9), fH = (x, y) => farH(map, x, y);
+      for (let i = 0, n = 0; i < 260 && n < 30; i++) {
+        const x = -900 + R() * (S.W + 1800), y = R() < 0.6 ? -MARGIN - 90 - R() * 900 : S.H + MARGIN + 90 + R() * 700, r = 26 + 62 * R() * R() + R() * 14;
+        if (map.sea && Math.abs(y - map.sea.y) < seaReach(map.sea) + r + 60) continue;
+        const d = Math.hypot(Math.max(0, -x, x - S.W), Math.max(0, -MARGIN - y, y - S.H - MARGIN)) - r; if (d < 70 || farStacks.some(o => Math.hypot(o.x - x, o.y - y) < (o.rx + r) * 1.15 + 20)) continue;
+        const H = Math.min(34 + r * 0.7, d * 0.42), land = map.lands ? landOf(map, clamp(x, 1, S.W - 1), clamp(y, 1, S.H - 1)) : 'human'; if (H < 24) continue;
+        const main = { x, y, rx: r, ry: r * (0.7 + R() * 0.3), rot: R() * 3.14, n1: R() * 6.28, n2: R() * 6.28 }, parts = [[main, H]];
+        for (let c = R() < 0.6 ? 1 + (R() * 2 | 0) : 0; c > 0; c--) { const a = R() * 6.28, q = r * (0.42 + R() * 0.3), e = r * 0.75 + q * 0.4; parts.push([{ x: x + Math.cos(a) * e, y: y + Math.sin(a) * e, rx: q, ry: q * (0.75 + R() * 0.25), rot: R() * 3.14, n1: R() * 6.28, n2: R() * 6.28 }, H * (0.45 + R() * 0.35)]); }
+        farStacks.push(main); n++;
+        for (const [p, h] of parts) list.push({ p, H: h, hG: fH, seed: (R() * 1e6) | 0, land, ds: 4.5, far: true });
+      }
+    }
+    mountains.build(list, NZ ? (a, b) => NZ.mottle.GetNoise(a * 64, b * 64) : () => 0);
+  }
+  let dressPools = {};
+  const TOPS = { human: [0.55, 'pine', 'leaf'], elf: [0.8, 'leaf', 'old'], dwarf: [0.4, 'pine', 'pine'], orc: [0.22, 'leaf', 'old'] }; // [how many, kinds]
+  function dress(map, m) { // small trees on the flat tops, boulders broken off the cliffs at their feet
+    const R = rng(m.id * 131 + 7), land = landOf(map, m.x, m.y), tops = TOPS[land], rl = ROCK_LOOK[land];
+    let no = 0; // (each one's number on its mountain: wreckables.js knows it by that)
+    const put = (key, make, a, wreck) => {
+      const p = dressPools[key] || (dressPools[key] = make()); if (!p.n && !p.open) { p.begin(); p.open = true; } p.put(...a);
+      const [x, y, s] = wreck, tree = key[0] === 't' || key.includes('tree'), r = tree ? 3 * s : 1.1 * s;
+      wrecks.add('mtn' + m.id + ':' + no, tree ? KINDS.tree : KINDS.rock, p, p.n - 1, x, y, 0, r, r, p.top, { scale: s, hp: tree ? KINDS.tree.hp : clamp(70 * s * s, 90, 1200), tint: STONE_TINT[land] });
+    };
+    for (const p of m.parts) {
+      const at = (q, a) => { const k = q * wobV(p, a), lx = Math.cos(a) * k * p.rx, ly = Math.sin(a) * k * p.ry, c = Math.cos(p.rot), s = Math.sin(p.rot); return [p.x + lx * c - ly * s, p.y + lx * s + ly * c]; };
+      const top = hG(p.x, p.y) + stackH(m, p), area = p.rx * p.ry * 3.14, covered = (x, y) => m.parts.some(o => o !== p && o.k > p.k && TR.blobQ(o, x, y) < 0.95);
+      for (let i = 0, n = Math.round(area / 330 * tops[0]); i < n; i++) {
+        const [x, y] = at(Math.sqrt(R()) * 0.52, R() * 6.283), kind = tops[1 + (R() < 0.4 ? 1 : 0)], v = (R() * (kind === 'old' ? 2 : 3)) | 0, h = R(), s = 0.44 + R() * 0.32; if (covered(x, y)) continue;
+        const bk = bioOf(land, BIO_TREE[land][kind], h); no++; // (its land's own trees)
+        if (bk) { put('b:' + bk, () => new Pool(grp, bioGeometry(bioModel(bk)), bioMaterial(bioModel(bk)), { cap: 32 }), [X(x), top - 0.3, Z(y), R() * 6.283, s, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5], [x, y, s]); continue; }
+        const nm = natModel(kind + v + 'f') || natModel(kind + v), tl = treeLook(land, h, i), tn = nm ? tl.tint : TINT1;
+        put('t:' + kind + v, () => nm ? new Pool(grp, bldGeometry(nm), natMaterial(nm), { cap: 32 }) : new Pool(grp, treeGeometry(kind, v), still, { cap: 32 }), [X(x), top - 0.3, Z(y), R() * 6.283, s, 0, nm ? tl.mode : 0, nm ? tl.snow : 0, tn[0], tn[1], tn[2], 0, 0, 0, 0, 1e5], [x, y, s]);
+      }
+      for (let i = 0, n = Math.round((p.rx + p.ry) / 7); i < n; i++) {
+        const [x, y] = at(0.9 + R() * 0.12, R() * 6.283), s = 1.2 + R() * R() * 3, v = i % 3, nm = natModel('rock' + v), bk = R() < 0.6 && bioOf(land, BIO_FOOT[land], R()); if (covered(x, y)) continue; no++;
+        if (bk) put('b:' + bk, () => new Pool(grp, bioGeometry(bioModel(bk)), bioMaterial(bioModel(bk)), { cap: 32 }), [X(x), hG(x, y) - s * 0.25, Z(y), R() * 6.283, s, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5], [x, y, s]);
+        else put('r:' + v, () => nm ? new Pool(grp, bldGeometry(nm), natMaterial(nm), { cap: 32 }) : new Pool(grp, rockGeometry(v + 4, { cluster: false, col: ['#7c776e', '#8d887d', '#6a665e'][v] }), still, { cap: 32 }), [X(x), hG(x, y) - s * 0.25, Z(y), R() * 6.283, s * 0.9, 0, rl.mode, rl.snow, rl.tint[0], rl.tint[1], rl.tint[2], 0, 0, 0, 0, 1e5], [x, y, s]);
+        cragN++;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- what stands still: boulders, crags, ruins, crops, props
+  // what the explosions break that the sim does not know of (wreckables.js); stone debris in each land's own stone
+  const wrecks = createWreckables({ grp, mat: still, X, Z, hS: (x, y) => hS(x, y), cell: TR.CELL, seen: (x, y) => seen(x, y), fx: () => ctx.fx });
+  const wreckRuin = (i, r, p, land) => wrecks.add('ruin' + i, KINDS.ruin, p, p.n - 1, r.x, r.y, r.rot, r.w * 0.42, r.d * 0.42, p.top, { tint: STONE_TINT[land] });
+  const wreckProp = (id, key, p, m, x, y, yaw, sc, land) => wrecks.add(id, kindOf(key), p, p.n - 1, x, y, -yaw, m ? m.d.size[0] * sc * 0.45 : 4.5, m ? m.d.size[1] * sc * 0.45 : 3.5, m ? m.d.top : p.top, { scale: sc, tint: STONE_TINT[land] });
+  const STONE_TINT = { human: col('#a89e88'), elf: col('#b9b7a6'), dwarf: col('#8b9096'), orc: col('#8a5f45') };
   function buildStatic(map) {
     if (staticPool) { for (const p of staticPool) p.dispose(); }
-    staticPool = [];
-    const one = (geo, x = 0, y = 0, z = 0, yaw = 0) => { const p = new Pool(grp, geo, still, { cap: 1 }); p.begin(); p.still(x, y, z, yaw); p.end(); staticPool.push(p); };
+    staticPool = []; wrecks.begin(map);
+    const one = (geo, x = 0, y = 0, z = 0, yaw = 0) => { const p = new Pool(grp, geo, still, { cap: 1 }); p.begin(); p.still(x, y, z, yaw); p.end(); staticPool.push(p); return p; };
     // boulders (their own pools: drawRocks redraws them when one cracks)
     if (rockP) { for (const p of rockP) p.dispose(); for (const p of Object.values(rockP.bio || {})) p.dispose(); } rockP = null;
     drawRocks(map);
     // crags on the mountains' cliffs: big lumps of the same rock, so mountains read low-poly
     const crags = []; for (let v = 0; v < 3; v++) { const m = natModel('rock' + v); crags.push(m ? new Pool(grp, bldGeometry(m), natMaterial(m), { cap: 64 }) : new Pool(grp, rockGeometry(v + 4, { cluster: false, col: ['#7c776e', '#8d887d', '#6a665e'][v] }), still, { cap: 64 })); }
     const cragK = natModel('rock0') ? 0.95 : 1; // the kit's boulders are 2.4 across, the low-poly lumps about 2
-    cragN = 0; const bioCrags = {};
+    cragN = 0; const bioCrags = {}; dressPools = {};
     for (const m of map.mtns || []) {
+      if (m.steep) { dress(map, m); continue; }
       const R = rng(m.id * 131 + 7), n = Math.round((m.bx1 - m.bx0) * (m.by1 - m.by0) / 900), mland = landOf(map, m.x, m.y), ml = ROCK_LOOK[mland], mt = ml.tint;
       for (let i = 0; i < n; i++) {
         const x = m.bx0 + R() * (m.bx1 - m.bx0), y = m.by0 + R() * (m.by1 - m.by0), q = TR.mtnQ(m, x, y); if (q > 1.05 || q < 0.15) continue;
@@ -1114,6 +1213,7 @@ export function createWorld(st, ctx) {
     }
     for (const p of crags) { p.end(); staticPool.push(p); }
     for (const p of Object.values(bioCrags)) { p.end(); staticPool.push(p); }
+    for (const p of Object.values(dressPools)) { p.end(); staticPool.push(p); }
     // ruins: once the model pack is in, BitGem's painted arch, pillars and tomb (nat:ruin0 a chapel, nat:ruin1 a tower ring,
     // about 48 x 32, sized to the ruin); before, the low-poly walls
     const ruinM = [natModel('ruin0'), natModel('ruin1')];
@@ -1121,14 +1221,14 @@ export function createWorld(st, ctx) {
       const rp = ruinM.map(m => new Pool(grp, bldGeometry(m), bldMaterial(m), { cap: 16 }));
       for (const p of rp) p.begin();
       const bioR = {};
-      for (const r of map.ruins) {
+      for (const [i, r] of map.ruins.entries()) {
         const land = landOf(map, r.x, r.y), bk = land !== 'human' && bioOf(land, ['ruin'], 0); // (an orc, elf or dwarf ruin in its land)
-        if (bk) { const m = bioModel(bk), bp = bioR[bk] || (bioR[bk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 16 })); if (!bp.n) bp.begin(); bp.put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / m.d.size[0], r.d / m.d.size[1]) * 1.1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); continue; }
-        rp[r.style === 'tower' ? 1 : 0].put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / 48, r.d / 32), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+        if (bk) { const m = bioModel(bk), bp = bioR[bk] || (bioR[bk] = new Pool(grp, bioGeometry(m), bioMaterial(m), { cap: 16 })); if (!bp.n) bp.begin(); bp.put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / m.d.size[0], r.d / m.d.size[1]) * 1.1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); wreckRuin(i, r, bp, land); continue; }
+        const p = rp[r.style === 'tower' ? 1 : 0]; p.put(X(r.x), hS(r.x, r.y), Z(r.y), -r.rot, Math.min(r.w / 48, r.d / 32), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); wreckRuin(i, r, p, land);
       }
       for (const p of rp) { p.end(); staticPool.push(p); }
       for (const p of Object.values(bioR)) { p.end(); staticPool.push(p); }
-    } else for (const r of map.ruins) one(ruinGeometry(r), X(r.x), hS(r.x, r.y), Z(r.y), -r.rot);
+    } else for (const [i, r] of map.ruins.entries()) wreckRuin(i, r, one(ruinGeometry(r), X(r.x), hS(r.x, r.y), Z(r.y), -r.rot), landOf(map, r.x, r.y));
     // crops in rows across each field
     if (cropsOf !== map) { cropsOf = map; crops = []; for (const f of map.farms) {
       const c = Math.cos(f.rot), s = Math.sin(f.rot), R = rng((f.x * 7 + f.y) | 0);
@@ -1147,16 +1247,17 @@ export function createWorld(st, ctx) {
           const bk = bioOf(land, BIO_YARD[land], R()); if (!bk) continue;
           const bm = bioModel(bk), sc = 0.9 + R() * 0.25, r = Math.hypot(bm.d.size[0], bm.d.size[1]) / 2 * sc; // (props are at human scale: a hay cart is 20 long)
           const a = R() * 6.283, d = Math.max(hh.w, hh.d) / 2 + r + 2 + R() * 5, x = hh.x + Math.cos(a) * d, y = hh.y + Math.sin(a) * d, rot = R() * 6.283;
-          let clear = TR.typeAt(map, x, y) === TR.OPEN; // (its whole footprint on open ground, not across a road's edge, a field or the next house)
+          let clear = TR.typeAt(map, x, y) === TR.OPEN; // (its whole footprint on open ground, not across a pond's edge, a field or the next house)
           for (let q = 0; q < 4 && clear; q++) clear = TR.typeAt(map, x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85) === TR.OPEN && !inFarm(x + Math.cos(a + q * 1.571) * r * 0.85, y + Math.sin(a + q * 1.571) * r * 0.85);
           if (!clear) continue;
           const p = yp[bk] || (yp[bk] = new Pool(grp, bioGeometry(bm), bioMaterial(bm), { cap: 32 })); if (!p.n) p.begin();
           p.put(X(x), hS(x, y) - 0.1, Z(y), rot, sc, 0, 0, land === 'dwarf' && bk.startsWith('all:') ? 0.8 : 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // (snowed on in the highlands)
+          wreckProp('yard' + hh.id + ':' + j, bk, p, bm, x, y, rot, sc, land);
         }
       }
       // hedgerows along one or both long sides of the crop fields in Humanity's farmland
       const hm = bioModel('hum:hedge');
-      if (hm) for (const f of map.farms) {
+      if (hm) for (const [i, f] of map.farms.entries()) {
         if (landOf(map, f.x, f.y) !== 'human') continue;
         // segments 0.85-1.1 of the model's length (at human scale a segment is ~43 long, as long as a small field), overlapping
         // where the field is not a whole number of them, the row exactly as long as the field; a field shorter than a segment gets one smaller one
@@ -1169,7 +1270,7 @@ export function createWorld(st, ctx) {
             const lx = n === 1 ? 0 : -f.w / 2 + seg / 2 + j * (f.w - seg) / (n - 1), x = f.x + lx * c - ly * sn, y = f.y + lx * sn + ly * c;
             if (TR.typeAt(map, x, y) !== TR.OPEN) continue;
             const p = yp['hum:hedge'] || (yp['hum:hedge'] = new Pool(grp, bioGeometry(hm), bioMaterial(hm), { cap: 64 })); if (!p.n) p.begin();
-            p.put(X(x), hS(x, y) - 0.2, Z(y), -f.rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+            p.put(X(x), hS(x, y) - 0.2, Z(y), -f.rot, sc, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); wreckProp('hedge' + i + ':' + side + ':' + j, 'hum:hedge', p, hm, x, y, -f.rot, sc, 'human');
           }
         }
       }
@@ -1179,14 +1280,14 @@ export function createWorld(st, ctx) {
     const propP = {};
     for (const [i, pr] of map.props.entries()) {
       const land = map.lands ? landOf(map, pr.x, pr.y) : 'human', bk = map.lands && bioOf(land, (YARD_LAND[land] || {})[pr.kind] || YARD_AS[pr.kind], hash01(i * 53 + map.seed));
-      if (bk) { const bm = bioModel(bk), p = propP[bk] || (propP[bk] = new Pool(grp, bioGeometry(bm), bioMaterial(bm), { cap: 32 })); p.put(X(pr.x), hS(pr.x, pr.y) - 0.1, Z(pr.y), -pr.rot, 1, 0, 0, land === 'dwarf' && bk.startsWith('all:') ? 0.8 : 0, 1, 1, 1, 0, 0, 0, 0, 1e5); continue; }
-      const p = propP[pr.kind] || (propP[pr.kind] = new Pool(grp, propGeometry(pr.kind), still, { cap: 16 })); p.put(X(pr.x), hS(pr.x, pr.y), Z(pr.y), -pr.rot, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5);
+      if (bk) { const bm = bioModel(bk), p = propP[bk] || (propP[bk] = new Pool(grp, bioGeometry(bm), bioMaterial(bm), { cap: 32 })); p.put(X(pr.x), hS(pr.x, pr.y) - 0.1, Z(pr.y), -pr.rot, 1, 0, 0, land === 'dwarf' && bk.startsWith('all:') ? 0.8 : 0, 1, 1, 1, 0, 0, 0, 0, 1e5); wreckProp('prop' + i, bk, p, bm, pr.x, pr.y, -pr.rot, 1, land); continue; }
+      const p = propP[pr.kind] || (propP[pr.kind] = new Pool(grp, propGeometry(pr.kind), still, { cap: 16 })); p.put(X(pr.x), hS(pr.x, pr.y), Z(pr.y), -pr.rot, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); wreckProp('prop' + i, pr.kind, p, null, pr.x, pr.y, -pr.rot, 1, land);
     }
     for (const p of Object.values(propP)) { p.end(); staticPool.push(p); }
   }
 
   // ---------------------------------------------------------------- ground cover: grass tufts, flowers and clover in the open, ferns
-  // and bushes on the forest floor, in small patches between the bases (off the roads and fields; thinned by the graphics level).
+  // and bushes on the forest floor, in small patches between the bases (off the fields; thinned by the graphics level).
   // A crater takes the tufts in it; fire chars them. Nature kit models (blds.js), so only once the pack is in.
   const COVER = { open: [['grass0', 5], ['grass1', 4], ['grass2', 2], ['flower0', 1.1], ['flower1', 0.9], ['clover0', 2]], woods: [['fern0', 4], ['grass2', 2], ['bush0', 1.4], ['grass1', 2]],
     bloom: [['flower0', 4], ['flower1', 3.5], ['grass0', 2], ['clover0', 1]], clover: [['clover0', 5], ['grass0', 2], ['flower1', 0.6]], dry: [['grass2', 4], ['grass1', 3], ['grass0', 1]],
@@ -1197,8 +1298,6 @@ export function createWorld(st, ctx) {
     if (!natModel('grass0') || map.empty || !(k > 0)) return;
     const R = rng(map.seed * 53 + 11), N = Math.round((NZ ? 2600 : 1500) * clamp((k - 0.35) / 0.65, 0, 1)); // none on the lowest graphics level
     const pick = (list) => { let t = 0; for (const e of list) t += e[1]; let r = R() * t; for (const e of list) if ((r -= e[1]) <= 0) return e[0]; return list[0][0]; };
-    const seg = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1, t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / L, 0, 1); return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy); };
-    const onRoad = (x, y) => { for (const rd of map.roads) for (let i = 1; i < rd.pts.length; i++) if (seg(x, y, rd.pts[i - 1], rd.pts[i]) < rd.w * 0.6 + 3) return true; return false; };
     const inField = (x, y) => { for (const f of map.farms) { const c = Math.cos(f.rot), s = Math.sin(f.rot), dx = x - f.x, dy = y - f.y; if (Math.abs(dx * c + dy * s) < f.w / 2 + 3 && Math.abs(-dx * s + dy * c) < f.d / 2 + 3) return true; } return false; };
     const kindAt = (x, y) => { if (y < 0 || y > S.H) return decorForest(x, y) > 0.3 ? TR.WOODS : TR.OPEN; return TR.typeAt(map, x, y); };
     const x0 = YW + 10, x1 = S.W - YW - 10, y0 = -MARGIN + 16, y1 = S.H + MARGIN - 16;
@@ -1223,7 +1322,7 @@ export function createWorld(st, ctx) {
       const kind = bk ? 'bio:' + bk : pick(list), n = 2 + ((R() * 5) | 0), ck = bk ? AS_IS : cl;
       for (let j = 0; j < n; j++) {
         const x = cx + (R() - 0.5) * 20, y = cy + (R() - 0.5) * 16;
-        if (x < x0 || x > x1 || kindAt(x, y) !== t0 || onRoad(x, y) || inField(x, y)) continue;
+        if (x < x0 || x > x1 || kindAt(x, y) !== t0 || inField(x, y)) continue;
         cover.push({ x, y, kind: !bk && j && R() < 0.3 ? pick(list) : kind, rot: R() * 6.283, s: 0.75 + R() * 0.5, ch: 0, tint: ck.tint, mode: ck.mode, snow: ck.snow });
       }
     }
@@ -1261,6 +1360,7 @@ export function createWorld(st, ctx) {
       if (map.sea && Math.abs(y - map.sea.y) < seaReach(map.sea) + 40 && (x < 60 || x > S.W - 60)) continue;
       const lr = map.lands ? landPick(map, x, y, R()) : 'human'; if (lr === 'orc' && R() < 0.4) continue;
       const kind = R() < PINE[lr] ? 0 : R() < 0.85 ? 1 : 2; let v = kind === 0 ? (R() * 3) | 0 : kind === 1 ? 3 + ((R() * 3) | 0) : 6 + ((R() * 2) | 0);
+      if (farStacks.some(o => Math.hypot(o.x - x, o.y - y) < o.rx * 1.25)) continue; // (no trees sticking out of the far mountains)
       const h = x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN ? hS(x, y) : farH(map, x, y);
       if (map.sea && h < WATER + 1.5) continue; // no trees in the sea or on its beach
       const tl = treeLook(lr, R(), i), tn = nat ? tl.tint : TINT1; if (tl.m && decorPools.length > 12) v = 12 + (i % 2);
@@ -1284,9 +1384,13 @@ export function createWorld(st, ctx) {
   let seenFn = null;
   const seen = (x, y) => !seenFn || seenFn({ x, y });
 
+  // an explosion at (x, y), r wide: what it does to the things only the view knows. Also for those the sim has no blast for: an
+  // aircraft crashing, a tank or a building going up (view.js)
+  function wreck(x, y, r, dmg, fire = false, vis = true) { wrecks.blast(x, y, r, dmg, fire, vis); hitPondDeco(x, y, r, dmg); }
+
   // ---------------------------------------------------------------- api
   return {
-    hS, hU, grad, mark, ground: (x, y) => W.map && (x < 0 || x > S.W || y < -MARGIN || y > S.H + MARGIN) ? farH(W.map, x, y) : hS(x, y), // (ground: past the map's edge too)
+    wreck, wrecks, hS, hG, hU, ceil, grad, mark, ground: (x, y) => W.map && (x < 0 || x > S.W || y < -MARGIN || y > S.H + MARGIN) ? farH(W.map, x, y) : hS(x, y), // (ground: past the map's edge too)
     dent, X, Z, water: WATER,
     // the water's surface over a spot of the lane, or null where it is dry
     surface(x, y) { if (!W.WL || !(x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN)) return null; const k = Math.round((y + MARGIN) / GD) * (W.gnx + 1) + Math.round(x / GD), v = W.WL[k]; return v === v ? v : null; },
@@ -1300,7 +1404,7 @@ export function createWorld(st, ctx) {
       buildHeights(map);
       paint(map);
       if (!groundMat) groundMat = groundMaterial();
-      buildGround(map); buildWater(map); buildTrees(map); buildHouses(map); wallBroken = null; buildWalls(map); buildStatic(map); // (wallBroken null: a map without field walls still clears the last map's)
+      buildGround(map); buildMountains(map); buildWater(map); buildTrees(map); buildHouses(map); wallBroken = null; buildWalls(map); buildStatic(map); // (wallBroken null: a map without field walls still clears the last map's)
       W.decorK = -1; W.ver = map.ver;
       pondDecoSig = ''; for (const p of Object.values(pondDeco)) { p.begin(); p.end(); } drawPondDeco();
       drawTrees(s);
@@ -1319,12 +1423,14 @@ export function createWorld(st, ctx) {
       treeFire(s, o.fxDt || 0);
       drawHouses(s, o, dt);
       drainPonds(dt); pondSteam(o.fxDt || 0); drawPondDeco();
-      flushDents();
+      const dug = flushDents();
+      wrecks.update(dt, o.fxDt || 0, dug, !dentBox);
       if (clodDirty && !dentBox) drawClods();
       if (cropDirty) drawCrops();
     },
     onEvent(e, vis) {
       if (!W.map) return;
+      if (e.k === 'boom' && e.x != null) { const k = blastK(e); if (k) wreck(e.x, e.y, e.r || 14, e.dmg * k, e.burn, vis); }
       if (e.k === 'boom' && e.dmg >= 120 && e.type !== 'pierce' && e.type !== 'aa' && e.x != null) {
         const big = e.dmg >= 3000, sp = e.r || 20, r = big ? sp * 0.5 : clamp(sp * 0.5, 5, 26), k = big ? 1 : clamp(e.dmg / 600, 0.35, 1);
         const tw = W.real ? TR.typeAt(W.map, e.x, e.y) : TR.OPEN; if (tw === TR.WATER || tw === TR.DEEP || tw === TR.SEA || tw === TR.FORD) return;
@@ -1359,7 +1465,7 @@ export function createWorld(st, ctx) {
       }
       else if (e.k === 'collapse') { const h = W.map.houses[e.id]; if (h && e.how === 'burn') mark(h.x, h.y, Math.max(h.w, h.d), 'ash'); }
     },
-    stats() { return { trees: trees.length, houses: houses.length, crags: cragN, marks: W.marks.length }; },
+    stats() { return { trees: trees.length, houses: houses.length, crags: cragN, marks: W.marks.length, rock: mountains.tris() }; },
     group: grp
   };
 }

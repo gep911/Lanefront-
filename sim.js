@@ -168,9 +168,9 @@ const UNITS = {
   // ---- the first aircraft ----
   balloon: { name: 'Observation balloon', age: 2, cls: 'air', fly: true, hover: true, scout: true, support: 'spot', hp: 110, armor: 0, speed: 30, r: 10, cost: 50, cycle: 25, look: 'balloon', sight: 320,
     weapons: [], blurb: 'A tethered balloon with an observer and a telescope. Floats just behind your own line and spots far ahead for your guns. Only gun skiffs and balloon guns can bring it down.' },
-  airship: { name: 'War airship', age: 2, cls: 'air', fly: true, hover: true, stick: 2, hp: 380, armor: 2, speed: 30, r: 16, cost: 260, cycle: 18, look: 'airship',
-    weapons: [{ name: 'Fire bombs', type: 'blast', dmg: 40, pen: 14, range: 40, cd: 5, splash: 30, proj: 'bomb', burn: true }],
-    blurb: 'A hydrogen dirigible that drifts over the battle and drops fire bombs two at a time, side by side, on packed ranks, guns and buildings. Nothing on the ground reaches it but balloon guns; gun skiffs hunt it.' },
+  airship: { name: 'War airship', age: 2, cls: 'air', fly: true, hover: true, sortie: 2, hp: 380, armor: 2, speed: 45, r: 16, cost: 260, cycle: 18, look: 'airship',
+    weapons: [{ name: 'Fire bombs', type: 'blast', dmg: 110, pen: 14, range: 40, cd: 13.5, splash: 30, proj: 'bomb', burn: true }],
+    blurb: 'A hydrogen dirigible that passes over packed ranks, guns and buildings, leaves two big fire bombs behind it and turns for home to rearm. Nothing on the ground reaches it but balloon guns; gun skiffs hunt it.' },
   skiff: { name: 'Gun skiff', age: 2, cls: 'air', fly: true, hover: true, patrol: true, hp: 200, armor: 2, speed: 55, r: 11, cost: 180, cycle: 14, look: 'skiff',
     weapons: [{ name: 'Swivel guns', type: 'aa', dmg: 14, pen: 10, range: 110, cd: 1, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'A small, fast powered airship with swivel guns. Patrols the lane, short of the enemy base, and hunts balloons and war airships. Cannot fire at the ground.' },
@@ -195,9 +195,9 @@ const UNITS = {
   fighter: { name: 'Fighter', age: 3, cls: 'air', fly: true, patrol: true, hp: 260, armor: 6, speed: 270, r: 9, cost: 260, cycle: 14, look: 'fighter',
     weapons: [{ name: 'Wing guns', type: 'aa', dmg: 10, pen: 12, range: 130, cd: 0.15, proj: 'bullet', air: true, airOnly: true }], blurb: 'Hunts aircraft. Holds the sky over the lane, short of the enemy base.' },
   bomber: { name: 'Dive bomber', age: 3, cls: 'air', fly: true, sortie: 3, hp: 300, armor: 6, speed: 150, r: 10, cost: 320, cycle: 16, look: 'bomber',
-    weapons: [{ name: '250 kg bomb', type: 'blast', dmg: 155, pen: 70, range: 60, cd: 4.2, splash: 30, proj: 'bomb' }], blurb: 'Dives in and lays three heavy bombs in line across armor, then flies home to rearm. Easy prey for fighters and flak.' },
+    weapons: [{ name: '250 kg bomb', type: 'blast', dmg: 155, pen: 70, range: 60, cd: 4.2, splash: 30, proj: 'bomb' }], blurb: 'Dives in, leaves three heavy bombs in line behind it as it passes over the armor, then flies home to rearm. Easy prey for fighters and flak.' },
   stratbomber: { name: 'Strategic bomber', age: 3, cls: 'air', fly: true, raid: true, ammo: 3, hp: 380, armor: 3, speed: 70, r: 13, cost: 400, cycle: 70, look: 'heavybomber',
-    weapons: [{ name: 'Bomb load', type: 'blast', dmg: 300, pen: 40, range: 45, cd: 1.6, splash: 55, proj: 'bomb', level: true }], blurb: 'Flies straight for the enemy base (or the spot its wing marks), drops 3 heavy bombs in line and flies home. Ignores the battle on the way.' },
+    weapons: [{ name: 'Bomb load', type: 'blast', dmg: 300, pen: 40, range: 45, cd: 1.6, splash: 55, proj: 'bomb', level: true }], blurb: 'Flies straight for the enemy base (or the spot its wing marks), drops 3 heavy bombs in line behind it as it passes over and flies home. Ignores the battle on the way.' },
   recon: { name: 'Recon plane', age: 3, cls: 'air', fly: true, hp: 150, armor: 2, speed: 110, r: 8, cost: 60, cycle: 25, look: 'recon', sight: 340, scout: true,
     weapons: [], blurb: 'Flies deep to reveal the enemy base.' },
   flaktrack: { name: 'Flak half-track', age: 3, cls: 'veh', escort: true, hp: 280, armor: 10, speed: 32, r: 11, cost: 240, cycle: 14, look: 'flaktrack',
@@ -218,7 +218,7 @@ const UNITS = {
   jet: { name: 'Jet fighter', age: 4, cls: 'air', fly: true, patrol: true, hp: 700, armor: 15, speed: 420, r: 11, cost: 900, cycle: 20, look: 'jet',
     weapons: [{ name: 'Air-to-air missile', type: 'aa', dmg: 450, pen: 200, range: 350, cd: 5, proj: 'rocket', air: true, airOnly: true }], blurb: 'Clears the sky at long range.' },
   strikejet: { name: 'Strike jet', age: 4, cls: 'air', fly: true, sortie: 4, hp: 800, armor: 10, speed: 240, r: 11, cost: 1100, cycle: 22, look: 'strikejet',
-    weapons: [{ name: 'Guided cluster bombs', type: 'blast', dmg: 260, pen: 650, range: 70, cd: 3, splash: 48, proj: 'bomb', vsInf: 0.3 }], blurb: 'Ground-attack jet. Four cluster bombs in line per sortie break armor columns, then it rearms at its airfield. Prey for SAMs and jets.' },
+    weapons: [{ name: 'Guided cluster bombs', type: 'blast', dmg: 260, pen: 650, range: 70, cd: 3, splash: 48, proj: 'bomb', vsInf: 0.3 }], blurb: 'Ground-attack jet. It drops four cluster bombs in line as it passes over an armor column, then rearms at its airfield. Prey for SAMs and jets.' },
   heli: { name: 'Attack helicopter', age: 4, cls: 'air', fly: true, hp: 1100, armor: 25, speed: 60, r: 12, cost: 1100, cycle: 22, look: 'heli',
     weapons: [{ name: 'Guided missiles', type: 'pen', dmg: 600, pen: 800, range: 300, cd: 3.5, proj: 'rocket' },
               { name: 'Chain gun', type: 'pierce', dmg: 20, pen: 30, range: 200, cd: 0.3, proj: 'bullet' }], blurb: 'Tank hunter. Vulnerable to SAMs and jets.' },
@@ -241,7 +241,7 @@ const UNITS = {
   cherub: { name: 'Cherub interceptor', age: 5, cls: 'air', fly: true, patrol: true, hp: 1600, armor: 60, speed: 450, r: 11, cost: 1800, cycle: 20, look: 'jet',
     weapons: [{ name: 'Halo lances', type: 'aa', dmg: 900, pen: 400, range: 380, cd: 3, proj: 'beam', air: true, airOnly: true }], blurb: 'Winged interceptor that guards the sky.' },
   requiem: { name: 'Requiem bomber', age: 5, cls: 'air', fly: true, sortie: 5, hp: 2800, armor: 70, speed: 300, r: 15, cost: 2600, cycle: 26, look: 'requiem',
-    weapons: [{ name: 'Dirge bombs', type: 'blast', dmg: 680, pen: 1400, range: 70, cd: 2.4, splash: 60, proj: 'bomb', vsInf: 0.3, level: true }], blurb: 'Cathedral-winged bomber that lays five Dirge bombs in line per sortie and cracks Ossuary plate; rearms at its field. Falls to Cherubs and warding spires.' },
+    weapons: [{ name: 'Dirge bombs', type: 'blast', dmg: 680, pen: 1400, range: 70, cd: 2.4, splash: 60, proj: 'bomb', vsInf: 0.3, level: true }], blurb: 'Cathedral-winged bomber that leaves five Dirge bombs in line behind it, cracks Ossuary plate and flies home to rearm. Falls to Cherubs and warding spires.' },
   // GEP round 12: a slow walking sarcophagus that shoots at range and smashes whatever reaches it (brawl: the gun holds while the claw has a target)
   sepulchre: { name: 'Sepulchre walker', age: 5, cls: 'arm', hp: 11000, armor: 1000, speed: 16, r: 16, cost: 2400, cycle: 26, look: 'sepulchre', brawl: true,
     weapons: [{ name: 'Ember cannon', type: 'energy', dmg: 700, pen: 1300, range: 240, cd: 2.6, proj: 'beam', vsInf: 0.15 },
@@ -1476,7 +1476,7 @@ function createGame(opts) {
   // the ground between the bases: generated from the seed (terrain.js); each half (island: each quarter) is its player's race's
   // land (GEP 2026-12-21), mirror-symmetric when the races are the same; opts.lands false: the old race-blind maps (tests)
   if (s.mode === 'match' && TR && opts.terrain !== false) s.map = TR.generate(opts.seed || 7, { W, H, TOP, BOT, BASE_W, BASE_DY, kind: mapKind, land: MAPS[mapKind].land, open: opts.terrain === 'open',
-    races: opts.lands === false ? null : s.players.map(P => P.race) });
+    races: opts.lands === false ? null : s.players.map(P => P.race), relief: opts.lands !== false && opts.relief !== false }); // (relief false: the flat ground and round mountains of before 2026-12-23)
   if (s.mode === 'match') for (const P of s.players) {
     const hq = addBuilding(s, P.id, null, null);
     hq.x = P.side === 0 ? HQ_X : W - HQ_X; hq.y = LANE_MID + P.base * BASE_DY;
@@ -1527,7 +1527,7 @@ function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; 
   if (s.mode === 'match' && (def.cat === 'defense' || def.cat === 'wall')) hp *= 1 + perkSum(s.players[pl], 'defHp');
   const p = at || { x: 0, y: MID };
   const b = { id: s.nextId++, kind: 'building', side, pl, base, key, def, x: p.x, y: p.y, r: wall ? 8 : def.line ? 12 : key ? BLD_R[cellsOf(def)] : 30, wall, age, cls: 'str', armor: def.armor || st.armor,
-    hp, maxHp: hp, alive: true, incoming: 0, prog: 0.5, cost: def.cost, paid: def.cost, ws: [], hq: !key, level: 1, picks: [], timer: 0, abmCd: 0, extra: 0 };
+    hp, maxHp: hp, alive: true, incoming: 0, prog: 0, cost: def.cost, paid: def.cost, ws: [], hq: !key, level: 1, picks: [], timer: 0, abmCd: 0, extra: 0 };
   const pk = priceK(O, def); if (pk !== 1) { b.pk = pk; b.cost = b.paid = priceOf(O, def); } // Orc defenses and walls cost less
   if (def.family && R.docK) b.dk = R.docK; // Humanity's doctrines cost less
   if (def.shield) { b.sh = b.shMax = def.shield.hp; b.shT = -99; }
@@ -1626,7 +1626,9 @@ function build(s, side, key, at) {
     return null;
   }
   const b = addBuilding(s, side, key, p);
-  // construction: the building rises over buildTime seconds, starts at 15% health and does nothing until finished
+  // construction: the building rises over buildTime seconds, starts at 15% health and does nothing until finished. Its job starts
+  // from zero then (GEP 2026-12-23: "first it completes then the new process start"): a full training time to its first unit or
+  // raid, a full cycle to its first strike, satellite pass or spy report. Before, a unit building or bomber wing came half trained.
   if (s.mode === 'match') { b.cons = 0; b.consT = buildTime(d); b.hp = b.maxHp * 0.15; }
   recalc(s, side);
   s.lastBuilt = b;
@@ -2338,16 +2340,19 @@ function perkSum(P, key) { return (P.perks || []).reduce((a, k) => a + (PERKS[k]
 // Gun fighters end up circling their target, bombers dive on it, release, pull up and come round again.
 function flyPlane(s, u, t, dt) {
   const bomber = u.weapons[0] && u.weapons[0].proj === 'bomb';
-  if (bomber) u.vk = (u.vk || 1) + Math.max(-1.5 * dt, Math.min(1.5 * dt, (onRun(u) ? RUN_SPEED : 1) - (u.vk || 1))); // it picks up speed for its bomb run
+  const home = homebound(u), past = home && !u.recall && s.t < u.passT; // past: its last bomb is still falling
+  if (bomber && !past) runSpeed(u, dt, home);
   const sp = u.spd * (u.vk || 1);
   let tx, ty;
-  const home = u.recall || (u.ammo != null && u.ammo <= 0);
-  if (home && (u.def.sortie || u.recall)) { // out of bombs, or sent home by an EMP: fly back to the airfield, circle it while rearming, then go out again
+  if (past) { tx = u.x + dcos(u.head) * 60; ty = u.y + dsin(u.head) * 60; } // straight on, clear of the blasts, before it turns for home
+  else if (home && (u.def.sortie || u.recall)) { // out of bombs, or sent home by an EMP: fly back to the airfield, circle it while rearming, then go out again
     const hx = homeXOf(u), hy = homeYOf(s, u);
     if (u.rearmAt == null && hyp(hx - u.x, hy - u.y) < 70) { u.rearmAt = s.t + REARM; ev(s, { k: 'rearm', id: u.id, x: u.x, y: u.y }); }
     if (u.rearmAt != null && s.t >= u.rearmAt) rearmed(s, u);
     tx = hx + dcos(s.t * 0.8 + u.id) * 60; ty = hy + dsin(s.t * 0.8 + u.id) * 60;
   } else if (home) { tx = u.side === 0 ? 0 : W; ty = homeMid(s, u); if ((u.side === 0 && u.x < 40) || (u.side === 1 && u.x > W - 40)) { u.alive = false; u.gone = true; return; } }
+  else if (u.run && u.runAt && !u.runI && comeRound(s, u, sp / turnRate(u, bomber))) { tx = u.x + (u.x < W / 2 ? 200 : -200); ty = u.y; }
+  else if (u.run) { const q = runPoint(u); tx = q.x; ty = q.y; } // on its bomb run: down the line of its marks
   else if (t && t.alive) {
     // Attack runs (GEP round 13): a plane that overshoots a target inside its turning circle no longer orbits it.
     // It extends straight away until it has room to turn round and line its nose up, then comes back in.
@@ -2368,7 +2373,8 @@ function flyPlane(s, u, t, dt) {
   const dh = angDiff(want, u.head);
   const turn = turnRate(u, bomber) * dt;
   u.head += Math.max(-turn, Math.min(turn, dh));
-  u.x = Math.max(0, Math.min(W, u.x + dcos(u.head) * sp * dt));
+  const out = u.run || past ? 150 : 0; // a bomb run across the edge of the map goes on past it, and it comes back in from there
+  u.x = Math.max(Math.min(u.x, -out), Math.min(Math.max(u.x, W + out), u.x + dcos(u.head) * sp * dt));
   u.y = Math.max(TOP - 60, Math.min(s.map && s.map.sea ? Math.max(BOT + 60, s.map.H - 12) : BOT + 60, u.y + dsin(u.head) * sp * dt)); // (out over the sea too: ships and carriers)
   u.face = dcos(u.head) >= 0 ? 1 : -1;
   u.moving = true;
@@ -2387,19 +2393,24 @@ function homeXOf(u) { return u.homeX != null ? u.homeX : (u.side === 0 ? BASE_W 
 function homeYOf(s, u) { return u.homeY != null ? u.homeY : homeMid(s, u); } // the island map: its own base's middle line, not the map's
 // Back in the fight from the airfield: a full load of bombs, and a strategic bomber flies its wing's order again.
 function rearmed(s, u) {
-  u.rearmAt = null; u.recall = false; u.run = null; u.runI = 0;
+  u.rearmAt = null; u.recall = false; u.run = u.runAt = null; u.runI = 0;
+  if (u.ws[0]) u.ws[0].cd = Math.min(u.ws[0].cd, 0);
   const full = u.def.sortie || u.def.ammo;
   if (full) u.ammo = full;
   if (u.def.raid) { const b = s.buildings.find(o => o.alive && o.id === u.wing); if (b) armBomber(s, u, b); }
 }
 // A helicopter (or gunship) sent home by an EMP flies straight back to its pad, hovers there while it rearms, then goes out again.
-// It drops when the pulse hits and climbs back to its height on the way.
+// It drops when the pulse hits and climbs back to its height on the way. So does an airship that has dropped its bombs (GEP
+// 2026-12-23): it ties up at its shed, a few of them side by side.
 function heliHome(s, u, dt) {
-  const hx = homeXOf(u), hy = homeYOf(s, u), dx = hx - u.x, dy = hy - u.y, d = hyp(dx, dy);
+  const ship = u.def.sortie ? 1 : 0, hx = homeXOf(u) + ship * (u.id % 3 - 1) * 24, hy = homeYOf(s, u) + ship * ((u.id >> 2) % 3 - 1) * 30;
+  if (ship && !u.recall && s.t < u.passT) { u.moving = true; u.x += u.runX * u.spd * u.vk * dt; u.y += u.runY * u.spd * u.vk * dt; return; } // (its last bomb is still falling: straight on, clear of the blast)
+  const dx = hx - u.x, dy = hy - u.y, d = hyp(dx, dy);
   if (u.rearmAt == null && d < 12) { u.rearmAt = s.t + REARM; ev(s, { k: 'rearm', id: u.id, x: u.x, y: u.y }); }
   if (u.rearmAt != null && s.t >= u.rearmAt) rearmed(s, u);
+  if (ship) runSpeed(u, dt, true);
   u.moving = d > 1;
-  if (u.moving) { const sp = Math.min(d, u.spd * dt); u.x += dx / d * sp; u.y += dy / d * sp; u.hx = dx / d; u.hy = dy / d; if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1; }
+  if (u.moving) { const sp = Math.min(d, u.spd * (ship ? u.vk : 1) * dt); u.x += dx / d * sp; u.y += dy / d * sp; u.hx = dx / d; u.hy = dy / d; if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1; }
   const fried = u.friedT > s.t, want = fried ? ALT * 0.5 : ALT * 1.15;
   u.alt = (u.alt != null ? u.alt : ALT * 1.15) + Math.max((fried ? -18 : -40) * dt, Math.min(10 * dt, want - u.alt));
 }
@@ -3805,16 +3816,16 @@ function fire(s, u, wi, t) {
   let a1 = block ? 0 : altOf(t), vd = 0;
   if (vg) { const f = domeEntry(vg, u.x, u.y, end.x, end.y); vd = damage(att, w, t).dmg * siegeMult(s); a1 = a0 + (a1 - a0) * f; end = { x: u.x + (end.x - u.x) * f, y: u.y + (end.y - u.y) * f, ox: end.x, oy: end.y }; }
   const d = dist(u, end);
-  const speed = projSpeed(w) + (t.point && w.proj === 'bomb' ? u.spd * RUN_SPEED : 0); // (a bomb carries its bomber's own speed on)
   // splash shells count their centre hit against the target they were aimed at (round 13: artillery used to ignore this),
   // scaled by the gun's odds of hitting it, so other guns neither trust a long shot fully nor know in advance that it misses;
   // under a veil only what the veil cannot soak counts; a bomb of a stick counts against the target it was laid on (mark)
   const aim = t.point && t.mark && t.mark.alive ? t.mark : t;
   const exp = aim.point || block ? 0 : damage(att, w, aim).dmg * hc * (vg ? Math.max(0, 1 - vg.sh / ((vd || 1) * veilGunK(vg))) : 1);
   aim.incoming += exp;
+  const air = t.point && w.proj === 'bomb' ? fallTime(a0) : d / projSpeed(w); // a bomb falls, everything else flies
   // it lands when its flight time runs out: the shot only counts down (tx, ty: where a shell bursts or the cover it meets;
   // a shot at a unit lands on that unit wherever it has gone, as before)
-  const p = { side: u.side, att, w, target: aim, sx: u.x, sy: u.y, tx: end.x, ty: end.y, life: d / speed, max: d / speed, exp, src: u, a0, a1, miss, block };
+  const p = { side: u.side, att, w, target: aim, sx: u.x, sy: u.y, tx: end.x, ty: end.y, life: air, max: air, exp, src: u, a0, a1, miss, block };
   if (vg) Object.assign(p, { veil: vg, vd, ox: end.ox, oy: end.oy }); // ox, oy: where the rest goes on if the veil breaks
   s.projs.push(p);
   s.fx.push({ kind: 'muzzle', x: u.x, y: u.y, a: a0, tx: t.x, proj: w.proj, life: 0.08 });
@@ -3965,8 +3976,6 @@ function strikeSpot(s, side, splash, skip) {
 // farthest its blasts reach (ICBM blast 110; lances fall within 60 of the mark with a 70 blast; a bomber wing's carpet: see BLAST_K).
 // Missile defense only shoots at ICBMs headed into its ring, and an Aegis veil only covers the ground in its ring (coverR).
 // Without a mark a strike picks its own target as before (strikeTarget; bombers use their smart targeting).
-const RUN_SPEED = 1.5, RUN_BEAT = 0.5; // a bomber speeds up for its run, and the blasts of a stick follow each other about this many seconds apart
-const STICK = 0.35; // seconds at least between two bombs of a stick
 function aimZone(s) { return { x0: 20, x1: W - 20, y0: TOP, y1: s && s.map && s.map.sea ? s.map.H - 20 : BOT }; } // where a mark may go: anywhere on the field, either side, and the sea (a strike sinks the ships and submarines in its blast)
 function aimOf(b) { const a = b.aim; return { x: a ? a.x : null, y: a ? a.y : null, r: b.def.aimR || 100 }; }
 // Player command. o: { x, y } marks a spot (clamped onto the field), { auto: true } clears the mark. Bombers of the wing that
@@ -3986,79 +3995,109 @@ function setStrikeAim(s, side, b, o) {
 // a bigger wing's third bomber flies down the middle.
 function armBomber(s, u, b) {
   const a = aimOf(b);
-  u.wing = b.id; u.lock = null; u.run = null; u.runI = 0;
+  u.wing = b.id; u.lock = null; u.run = u.runAt = null; u.runI = 0; u.ext = 0;
   if (a.x == null) return;
-  const dx = a.x - u.x, dy = a.y - u.y, d = hyp(dx, dy) || 1, ux = dx / d, uy = dy / d, n = Math.max(1, u.ammo), gap = bombGap(u.weapons[0]), lead = leadOf(u, u.weapons[0], n);
-  const lat = [-0.5, 0.5, 0][(b.runs = (b.runs || 0) + 1) % 3] * gap;
-  u.run = []; u.runEnd = 0;
-  for (let i = 0; i < n; i++) { const al = (i - (n - 1) / 2) * gap; u.run.push(bombMark(a.x + ux * al - uy * lat, a.y + uy * al + ux * lat, i * lead, null)); }
+  u.runAt = { x: a.x, y: a.y, lat: [-0.5, 0.5, 0][(b.runs = (b.runs || 0) + 1) % 3] * bombGap(u.weapons[0]) };
+  layAimed(u);
+}
+function layAimed(u) {
+  const a = u.runAt, dx = a.x - u.x, dy = a.y - u.y, d = hyp(dx, dy) || 1, ux = dx / d, uy = dy / d, n = Math.max(1, u.ammo), gap = bombGap(u.weapons[0]);
+  u.run = []; u.runI = 0; u.runEnd = 0; u.runX = ux; u.runY = uy;
+  for (let i = 0; i < n; i++) { const al = (i - (n - 1) / 2) * gap; u.run.push(bombMark(a.x + ux * al - uy * a.lat, a.y + uy * al + ux * a.lat, null)); }
+}
+// A marked spot too near to line up on (its own airfield's doorstep, a mark moved when it was almost there): the bomber flies off
+// towards the middle of the map until it has room, then comes round and lays its line afresh from there. True while it flies off.
+function comeRound(s, u, R) {
+  const m = u.run[0], al = (m.x - u.x) * u.runX + (m.y - u.y) * u.runY, off = Math.abs(angDiff(datan2(u.runY, u.runX), u.head == null ? (u.side === 0 ? 0 : Math.PI) : u.head));
+  if (u.ext) { if (hyp(u.runAt.x - u.x, u.runAt.y - u.y) < u.ext && s.t < u.extT) return true; u.ext = 0; layAimed(u); return false; }
+  if (al < runDrop(u) * 0.5 || (off > 0.5 && al < 2.2 * R + runDrop(u))) { u.ext = u.run.length * bombGap(u.weapons[0]) / 2 + 3 * R + 80; u.extT = s.t + 14; return true; }
+  return false;
 }
 // ---------- sticks of bombs (GEP 2026-12-22) ----------
 // "Bombers now release their load in line, carpet bombing, age 2 starts with 2 bombs, they drop basically next to each other, 30%
 // of the explosion radius must overlap with the one behind it, and another 30% with the one in front, age 3, 3 bombs etc etc."
-// Every bomber lays its whole load in one pass, a bomb for every Age (UNITS: stick for the airship, which hovers and has bombs
-// without end; sortie or ammo for the aeroplanes): a straight line of bombs along its flight path, each one's centre bombGap past
-// the last, so neighbouring blasts overlap by 30% of their radius. One bomb of the line falls right on the target; which one is
-// the bomber's choice, whatever puts the most enemy value under the blasts (layStick).
-// It speeds up for the run, and lets each bomb go a bit further ahead of its mark than the one before (ahead), so the blasts walk
-// down the line in quick succession also under a slow airship.
-function bombMark(x, y, ahead, mark) { return { id: -1, point: true, alive: true, r: 0, hp: 1, incoming: 0, x, y, ahead, mark }; }
-function leadOf(u, w, n) { const gap = bombGap(w); return n > 1 ? Math.max(0, Math.min(gap - u.spd * RUN_SPEED * RUN_BEAT, gap * 0.6, 140 / (n - 1))) : 0; }
-function onRun(u) { return !!u.run && (u.runEnd > 0 || u.runI > 0); } // (a strike order's stick is laid out from take-off: its run starts with the first bomb)
+// Every bomber lays its whole load in one pass, a bomb for every Age (UNITS: sortie or ammo): a straight line of bombs along its
+// flight path, each one's centre bombGap past the last, so neighbouring blasts overlap by 30% of their radius. One bomb of the
+// line falls right on the target; which one is the bomber's choice, whatever puts the most enemy value under the blasts.
+// GEP 2026-12-23: "drop their bombs as they pass by behind them, to strike again it must return back and rearm", "including air
+// ships". So a bomber flies over its target and lets go of each bomb over the bomb's own mark: the bomb keeps little of its speed
+// (BOMB_KEEP) and falls away behind it, and the blasts go up one after another in its wake. With that one pass its load is spent
+// (endStick) and it flies home to rearm; the airships of Age 2 too.
+// It speeds up for the run, a slow one more, so the blasts follow each other within about RUN_BEAT seconds.
+const RUN_BEAT = 1, RUN_MIN = 1.5, RUN_MAX = 2.2, BOMB_KEEP = 0.35, BOMB_G = 90;
+function fallTime(alt) { return Math.sqrt(2 * Math.max(6, alt) / BOMB_G); } // seconds a bomb takes to the ground from that height
+function runK(u) { return Math.max(RUN_MIN, Math.min(RUN_MAX, bombGap(u.weapons[0]) / (u.spd * RUN_BEAT))); }
+function runDrop(u) { const w = u.weapons[0]; return BOMB_KEEP * u.spd * runK(u) * fallTime(u.plane ? ALT * (w.level ? 1.5 : 0.45) : ALT * 1.15); } // how far ahead of its mark it will let a bomb go, at the speed and height of its run
+function runSpeed(u, dt, home) { u.vk = (u.vk || 1) + Math.max(-1.5 * dt, Math.min(1.5 * dt, (!home && onRun(u) ? runK(u) : 1) - (u.vk || 1))); } // it picks up speed for its bomb run
+function bombMark(x, y, mark) { return { id: -1, point: true, alive: true, r: 0, hp: 1, incoming: 0, x, y, mark }; }
+function overMark(u, m) { return (m.x - u.x) * u.runX + (m.y - u.y) * u.runY <= BOMB_KEEP * u.spd * (u.vk || 1) * fallTime(altOf(u)) && !u.ext; }
+function runPoint(u) { const m = u.run[0], al = (u.x - m.x) * u.runX + (u.y - m.y) * u.runY + Math.max(40, u.spd * (u.vk || 1) * 0.6); return { x: m.x + u.runX * al, y: m.y + u.runY * al }; } // where it steers on its run: the line of its marks, a little ahead of it
+function onRun(u) { // (a strike order's stick is laid out from take-off: its run starts when it gets there)
+  if (!u.run) return false;
+  const m = u.run[0];
+  return u.runEnd > 0 || u.runI > 0 || (m.x - u.x) * u.runX + (m.y - u.y) * u.runY < 2.5 * u.spd * runK(u);
+}
 // Called every step while a bomber with bombs ready closes on its target t: true once its stick is laid out (u.run, the marks in
-// the order they fall; from then on it flies down them and lets go of a bomb as each comes in range).
+// the order they fall, along the line runX, runY; from then on it flies down them and drops a bomb over each).
 function layStick(s, u, w, t, foes) {
   if (!w.splash) return false;
-  const n = u.ammo != null ? u.ammo : u.def.stick || 1, gap = bombGap(w), ah = leadOf(u, w, n), rg = rangeOf(u, w) + u.r, d = hyp(t.x - u.x, t.y - u.y);
-  if (d > (n - 1) * gap + rg + t.r || u.layT > s.t) return false;
+  const n = u.ammo, gap = bombGap(w), v = u.spd * runK(u), ah = runDrop(u), room = ah + v * 0.35, d = hyp(t.x - u.x, t.y - u.y);
+  if (d > (n - 1) * gap + room || u.layT > s.t) return false;
   let ux = (t.x - u.x) / (d || 1), uy = (t.y - u.y) / (d || 1);
   if (d < 6) { ux = u.plane ? dcos(u.head || 0) : u.face || 1; uy = u.plane ? dsin(u.head || 0) : 0; } // right over it
   else if (u.plane && Math.abs(angDiff(datan2(uy, ux), u.head || 0)) > 0.35) return false; // still turning in
   u.layT = s.t + 0.2;
-  // where the target will be when its bomb, the i-th of the stick, comes down
-  const v = u.spd * RUN_SPEED, eta = i => Math.max(0, d - rg - i * ah) / v + Math.min(d, rg + i * ah) / (PROJ_SPEED.bomb + v);
-  const lead = i => t.kind === 'unit' && t.moving && t.hx != null ? Math.min(40, t.spd * (t.terrK || 1) * eta(i)) : 0;
-  let q0 = lead((n - 1) / 2), X = t.x + (q0 ? t.hx * q0 : 0), Y = t.y + (q0 ? t.hy * q0 : 0);
-  // the enemy value under a bomb i places before or past the target's (worth[i + n - 1]): what it would take off each foe there
-  const att = attOf(s, u), worth = new Array(2 * n - 1).fill(0), R = w.splash;
+  // where the target will be when its bomb comes down: the bomber picks up speed until it is over it, then the bomb falls
+  const v0 = u.spd * (u.vk || 1), acc = 1.5 * u.spd, go = Math.max(0, d - ah), up = Math.max(0, (v * v - v0 * v0) / (2 * acc));
+  const eta = (go < up ? (Math.sqrt(v0 * v0 + 2 * acc * go) - v0) / acc : Math.max(0, v - v0) / acc + (go - up) / v) + ah / (BOMB_KEEP * v);
+  const pace = e => e.kind === 'unit' && e.moving && e.hx != null ? e.spd * (e.terrK || 1) : 0;
+  const q0 = Math.min(60, pace(t) * eta), X = t.x + (q0 ? t.hx * q0 : 0), Y = t.y + (q0 ? t.hy * q0 : 0);
+  // the enemy value under a bomb i places before or past the target's (worth[i + n - 1]): what it would take off each foe that
+  // will be there when it comes down, a beat later than the one before it
+  const att = attOf(s, u), worth = new Array(2 * n - 1).fill(0), R = w.splash, beat = gap / v;
   const weigh = e => {
     if (e.fly) return;
-    const rx = e.x - X, ry = e.y - Y, al = rx * ux + ry * uy, lat = Math.abs(ry * ux - rx * uy), reach = R + e.r;
-    if (lat > reach || al > (n - 1) * gap + reach || al < -(n - 1) * gap - reach) return;
+    const p = pace(e), far = (n - 1) * gap + R + e.r + (p ? 60 : 0);
+    if (Math.abs(e.x - X) > far || Math.abs(e.y - Y) > far) return;
     let v = -1;
-    for (let i = Math.max(1 - n, Math.ceil((al - reach) / gap)); i <= Math.min(n - 1, Math.floor((al + reach) / gap)); i++) {
-      const q = hyp(al - i * gap, lat) - e.r; if (q > R) continue;
+    for (let i = 1 - n; i < n; i++) {
+      const q1 = p ? Math.min(60, p * Math.max(0, eta + i * beat)) : 0, rx = e.x - X + (q1 ? e.hx * q1 : 0), ry = e.y - Y + (q1 ? e.hy * q1 : 0);
+      const q = hyp(rx - i * gap * ux, ry - i * gap * uy) - e.r; if (q > R) continue;
       if (v < 0) v = (e.hq ? 4000 : e.cost || 0) * Math.min(1, damage(att, w, e).dmg / e.maxHp);
       worth[i + n - 1] += v * (1 - 0.5 * Math.max(0, q) / R);
     }
   };
   if (!u.def.raid) for (const e of foes.units) weigh(e);
   for (const e of foes.blds) weigh(e);
-  // the target takes bomb k (0: the first) of those it still has room to drop before it; between equals the one nearest the middle
-  let k = 0, bv = -1;
-  for (let c = Math.min(n - 1, Math.floor((d + 10) / gap)); c >= 0; c--) {
+  // the target takes bomb k (0: the first) of those it still has room to drop before it: the whole line on the map if it can be,
+  // then the most value; between equals the one nearest the middle
+  const off = c => { const e = X + ux * (n - 1 - c) * gap; return e < 10 || e > W - 10; };
+  let k = 0, bv = -1, bo = true;
+  for (let c = Math.max(0, Math.min(n - 1, Math.floor((d - ah + 10) / gap))); c >= 0; c--) {
     let v = 0; for (let i = 0; i < n; i++) v += worth[i - c + n - 1];
+    const o = off(c); if (o && !bo) continue;
+    if (bo && !o) { bo = false; bv = -1; }
     if (v > bv * 1.001 || (v >= bv * 0.999 && Math.abs(c - (n - 1) / 2) < Math.abs(k - (n - 1) / 2))) { bv = Math.max(v, bv); k = c; }
   }
-  if (d > k * gap + rg + t.r) return false; // not there yet
-  if (q0) { q0 = lead(k); X = t.x + t.hx * q0; Y = t.y + t.hy * q0; }
+  if (d > k * gap + room) return false; // not there yet
   // near the edge of the field the line bends in, so its far end still falls on it
   const lo = TOP, hi = s.map && s.map.sea ? s.map.H - 20 : BOT, L = (n - 1 - k) * gap, far = Y + uy * L;
   if (L > 0 && (far < lo || far > hi)) { uy = Math.max(-0.9, Math.min(0.9, ((far < lo ? lo : hi) - Y) / L)); ux = (ux < 0 ? -1 : 1) * Math.sqrt(1 - uy * uy); }
   const run = [];
   for (let i = 0; i < n; i++) {
     const x = X + ux * (i - k) * gap, y = Y + uy * (i - k) * gap;
-    if (i !== k && (x < 10 || x > W - 10)) { if (i > k) break; continue; } // off the map: that bomb stays aboard for another pass
-    run.push(bombMark(x, y, run.length * ah, i === k ? t : null));
+    if (i !== k && (x < 10 || x > W - 10)) { if (i > k) break; continue; } // off the map: that bomb goes home again
+    run.push(bombMark(x, y, i === k ? t : null));
   }
-  u.run = run; u.runI = 0; u.lock = null; u.ext = 0;
+  u.run = run; u.runAt = null; u.runI = 0; u.lock = null; u.ext = 0; u.runX = ux; u.runY = uy;
   u.runEnd = s.t + 6 + n * gap / u.spd; // (a run it cannot finish is called off)
   return true;
 }
-// The stick is laid (or called off): the bomb bay is empty, or what is left waits for the next pass.
+// The stick is laid (or called off): one pass and the bomber is done, whatever is left in its bomb bay (GEP 2026-12-23: "to strike
+// again it must return back and rearm"). A run it broke off before the first bomb it flies again.
 function endStick(s, u, w, st) {
-  u.run = null; u.runI = 0; st.target = null; st.retarget = 0;
-  st.cd = u.ammo > 0 ? 1 : w.cd / rofOf(u, s);
+  if (u.runI > 0) { u.ammo = 0; u.passT = s.t + fallTime(altOf(u)) + 0.3; }
+  u.run = u.runAt = null; u.runI = 0; st.target = null; st.retarget = 0; st.cd = 1;
 }
 // The defense school's strike doctrines, of the player who owns strike building b or strike k (pl): damage, and how much faster
 // a strike drains a veil it meets (GEP 2026-12-21).
@@ -4079,9 +4118,11 @@ function launchStrike(s, b) {
   ev(s, { k: 'strike', id: k.id, kind: k.kind, side: b.side, x: b.x, y: b.y, tx: k.tx, ty: k.ty, r: k.r, flight: k.flight });
   alert(s, b.side, st.kind === 'icbm' ? 'ICBM launched' : 'Orbital lances charging', st.kind === 'icbm' ? 'Enemy ICBM launched!' : 'Orbital strike targeting your base!');
 }
+// A veil that is up: its generator is finished (one still being built shields nothing) and it has strength left.
+function veilUp(g) { return g.alive && g.cons == null && g.sh > 0; }
 function shieldAbsorb(s, side, x, y, dmg) {
   for (const g of s.buildings) {
-    if (!g.alive || g.side !== side || !g.def.shield || g.sh <= 0) continue;
+    if (g.side !== side || !g.def.shield || !veilUp(g)) continue;
     if (hyp(g.x - x, g.y - y) > g.def.shield.radius) continue;
     dmg = soakVeil(s, g, dmg);
     ev(s, { k: 'shield', id: g.id, x, y, broke: g.sh <= 0 });
@@ -4118,7 +4159,7 @@ function veilOver(s, side, ux, uy, x, y) {
   const L = veilsOf(s);
   for (let i = 0; i < L.length; i++) {
     const g = L[i];
-    if (!g.alive || g.side === side || !(g.sh > 0)) continue;
+    if (g.side === side || !veilUp(g)) continue;
     const R2 = g.def.shield.radius * g.def.shield.radius, dx = x - g.x, dy = y - g.y, ex = ux - g.x, ey = uy - g.y;
     if (dx * dx + dy * dy <= R2 && ex * ex + ey * ey > R2) return g;
   }
@@ -4177,7 +4218,7 @@ function veilCatch(s, k, path, f0, f1, dmg) {
   while (dmg > 0) {
     let g = null, fc = 2;
     for (const v of s.buildings) {
-      if (!v.alive || v.side === k.side || !v.def.shield || v.sh <= 0 || !inDome(v, path(f1))) continue;
+      if (v.side === k.side || !v.def.shield || !veilUp(v) || !inDome(v, path(f1))) continue;
       let a = f0, b = f1;
       if (inDome(v, path(a))) a = b; // the veil came back up around it: caught where it is now
       while (b - a > 1e-5) { const m = (a + b) / 2; if (inDome(v, path(m))) b = m; else a = m; } // the point where it meets the dome
@@ -4204,10 +4245,10 @@ function updateStrikes(s, dt) {
     const foe = 1 - k.side;
     if (k.kind === 'icbm') {
       const f = k.t / k.flight;
-      // terminal phase: every ready missile-defense battery of the defender whose ring it is headed into gets one shot at it
+      // terminal phase: every finished, ready missile-defense battery of the defender whose ring it is headed into gets one shot at it
       if (f > 0.55) for (const g of s.buildings) {
         if (!k.alive) break;
-        if (!g.alive || g.side !== foe || !g.def.abm || g.abmCd > 0 || k.tried.has(g.id) || hyp(k.tx - g.x, k.ty - g.y) > g.def.abm.radius) continue;
+        if (!g.alive || g.cons != null || g.side !== foe || !g.def.abm || g.abmCd > 0 || k.tried.has(g.id) || hyp(k.tx - g.x, k.ty - g.y) > g.def.abm.radius) continue;
         const ab = abmStats(g); k.tried.add(g.id); g.abmCd = ab.reload;
         const hit = s.rand() < ab.chance * (1 - strikeMod(s, k.pl, 'strikeEvade')); // the attacker's penetration aids
         ev(s, { k: 'intercept', id: k.id, from: g.id, x: g.x, y: g.y, hit, f });
@@ -5059,7 +5100,7 @@ function step(s, dt) {
   for (const u of actors) {
     if (mvU) { const m = Math.abs(mvU.x - mvX); if (m > mv.d) mv.d = m; } mvU = u; mvX = u.x;
     if (u.stunT > s.t) { u.moving = false; continue; } // knocked out by an EMP: no shots, no steps, cooldowns wait
-    if (u.recall) { if (u.plane) flyPlane(s, u, null, dt); else heliHome(s, u, dt); continue; } // sent home by an EMP: no shots until it has rearmed
+    if (u.recall || (u.def && u.def.sortie && u.ammo <= 0)) { if (u.plane) flyPlane(s, u, null, dt); else heliHome(s, u, dt); continue; } // out of bombs, or sent home by an EMP: no shots until it has rearmed
     const foes = foesBy[u.side];
     let engaged = false, chase = null;
     // a brawler (Sepulchre walker) closes in while shooting; once its melee weapon has a foe within reach it stops, holds the gun and strikes
@@ -5086,15 +5127,18 @@ function step(s, dt) {
       }
       const t = st.target;
       if (!t) return;
-      const d = gapTo(u, t), rg = fireRange(s, u, wi, t, d) + (t.ahead || 0); // -1 when cover blocks the shot: walk on for a clear one
+      if (wi === 0 && w.proj === 'bomb' && u.kind === 'unit') { // a bomber never stops: it drops each bomb as it passes over its mark
+        if (u.run && overMark(u, t)) { fire(s, u, wi, t); if (u.runI >= u.run.length) endStick(s, u, w, st); }
+        chase = u.aim = t; return;
+      }
+      const d = gapTo(u, t), rg = fireRange(s, u, wi, t, d); // -1 when cover blocks the shot: walk on for a clear one
       if (wi === 0 && d > rg) chase = chaseOf(u, t, rg);
       if (wi === 0 && brawl) { engaged = true; u.aim = mt; return; }
       // a mage whose first spell finds nothing it can hurt (forked lightning against tanks) stops for its thunderbolt instead
       const lead = wi === 0 || (w.spell && !u.ws[0].target);
       if (d <= rg) {
         if (lead) { if (u.def && u.def.brawl && !t.fly) chase = t; else engaged = true; } // a brawler keeps walking in, firing as it goes
-        const loose = wi === 0 && w.proj === 'bomb' && w.splash && u.kind === 'unit' && !t.point; // bombs only ever fall on the marks of a stick (layStick): this one isn't laid out yet
-        if (st.cd <= 0 && !loose && (!u.plane || planeCanFire(u, t, w)) && (!u.sea || shipCanFire(u, t, wi))) { fire(s, u, wi, t); st.cd = t.point ? STICK : w.cd / rofOf(u, s); if (t.point && u.run && u.runI >= u.run.length) endStick(s, u, w, st); }
+        if (st.cd <= 0 && (!u.plane || planeCanFire(u, t, w)) && (!u.sea || shipCanFire(u, t, wi))) { fire(s, u, wi, t); st.cd = w.cd / rofOf(u, s); }
       }
       if (lead) u.aim = t;
     });
@@ -5124,7 +5168,9 @@ function step(s, dt) {
     }
     if (!engaged) {
       let tx, ty, march = false, tgt = null;
-      if (spot) { tx = spot.x; ty = spot.y; }
+      if (u.def.sortie) runSpeed(u, dt, false); // (an airship)
+      if (u.run) { const q = runPoint(u); tx = q.x; ty = q.y; }
+      else if (spot) { tx = spot.x; ty = spot.y; }
       else if (chase && !u.def.aura) { tx = chase.x; ty = chase.y; tgt = chase; }
       else if (u.def.aura && (tx = warlordSpot(s, u)) != null) { ty = u.y; }
       else if (u.carrier != null) { const a = (u.id % 6) * 1.047; tx = u.cx + dcos(a) * 36; ty = u.cy + dsin(a) * 36; } // a carrier's helicopter waits over its deck
@@ -5138,7 +5184,7 @@ function step(s, dt) {
       if (s.map && !u.fly) { const wp = TR.steer(s, u, tx, ty, march, tgt); if (wp) { tx = wp.x; ty = wp.y; } }
       const dx = tx - u.x, dy = ty - u.y, d = hyp(dx, dy) || 1;
       const far = (march || (spot && u.def.escort)) && !u.fly && (u.side === 0 ? u.x < W / 2 && front[0] - u.x > MARCH_GAP : u.x > W / 2 && u.x - front[1] > MARCH_GAP); // out of combat: own half, nobody near yet
-      let ex = dx / d, ey = dy / d, sp = Math.min(d, u.spd * (u.fly ? (u.run && onRun(u) ? RUN_SPEED : 1) : u.terrK || 1) * (far ? MARCH_K : 1) * (u.rootT > s.t ? 0 : 1) * (u.auraT > s.t && u.aura.spd ? 1 + u.aura.spd : 1) * (u.def.sprint && tgt && gapTo(u, tgt) < u.def.sprint.r ? u.def.sprint.k : 1) * dt);
+      let ex = dx / d, ey = dy / d, sp = Math.min(d, u.spd * (u.fly ? u.vk || 1 : u.terrK || 1) * (far ? MARCH_K : 1) * (u.rootT > s.t ? 0 : 1) * (u.auraT > s.t && u.aura.spd ? 1 + u.aura.spd : 1) * (u.def.sprint && tgt && gapTo(u, tgt) < u.def.sprint.r ? u.def.sprint.k : 1) * dt);
       if (s.map && !u.fly && march) { const a = TR.avoid(s, u, ex, ey, sp, dt); if (a) { ex = a.x; ey = a.y; sp = a.sp; } } // on the march: pass slower friends, or fall in behind
       u.x += ex * sp; u.y += ey * sp; u.hx = ex; u.hy = ey;
       if (Math.abs(dx) > 1) u.face = dx > 0 ? 1 : -1;
@@ -5225,7 +5271,7 @@ function step(s, dt) {
   shipSep(live);
   if (s.map) for (const u of live) if (!u.fly) { if (u.sea) TR.collideSea(s, u); else TR.collide(s, u); }
   const skyHi = s.map && s.map.sea ? Math.max(BOT, s.map.H - 40) : BOT; // aircraft fly out over the sea too (the coast's sea lies below the lane)
-  for (const u of live) if (!u.sea) { u.y = Math.max(TOP, Math.min(u.fly ? skyHi : BOT, u.y)); u.x = Math.max(60, Math.min(W - 60, u.x)); }
+  for (const u of live) if (!u.sea) { u.y = Math.max(TOP, Math.min(u.fly ? skyHi : BOT, u.y)); if (!u.plane || u.ammo == null) u.x = Math.max(60, Math.min(W - 60, u.x)); } // (bombers fly out over the edge: flyPlane)
   if (s.map) for (const u of live) if (!u.fly) { if (u.sea) TR.afterSea(s, u, dt); else TR.afterMove(s, u, dt); } // cover, concealment, high ground, speed, crushing
   lineWorks(s, live, dt); // moats, trenches, wire, claymores, ward domes... on the wall lines
   for (const m of s.mines) {

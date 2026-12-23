@@ -61,20 +61,31 @@ export const HOUSE = {
 };
 export const ROOFS = [[P.thatch, P.thatchD], [P.roof, P.roofD], [P.slate, P.slateD]];
 const SHUT = ['#5b7a4d', '#7a3b2e', '#3f5d7a', '#6b5a3a'];
-// returns the house's Kit geometry and a few spots on it where fire shows (local)
-export function houseGeometry(h, stage, foot = 1.5) {
-  const st = HOUSE[h.style] || HOUSE.cottage, rf = ROOFS[h.roof % 3], R0 = rng(h.id * 7919 + 17), Rs = rng(h.id * 104729 + stage * 977 + 5);
+// the other races' houses are models (world.js); their rubble is of the same stuff: log and hide, white stone and green tiles, dark stone under snow
+const RUBBLE = { orc: { wall: '#5b4330', beam: '#3a2a1f', sill: '#857f76', roof: '#77593a' }, elf: { wall: '#c4c2be', beam: '#94793c', sill: '#99968f', roof: '#3d6a5a' }, dwarf: { wall: '#4f5a68', beam: '#40312a', sill: '#8b8f94', roof: '#aebfce' } };
+// returns the house's Kit geometry and a few spots on it where fire shows (local); land: whose house the rubble (stage 3) was, if not the humans'
+export function houseGeometry(h, stage, foot = 1.5, land = null) {
+  const own = RUBBLE[land], st = Object.assign({}, HOUSE[h.style] || HOUSE.cottage, own), rf = own ? [own.roof, own.roof] : ROOFS[h.roof % 3], R0 = rng(h.id * 7919 + 17), Rs = rng(h.id * 104729 + stage * 977 + 5);
   const k = new Kit(h.id * 31 + stage, { jit: 0.05 });
   const w = h.w, d = h.d, W2 = w / 2, D2 = d / 2, hw = st.h, hr = D2 * st.pitch * 1.25;
   const front = R0() < 0.5 ? 1 : -1, shutter = SHUT[Math.floor(R0() * 4)], fire = [];
   const ruin = stage === 3, broken = stage >= 2;
-  k.box(w + 0.8, 2.6 + foot, d + 0.8, 0, -foot, 0, st.sill); // plinth down into the slope
+  if (!ruin) k.box(w + 0.8, 11.6 + foot, d + 0.8, 0, -foot - 9, 0, st.sill); // plinth down into the slope (and past it: craters dig there)
   if (ruin) { // a heap: broken wall stubs, a chimney, beams and roof tiles in the rubble
-    for (let i = 0; i < 14; i++) k.box(3 + Rs() * 5, 1.5 + Rs() * 2.5, 3 + Rs() * 4, (Rs() - 0.5) * w * 0.8, 1, (Rs() - 0.5) * d * 0.8, i % 3 ? st.wall : '#8d8577', 0, { ry: Rs() * 3, rz: (Rs() - 0.5) * 0.6 });
-    for (let i = 0; i < 6; i++) k.box(1 + Rs() * 1.5, 1 + Rs(), 2 + Rs() * 3, (Rs() - 0.5) * w * 0.7, 3, (Rs() - 0.5) * d * 0.7, rf[0], 0, { ry: Rs() * 3, rx: (Rs() - 0.5) });
-    for (let i = 0; i < 4; i++) { const a = [(Rs() - 0.5) * w * 0.8, 2, (Rs() - 0.5) * d * 0.8], b = [a[0] + (Rs() - 0.5) * 14, 2 + Rs() * 7, a[2] + (Rs() - 0.5) * 10]; k.beam(a, b, 0.9, st.beam); }
-    for (const [sx, sz] of [[-1, -1], [1, 1], [1, -1]]) if (Rs() < 0.75) k.box(2.2, 2 + Rs() * 5, 2.2, sx * (W2 - 1), 2, sz * (D2 - 1), st.wall);
-    if (st.chimney) k.box(2.8, 9, 2.8, W2 * 0.55, 2, D2 * 0.3, P.stoneD);
+    // the plinth has burst too: its floor in shifted slabs sunk into the ground, the outer course in broken stones, some rolled off
+    // (they reach deep: craters dig the ground away round them)
+    const nx = Math.max(2, Math.round(w / 9)), nz = Math.max(2, Math.round(d / 8)), deep = foot + 4;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) k.box(w / nx * (0.9 + Rs() * 0.12), deep - 0.5 + Rs() * 1.7, d / nz * (0.9 + Rs() * 0.12), ((i + 0.5) / nx - 0.5) * w * 0.94, -deep, ((j + 0.5) / nz - 0.5) * d * 0.94, shade(st.sill, 0.62 + Rs() * 0.16), 0, { ry: (Rs() - 0.5) * 0.3, rx: (Rs() - 0.5) * 0.14, rz: (Rs() - 0.5) * 0.14 });
+    for (const [L, x0, z0, ux, uz] of [[w, -W2, -D2, 1, 0], [w, -W2, D2, 1, 0], [d, -W2, -D2, 0, 1], [d, W2, -D2, 0, 1]]) for (let t = Rs() * 2; t < L;) {
+      const l = 1.8 + Rs() * 2.4, off = Rs() < 0.3 ? 1.5 + Rs() * 3 : Rs() * 0.7, nX = uz ? Math.sign(x0) : 0, nZ = ux ? Math.sign(z0) : 0;
+      if (Rs() < 0.8) k.box(l, 1.4 + Rs() * 1.7 + (off > 1.5 ? 0 : 1.5), 1.8 + Rs() * 1.2, x0 + ux * (t + l / 2) + nX * off, off > 1.5 ? -0.9 : -1.5, z0 + uz * (t + l / 2) + nZ * off, shade(st.sill, 0.78 + Rs() * 0.3), 0, { ry: (uz ? PI / 2 : 0) + (Rs() - 0.5) * (off > 1.5 ? 2.4 : 0.35), rz: (Rs() - 0.5) * (off > 1.5 ? 0.6 : 0.14), rx: (Rs() - 0.5) * 0.2 });
+      t += l + Rs() * 0.8;
+    }
+    for (let i = 0; i < 16; i++) k.box(2.4 + Rs() * 4.6, 1.8 + Rs() * 2.6, 2.4 + Rs() * 3.8, (Rs() - 0.5) * w * 0.85, -0.4 + Rs() * 0.8, (Rs() - 0.5) * d * 0.8, i % 3 ? st.wall : '#8d8577', 0, { ry: Rs() * 3, rz: (Rs() - 0.5) * 0.6 });
+    for (let i = 0; i < 9; i++) k.box(1 + Rs() * 1.5, 0.7 + Rs() * 0.8, 2 + Rs() * 3, (Rs() - 0.5) * w * 0.9, 0.6 + Rs() * 1.6, (Rs() - 0.5) * d * 0.7, rf[0], 0, { ry: Rs() * 3, rx: (Rs() - 0.5) });
+    for (let i = 0; i < 4; i++) { const a = [(Rs() - 0.5) * w * 0.8, 0.5, (Rs() - 0.5) * d * 0.8], b = [a[0] + (Rs() - 0.5) * 14, 1.5 + Rs() * 6, a[2] + (Rs() - 0.5) * 10]; k.beam(a, b, 0.9, st.beam); }
+    for (const [sx, sz] of [[-1, -1], [1, 1], [1, -1]]) if (Rs() < 0.75) k.box(2.2, 5 + Rs() * 5, 2.2, sx * (W2 - 1), -2, sz * (D2 - 1), st.wall);
+    if (st.chimney) k.box(2.8, 12, 2.8, W2 * 0.55, -2, D2 * 0.3, P.stoneD);
     fire.push([0, 5, 0], [W2 * 0.4, 4, 0]);
     return { geo: k.geometry(), fire };
   }

@@ -1,10 +1,13 @@
 // Lanefront "next" renderer: the low fog of the storm (GEP 2026-12-23: "denser, a lot closer to the ground, units who go through
-// it momentarily part the fog, the fog closes up behind units, explosions momentarily also split the fog where they explode").
+// it momentarily part the fog, the fog closes up behind units, explosions momentarily also split the fog where they explode"; then
+// "combat also displaces fog", and its density "down like 10%",
+// and "the place where the fog is displaced thinner than what it is now": the gaps a third narrower).
 // A thick layer lying on the ground, about as deep as a soldier is high. Hills, trees, walls and houses stand out of it; it
 // follows the land, gathers in hollows and thins out on slopes and tops. It is no thing of its own: every material works out how
 // much fog lies between the eye and the spot it draws (scene.fogNode), so nothing is sorted and it costs no draw call.
 //   land   a coarse map of the ground's height under the fog and of how much fog gathers there, made once a map
-//   open   a finer one of where the fog is parted: units and blasts push it aside here on the processor, it closes by itself
+//   open   a finer one of where the fog is parted: units, blasts and the fighting push it aside here on the processor, it closes
+//          by itself
 // The far sides' haze (air.js) lies behind it. It shows only what the player sees: hidden enemies leave no trail.
 import * as THREE from 'three/webgpu';
 import { Fn, If, abs, cameraPosition, clamp, exp, float, fog, length, max, mix, positionWorld, smoothstep, texture, time, uniform, vec2, vec4 } from 'three/tsl';
@@ -13,6 +16,7 @@ import { U, fogNode } from './rig.js';
 
 const TOP = 12;        // how high the fog stands over level ground, about (px: a soldier is 13 tall)
 const DENSE = 0.3;     // how fast it hides what is behind it (per px of the way through)
+const MOST = 0.87;      // what it hides at its thickest (0.97 until GEP asked for 10% less)
 const SUN = [-0.8, -0.6]; // the side its billows are lit from (world x, z)
 
 const map2 = (type, format) => { const t = new THREE.DataTexture(type === THREE.HalfFloatType ? new Uint16Array(4 * 2) : new Uint8Array(4), 2, 2, format, type); t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
@@ -38,11 +42,12 @@ const lowAt = Fn(([p, land]) => { // (land: what the land map says there)
     If(fine.greaterThan(0), () => { wisp.addAssign(puff(vec2(0)).mul(fine)); lit.addAssign(puff(vec2(SUN[0] * 13, SUN[1] * 13)).mul(fine)); });
     If(fine.lessThan(1), () => { wisp.addAssign(broad(vec2(0)).mul(fine.oneMinus())); lit.addAssign(broad(vec2(SUN[0] * 34, SUN[1] * 34)).mul(fine.oneMinus())); });
     const thick = smoothstep(0.21, 0.68, bank.mul(0.5).add(wisp.mul(0.5))).toVar();
-    // where it has been pushed aside: ragged at the edge, and a little thicker there, for that is where it went
-    const v = at(LOW.open, LOW.openAt, q.add(noise(w.mul(1 / 210)).rg.sub(0.5).mul(17))).r.toVar(), gap = smoothstep(0.2, 0.8, v.add(wisp.sub(0.5).mul(smoothstep(0, 0.2, v)).mul(0.7))), rim = smoothstep(0.01, 0.14, v).mul(smoothstep(0.14, 0.36, v).oneMinus()).mul(fine);
-    const top = thick.mul(0.9).add(0.5).mul(TOP).mul(rim.mul(0.25).add(1)), way = max(top.sub(h), 0).min(TOP * 1.6);
-    const much = way.mul(way).div(top.mul(2)).div(up).mul(thick.mul(1.25).add(0.25)).mul(land.y).mul(gap.mul(0.94).oneMinus()).mul(rim.mul(0.5).add(1)).mul(gustAt(p).mul(0.4).oneMinus()).mul(fine.mul(0.42).add(0.58));
-    out.x.assign(exp(much.mul(-DENSE)).oneMinus().mul(LOW.on).mul(0.97));
+    // where it has been pushed aside: ragged, and it only fades out toward the edge. No thicker rim there: that drew a pale line
+    // round every unit (GEP: "make that outline invisible, it looks like the unit is being circled")
+    const v = at(LOW.open, LOW.openAt, q.add(noise(w.mul(1 / 210)).rg.sub(0.5).mul(10))).r.toVar(), gap = smoothstep(0.04, 0.9, v.add(wisp.sub(0.5).mul(smoothstep(0, 0.5, v)).mul(0.6)));
+    const top = thick.mul(0.9).add(0.5).mul(TOP), way = max(top.sub(h), 0).min(TOP * 1.6);
+    const much = way.mul(way).div(top.mul(2)).div(up).mul(thick.mul(1.25).add(0.25)).mul(land.y).mul(gap.mul(0.94).oneMinus()).mul(gustAt(p).mul(0.4).oneMinus()).mul(fine.mul(0.42).add(0.58));
+    out.x.assign(exp(much.mul(-DENSE)).oneMinus().mul(LOW.on).mul(MOST));
     out.y.assign(clamp(wisp.sub(lit).mul(1.7).add(thick.mul(0.24)).add(0.74), 0.55, 1.25));
   });
   return out;
@@ -102,9 +107,9 @@ export function createLowFog(S) {
   }
 
   // ---- where it is parted: 0 closed, 1 open; over 1: open for longer
-  let C = 6, w = 0, h = 0, F = null, bytes = null, lo = null, hi = null, dirty = false; const M = 130, blasts = [];
+  let C = 4, w = 0, h = 0, F = null, bytes = null, lo = null, hi = null, dirty = false; const M = 130, blasts = [];
   function fresh() {
-    C = S.W * (S.H + 2 * M) > 5e6 ? 8 : 6; const nw = Math.round(S.W / C), nh = Math.round((S.H + 2 * M) / C);
+    C = S.W * (S.H + 2 * M) > 3e6 ? 5 : 4; const nw = Math.round(S.W / C), nh = Math.round((S.H + 2 * M) / C);
     if (nw !== w || nh !== h) { w = nw; h = nh; F = new Float32Array(w * h); bytes = new Uint8Array(w * h); lo = new Int32Array(h); hi = new Int32Array(h); fill(openTex, bytes, w, h); }
     LOW.openAt.value.set(1 / (C * w), S.W / 2 / (C * w), 1 / (C * h), (S.MID + M) / (C * h));
     clear();
@@ -120,7 +125,7 @@ export function createLowFog(S) {
       for (let i = i0, n = j * w + i0; i <= i1; i++, n++) {
         const dx = i - cx; let d = (dx * dx + dy * dy) / (q * q);
         if (lobes) { const a = (Math.atan2(dy, dx) / 6.28319 + 1) * 32, b = Math.floor(a), l = lobes[b & 31] + (lobes[(b + 1) & 31] - lobes[b & 31]) * (a - b); d /= l * l; if (d >= 1) continue; }
-        const e = 1 - d, t = v * (lobes ? e : e * (2 - e)) - F[n]; if (t > 0) F[n] += t * k;
+        const e = 1 - d, t = v * e - F[n]; if (t > 0) F[n] += t * k;
       }
     }
   }
@@ -137,10 +142,19 @@ export function createLowFog(S) {
       }
       for (let i = blasts.length - 1; i >= 0; i--) { const b = blasts[i]; b.t += dt; const u = Math.min(1, b.t / b.rise); part(b.x, b.z, b.r * (0.35 + 0.65 * u * (2 - u)), b.v, 1, b.lobes); if (u >= 1) blasts.splice(i, 1); }
     },
-    // someone on the ground at (x, z), r wide, at this speed: whoever stands still only thins it round them
-    unit(x, z, r, speed, dt) { if (F && dt > 0) part(x, z, 6 + r * 1.3, 0.4 + 0.72 * Math.min(1, speed / 14), Math.min(1, dt * 9)); },
+    // someone on the ground at (x, z), r wide, at this speed: whoever stands still only thins it round them; act: 1 as they strike
+    // or fire, 0 a third of a second later
+    unit(x, z, r, speed, dt, act = 0) { if (F && dt > 0) part(x, z, 5 + r + 2 * act, 0.4 + 0.72 * Math.min(1, speed / 14 + 0.6 * act), Math.min(1, dt * 9)); },
+    // one shove, r wide: a muzzle's breath, a blow, a shot striking (v: 0.4 thins it for a moment .. 1 clears it)
+    shove(x, z, r, v) { if (F) part(x, z, r, v, 0.85); },
+    // along the way of a shot or a beam, from h0 to h1 over the ground: only where that runs through the fog
+    furrow(x0, z0, x1, z1, r, v, h0 = 0, h1 = 0) {
+      const top = TOP + 3; if (!F || (h0 > top && h1 > top)) return;
+      const a = h0 > top ? (h0 - top) / (h0 - h1) : 0, b = h1 > top ? (top - h0) / (h1 - h0) : 1, n = Math.min(80, Math.ceil(Math.hypot(x1 - x0, z1 - z0) * (b - a) / (r * 0.6)));
+      for (let i = 0; i <= n; i++) { const t = a + (b - a) * (n ? i / n : 1); part(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, r, v, 0.85); }
+    },
     // an explosion, its fire s wide
-    blast(x, z, s) { if (F) { const r = Math.min(330, 10 + s * 1.15), p = [3, 5, 8, 13].map(n => [n, Math.random() * 6.283]), lobes = Array.from({ length: 32 }, (_, i) => 0.84 + p.reduce((v, [n, o]) => v + Math.sin(i / 32 * 6.28319 * n + o) * (0.13 - n * 0.006), 0)); blasts.push({ x, z, r, lobes, t: 0, rise: 0.16 + r * 0.0016, v: 1.3 + Math.min(0.7, r / 160) }); if (blasts.length > 60) blasts.shift(); } },
+    blast(x, z, s) { if (F) { const r = Math.min(230, 6 + s * 0.78), p = [3, 5, 8, 13].map(n => [n, Math.random() * 6.283]), lobes = Array.from({ length: 32 }, (_, i) => 0.84 + p.reduce((v, [n, o]) => v + Math.sin(i / 32 * 6.28319 * n + o) * (0.13 - n * 0.006), 0)); blasts.push({ x, z, r, lobes, t: 0, rise: 0.16 + r * 0.0023, v: 1.3 + Math.min(0.7, r / 110) }); if (blasts.length > 60) blasts.shift(); } },
     end() {
       if (!dirty) return; dirty = false;
       for (let j = 0; j < h; j++) for (let n = j * w + lo[j], e = j * w + hi[j]; n <= e; n++) { const v = F[n]; bytes[n] = v >= 1 ? 255 : v * 255; }

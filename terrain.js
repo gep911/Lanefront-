@@ -6,6 +6,9 @@
    cross the whole map, so neither half favours its attacker. Mountains and the deep middle of a lake stop
    every ground unit (GEP 2026-12-17: a more complex map), so the lane splits into routes round them; a map is only used if
    every movement type still has a fair way across and no stretch of the lane is squeezed shut (validate).
+   The ground itself rises and falls (GEP 2026-12-23, with pictures of another RTS: "small hills that you can walk over, larger
+   mountains that you can not"): long gentle swells from end to end, knolls, hills and whalebacks on top of them, all of it easy
+   to walk over, falling away into low basins round the water; and steep rock stacks and massifs of every size to go round.
    How a unit deals with each obstacle depends on how it moves:
      foot     soldiers slip through woods and houses, climb field walls, wade ponds and lake shallows; rocks and mountains stop them
      horse    rides through woods slowly, jumps walls, fords the shallows, goes round houses, rocks and mountains
@@ -146,6 +149,16 @@ function mtnProf(q, walk) {
   if (q >= 1) return MTN_FOOT * bump((q - 1) / (MTN_SKIRT - 1));
   return walk ? MTN_FOOT : MTN_FOOT + (1 - MTN_FOOT) * Math.sqrt(1 - q * q);
 }
+// The rock stacks of the rolling maps (m.steep, GEP 2026-12-23): every part is a stack of its own height (p.k: its share of the
+// mountain's), with a sheer cliff to a nearly flat top. How far the mountain stands above the ground round it at (x, y); walk as above.
+const steepProf = q => 1 - 0.9 * sstep((q - 0.76) / 0.24);
+function mtnAt(m, x, y, walk) {
+  const q = mtnQ(m, x, y); if (q >= MTN_SKIRT) return 0;
+  if (!m.steep || walk || q >= 1) return m.h * mtnProf(q, walk);
+  let h = MTN_FOOT;
+  for (const p of m.parts) { if (Math.abs(x - p.x) > p.R || Math.abs(y - p.y) > p.R) continue; const v = blobQ(p, x, y); if (v < 1) h = Math.max(h, p.k * steepProf(v)); }
+  return m.h * h;
+}
 function mtnBox(m) { // bounds (outline wobble up to 1.4x, then the skirt), for quick rejects
   m.bx0 = m.by0 = Infinity; m.bx1 = m.by1 = -Infinity;
   for (const p of m.parts) {
@@ -157,6 +170,65 @@ function inBlob(b, x, y, pad) { for (const c of b) if (hyp(x - c.x, y - c.y) <= 
 // smooth bump: 1 at the centre, 0 from r outward (cosine profile, no crease at the rim)
 const bump = t => t >= 1 ? 0 : 0.5 + 0.5 * dcos(PI * t);
 const sstep = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+// ---------------------------------------------------------------- the rolling ground (GEP 2026-12-23)
+// Two octaves of value noise, stretched so that broad uplands and valley floors lie flat with a clear slope between them. It is the
+// same seen from both ends of the map (on the island from all four corners), whatever the lands, so nobody holds the high ground by
+// luck; the bases stay flat, and it dies away towards the sea and round every pond and lake (basin): water lies in low ground.
+// map.roll: { h: the uplands' height, L: how far apart the swells are, s: its random numbers, x0, x1: where the bases begin }
+const ROLL_EDGE = 170, BASIN = 105, HIGH_CAP = 19;
+function vnoise(x, y, s) { // 0..1, smooth to the second derivative (no creases on a hillside)
+  const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * u * (u * (u * 6 - 15) + 10), b = v * v * v * (v * (v * 6 - 15) + 10);
+  return (hash3(i, j, s) * (1 - a) + hash3(i + 1, j, s) * a) * (1 - b) + (hash3(i, j + 1, s) * (1 - a) + hash3(i + 1, j + 1, s) * a) * b;
+}
+function rollAt(map, x, y) {
+  const r = map.roll, e = Math.min(x - r.x0, r.x1 - x); if (e <= 0) return 0;
+  const dx = x - map.W / 2, dy = y - map.midY, u = Math.sqrt(dx * dx + 3600), v = map.kind === 'island' ? Math.sqrt(dy * dy + 3600) : y;
+  const n = 0.7 * vnoise(u / r.L, v / r.L, r.s) + 0.3 * vnoise(u / (r.L * 0.46) + 7.3, v / (r.L * 0.46) + 3.1, r.s + 1);
+  return r.h * sstep((n - 0.29) / 0.42) * sstep(e / ROLL_EDGE);
+}
+// 0 at the water, 1 out on the open ground: what pulls the land down into a basin round every pond and lake and along the sea
+function basin(map, x, y) {
+  let k = 1;
+  for (const p of map.ponds) {
+    // (d: how far it is from just outside the shore, the way it lies from the pond's middle; the box holds all that is nearer than BASIN)
+    const R = Math.max(p.rx, p.ry) * 1.12 * (1.21 + (p.a2 || 0)) + BASIN; if (Math.abs(x - p.x) > R || Math.abs(y - p.y) > R) continue;
+    const q = blobQ(p, x, y); if (q <= 1.12) return 0;
+    k *= sstep(hyp(x - p.x, y - p.y) * (1 - 1.12 / q) / BASIN);
+  }
+  const sea = map.sea;
+  if (sea) {
+    k *= sstep((Math.abs(y - sea.y) - seaHW(sea, x) - 4) / BASIN);
+    if (k > 0 && sea.ford) k *= sstep((ellQ(sea.ford, x, y) - 1.03) / 0.5);
+  }
+  return k;
+}
+// A small hill: a wobbly ellipse with a rounded brow (f: how much of it is a flat top); the maps without races keep plain round ones.
+function hillAt(k, x, y) {
+  const dx = x - k.x, dy = y - k.y; if (Math.abs(dx) >= k.r || Math.abs(dy) >= k.r) return 0;
+  if (!k.rx) return k.h * bump(hyp(dx, dy) / k.r);
+  const q = blobQ(k, x, y); return q >= 1 ? 0 : k.h * bump(q <= k.f ? 0 : (q - k.f) / (1 - k.f));
+}
+// The land everything stands on, above the plain: swells and hills, without mountains, ponds or the sea bed. Houses and ruins stand
+// level: the ground is evened out round each (map.pads).
+function rawLand(map, x, y) {
+  let h = map.roll ? rollAt(map, x, y) : 0;
+  for (const k of map.hills) h += hillAt(k, x, y);
+  if (!map.roll) return h;
+  if (h > HIGH_CAP) h = HIGH_CAP + (h - HIGH_CAP) * 0.35; // (a hill on a swell: no towering summits, aircraft fly over them)
+  return h > 0 ? h * basin(map, x, y) : 0;
+}
+function landAtH(map, x, y) {
+  const h = rawLand(map, x, y); if (!map.pads) return h;
+  let free = 1, sw = 0, sh = 0;
+  for (const p of map.pads) { const dx = x - p.x, dy = y - p.y, R = p.r + p.e; if (Math.abs(dx) >= R || Math.abs(dy) >= R) continue; const w = 1 - sstep((hyp(dx, dy) - p.r) / p.e); if (w > 0) { free *= 1 - w; sw += w; sh += w * p.h; } }
+  return sw > 0 ? h * free + sh / sw * (1 - free) : h;
+}
+function levelPads(map) { // (after the lists are final, before rasterize)
+  if (!map.roll) return; map.pads = null; const pads = [];
+  for (const h of map.houses) pads.push({ x: h.x, y: h.y, r: hyp(h.w, h.d) / 2 + 2, e: 24, h: rawLand(map, h.x, h.y) });
+  for (const r of map.ruins) pads.push({ x: r.x, y: r.y, r: hyp(r.w, r.d) / 2, e: 26, h: rawLand(map, r.x, r.y) });
+  map.pads = pads;
+}
 // ---------------------------------------------------------------- the island map (GEP 2026-12-17: 2v2)
 // The sea runs across the middle of the map, between each side's two bases; in the middle a ring of shallows (the ford) round an
 // island is the one way across it for everything on the ground. Every shape here is symmetric under both mirrors of the map
@@ -191,9 +263,8 @@ function seaDepth(sea, x, y) { // how far the bed lies below the plain (the isla
 }
 function heightAt(map, x, y, walk) {
   if (!map) return 0;
-  let h = map.sea ? -seaDepth(map.sea, x, y) : 0;
-  for (const k of map.hills) { const dx = x - k.x, dy = y - k.y; if (Math.abs(dx) < k.r && Math.abs(dy) < k.r) h += k.h * bump(hyp(dx, dy) / k.r); }
-  if (map.mtns) for (const m of map.mtns) { const q = mtnQ(m, x, y); if (q < MTN_SKIRT) h += m.h * mtnProf(q, walk); }
+  let h = landAtH(map, x, y) - (map.sea ? seaDepth(map.sea, x, y) : 0);
+  if (map.mtns) for (const m of map.mtns) h += mtnAt(m, x, y, walk);
   for (const p of map.ponds) { const dx = x - p.x, dy = y - p.y, R = Math.max(p.rx, p.ry) * 1.35; if (Math.abs(dx) < R && Math.abs(dy) < R) { const c = dcos(p.rot), s = dsin(p.rot); const lx = (dx * c + dy * s) / (p.rx * 1.3), ly = (-dx * s + dy * c) / (p.ry * 1.3); h -= p.depth * bump(Math.min(1, hyp(lx, ly))); } }
   return h;
 }
@@ -218,6 +289,16 @@ const BIG = {
   Valley:    { mtn: [0, 1], lake: [0, 1], forest: [1, 2], mid: { mtn: 1, woods: 1, lake: 0.8, ruin: 0.5 }, walls: true },
   Badlands:  { mtn: [1, 2], lake: [1, 1], forest: [1, 2], mid: { rocks: 1, mtn: 1, lake: 0.6, ruin: 0.8 } }
 };
+// The lands of the rolling maps (GEP 2026-12-23), per half: roll: how high the swells stand; knoll, hill, back: [fewest, most] small
+// knolls, hills and long whalebacks (all easy to walk over); butte: [fewest, most] lone rock stacks (nothing on the ground crosses)
+const LIE = {
+  Farmland:  { roll: 10, knoll: [2, 4], hill: [1, 2], back: [0, 1], butte: [2, 3] },
+  Woodland:  { roll: 12, knoll: [2, 4], hill: [1, 3], back: [0, 1], butte: [2, 4] },
+  Highlands: { roll: 14, knoll: [3, 5], hill: [2, 3], back: [1, 1], butte: [3, 5] },
+  Lakeside:  { roll: 10, knoll: [2, 4], hill: [1, 2], back: [0, 1], butte: [2, 4] },
+  Valley:    { roll: 13, knoll: [2, 4], hill: [2, 3], back: [0, 1], butte: [2, 3] },
+  Badlands:  { roll: 12, knoll: [2, 4], hill: [1, 3], back: [0, 1], butte: [4, 6] }
+};
 // Race lands (GEP 2026-12-21): each half of the lane (each quarter of the island) is its own player's race's land. The race
 // picks the half's theme (mostly its home one: Humanity's farmland, the Elves' forest, the Dwarves' highlands, the Orcs'
 // badlands), and every land gets at least one mountain, one water (a lake or a pond) and one forest (place()'s guarantees).
@@ -234,6 +315,7 @@ const LAND_NAME = { human: { Farmland: 'Human farmland', Lakeside: 'Human lakela
 const landRace = r => RACE_LAND[r] ? r : 'human';
 const SIZE = { woods: [60, 92], forest: [96, 128], village: [60, 80], field: [46, 62], hill: [80, 125], rocks: [26, 44], pond: [38, 58], ruin: [30, 36] };
 const PAD_ROCKS = 44; // (a boulder field's circle is drawn wide round its stones, so it may sit closer)
+const PAD_BUTTE = 58; // (a lone rock stack is short: a column parts round it, so it needs less room than a massif)
 const PAD_IMP = 76; // the least gap between two things no ground unit passes (mountains, deep lakes, ponds, boulders): a tank column fits
 function pickW(R, w) { let t = 0; for (const k in w) t += w[k]; let r = R() * t; for (const k in w) { r -= w[k]; if (r <= 0) return k; } return Object.keys(w)[0]; }
 
@@ -247,7 +329,7 @@ function generate(seed, D) {
   for (let attempt = 0; attempt < 14; attempt++) {
     const R = rng((Math.imul(seed | 0, 2654435761) ^ 0x5bd1e995) + attempt * 7919);
     // a map that fails the fairness checks is drawn again; after a few tries with fewer big features, and at last without them
-    const lvl = attempt < 8 ? 0 : attempt < 11 ? 1 : 2, G = { W, H, TOP, BOT, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, coast };
+    const lvl = attempt < 8 ? 0 : attempt < 11 ? 1 : 2, G = { W, H, TOP, BOT, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, coast, rel: D.relief && !D.open };
     let map, theme;
     if (!lands) { theme = OLD_THEMES[Math.floor(R() * OLD_THEMES.length)]; map = layout(R, theme, G, lvl); map.name = map.name || theme; }
     else { // race lands: one theme per half (the same race on both sides: the old mirrored map in that race's land)
@@ -260,8 +342,9 @@ function generate(seed, D) {
     map.seed = seed; map.theme = theme;
     if (lands && lvl === 0 && !landsOk(map)) continue; // (race lands: a land that found no room for its water or woods is drawn again)
     if (coast) { Object.assign(map, { H: D.H, land: H, kind: 'coast', sea: coast }); map.name += ' coast'; }
+    if (G.rel) rolling(map, map.themes || [theme], G, lvl);
     rasterize(map);
-    if (validate(map) || attempt === 13) { roads(map); if (lands) map.attempt = attempt; return map; }
+    if (validate(map) || attempt === 13) { if (lands) map.attempt = attempt; return map; }
   }
 }
 
@@ -299,28 +382,36 @@ function generateIsland(seed, D) {
       ford: { x: CXM, y: MIDY, rx: 235 + R() * 35, ry: 150 + R() * 22, k4: 0.01 + R() * 0.03, k6: (R() - 0.5) * 0.06 },
       isle: { x: CXM, y: MIDY, rx: 118 + R() * 24, ry: 56 + R() * 12, k4: 0.05 + R() * 0.06, k6: (R() - 0.5) * 0.08 } };
     const top = Math.round(MIDY - sea.hw1 - 14); // the top half's plain ends at the sea
-    const G = { W, H: top + 36, TOP, BOT: top, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, isle: sea, R, lands: !!lands };
+    const G = { W, H: top + 36, TOP, BOT: top, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, isle: sea, R, lands: !!lands, rel: D.relief && !D.open };
     let map;
     if (lands) { let t = lands.map(l => pickW(R, ISLE_LAND[l])); if (one) t = t.map(() => t[0]); map = one ? layout(R, t[0], G, lvl) : joinIsle(R, t, G, lvl, H); Object.assign(map, { lands, themes: t, asym: !one && !D.open }); th = t; }
     else map = layout(R, th[0], G, lvl);
     const theme = th[0];
     Object.assign(map, { H, BOT, kind: 'island', sea, midY: MIDY, bdy: D.BASE_DY, band: H - D.BASE_DY - 2 * TOP });
     map.seed = seed; map.theme = theme; map.name = 'Island crossing (' + (lands && !one ? 'four lands' : lands ? LAND_NAME[lands[0]][theme] || theme : theme).toLowerCase() + ')';
+    if (G.rel) rolling(map, map.themes || [theme], G, lvl);
     rasterize(map);
-    if (validateIsle(map) || attempt === 13) { roadsIsle(map); map.attempt = attempt; return map; }
+    if (validateIsle(map) || attempt === 13) { map.attempt = attempt; return map; }
   }
+}
+
+// The swells under the whole map: as high on both sides (the mean of the lands' own), whatever the lands.
+function rolling(map, themes, G, lvl) {
+  let h = 0; for (const t of themes) h += LIE[t].roll / themes.length;
+  map.roll = { h, L: 330 + hash3(G.seed, 5, 1) * 90, s: Math.imul(G.seed, 7919) + 77, x0: map.x0 - 50, x1: map.x1 + 50 };
+  levelPads(map);
 }
 
 // Features are placed in the left half (and one optional centre feature straddling the middle), then mirrored.
 function layout(R, theme, G, lvl) {
   const { W, H, TOP, BOT, CXM, x0 } = G, MIDY = (TOP + BOT) / 2;
-  const map = { W, H, TOP, BOT, x0: G.x0, x1: G.x1, hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], roads: [], ver: 1, theme };
+  const map = { W, H, TOP, BOT, x0: G.x0, x1: G.x1, hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], ver: 1, theme };
   if (G.open) { map.name = 'Open field'; return map; } // no features at all (tests, or a plain match)
   const wts = THEMES[theme], big = G.isle ? ISLE_BIG[theme] : BIG[theme], feats = [], K = (BOT - TOP) / 320 * (G.isle ? 0.8 : 1); // K: lane depth against the old 7-row lane (320), so a wider lane gets as much cover per acre (an island quarter shares its room with the ford and the big mountain)
   const cnt = ([a, b]) => { const n = a + Math.floor(R() * (b - a + 1)); return lvl >= 2 ? 0 : lvl ? Math.max(0, n - 1) : n; };
   // clear of what is already placed: pad between outlines, PAD_IMP between two impassable ones, woods may run into woods;
   // mirrored twins keep apart too
-  const clearOf = (x, y, r, pad, imp, kind) => feats.every(f => hyp(f.x - x, f.y - y) >= f.r + r + (imp && f.imp ? Math.max(pad, kind === 'rocks' || f.kind === 'rocks' ? PAD_ROCKS : PAD_IMP) : kind === 'woods' && (f.kind === 'woods' || f.kind === 'mtn') ? -10 : pad)) && (x >= CXM - 1 || Math.abs(CXM - x) >= r + (imp ? PAD_IMP / 2 : 26));
+  const clearOf = (x, y, r, pad, imp, kind) => feats.every(f => hyp(f.x - x, f.y - y) >= f.r + r + (imp && f.imp ? Math.max(pad, kind === 'rocks' || f.kind === 'rocks' ? PAD_ROCKS : kind === 'butte' || f.kind === 'butte' ? PAD_BUTTE : PAD_IMP) : kind === 'woods' && (f.kind === 'woods' || f.kind === 'mtn' || f.kind === 'butte') ? -10 : pad)) && (x >= CXM - 1 || Math.abs(CXM - x) >= r + (imp ? PAD_IMP / 2 : 26));
   // an impassable feature either runs off the edge of the lane or leaves a full gap to it (no slit that traps a column); it
   // may reach a little past the lane, not into the woods round the battlefield
   const edgeOk = (y, r) => (y - r <= TOP + 6 || y - r >= TOP + PAD_IMP) && ((!G.isle && y + r >= BOT - 6) || y + r <= BOT - PAD_IMP) && y - r >= -36 && y + r <= H + 36; // (on the island nothing impassable runs into the sea)
@@ -332,7 +423,21 @@ function layout(R, theme, G, lvl) {
   };
   const halfH = (p, w) => Math.sqrt((p.rx * dsin(p.rot)) ** 2 + (p.ry * dcos(p.rot)) ** 2) * w;
   // hills first: they shape the ground under everything else (and never block)
-  const nh = Math.round((wts.hill || 1) * (0.6 + R() * 0.8) * K);
+  const lie = G.rel ? LIE[theme] : null, some = ([a, b]) => a + Math.floor(R() * (b - a + 1));
+  if (lie) {
+    // the rolling maps: a whaleback or two, hills, then knolls in the room that is left (they may lap over each other's feet)
+    const put = (n, rx, ry, hh, flat, gap) => {
+      for (let k = 0, tries = 0; k < n && tries < 30; tries++) {
+        const a = rx[0] + R() * (rx[1] - rx[0]), b = a * (ry[0] + R() * (ry[1] - ry[0])), r = a * 1.21, x = x0 + r * 0.7 + R() * Math.max(0, CXM - x0 - r * 1.5), y = TOP + 10 + R() * (BOT - TOP - 20);
+        if (map.hills.some(h => hyp(h.x - x, h.y - y) < (h.r + r) * gap)) continue;
+        map.hills.push({ x, y, r, rx: a, ry: b, rot: (R() - 0.5) * 2.4, n1: R() * TAU, n2: R() * TAU, f: R() * flat, h: hh[0] + R() * (hh[1] - hh[0]) }); k++;
+      }
+    };
+    put(some(lie.back), [130, 185], [0.32, 0.42], [7, 11], 0.2, 0.55);
+    put(some(lie.hill), [82, 128], [0.68, 1], [9, 15], 0.32, 0.6);
+    put(some(lie.knoll), [36, 62], [0.7, 1], [5, 8.5], 0.25, 0.75);
+  }
+  const nh = lie ? 0 : Math.round((wts.hill || 1) * (0.6 + R() * 0.8) * K);
   for (let k = 0, tries = 0; k < nh && tries < 40; tries++) {
     const r = SIZE.hill[0] + R() * (SIZE.hill[1] - SIZE.hill[0]), center = k === 0 && R() < 0.3 && !G.isle && !G.centre;
     const x = center ? CXM : x0 + r * 0.8 + R() * Math.max(0, CXM - x0 - r * 1.8), y = TOP + 40 + R() * (BOT - TOP - 80);
@@ -346,12 +451,15 @@ function layout(R, theme, G, lvl) {
       const t = k / (n - 1) - 0.5, j = (R() - 0.5) * wid * 0.6, rx = wid * (1 + R() * 0.5), ry = wid * (0.72 + R() * 0.3);
       parts.push({ x: x + dcos(ang) * len * t - dsin(ang) * j, y: y + dsin(ang) * len * t + dcos(ang) * j, rx, ry, rot: ang + (R() - 0.5) * 0.7, n1: R() * TAU, n2: R() * TAU });
     }
+    if (G.rel) for (const p of parts) p.k = 0.62 + R() * 0.38; // (a massif: stacks of different heights grown together)
     return parts;
   };
   const partsOk = (parts, half, w) => parts.every(p => edgeOk(p.y, halfH(p, w)) && caps(p, w).every(c => (!half || (c.x - c.r >= x0 + 10 && c.x <= CXM - c.r - PAD_IMP / 2)) && clearOf(c.x, c.y, c.r, 40, true)));
   const addMtn = (parts, x, y, center) => {
     for (const p of parts) for (const c of caps(p, 1.2)) feats.push({ kind: 'mtn', x: c.x, y: c.y, r: c.r, imp: true });
-    const m = { x, y, h: 20 + R() * 8, parts, center: !!center }; mtnBox(m); map.mtns.push(m); // (the view's crags top out under the fog layer)
+    const m = { x, y, h: 20 + R() * 8, parts, center: !!center };
+    if (G.rel) { m.steep = true; m.h = 24 + R() * 6; let top = 0; for (const p of parts) top = Math.max(top, p.k = p.k || 0.7 + hash3(p.y | 0, Math.abs(p.x - CXM) | 0, G.seed) * 0.3); for (const p of parts) p.k /= top; }
+    mtnBox(m); map.mtns.push(m); // (the view's crags top out under the fog layer)
     if (center) m._c = 1;
   };
   const nf0 = feats.length;
@@ -427,8 +535,17 @@ function layout(R, theme, G, lvl) {
     if (x > CXM - r - 26 || !clearOf(x, y, r, 26, false, 'woods')) continue;
     feats.push({ kind: 'woods', x, y, r, big: true }); k++;
   }
+  // lone rock stacks of every size, some with a smaller one grown to their side (GEP 2026-12-23)
+  const nB = lie && lvl < 2 ? Math.max(1, some(lie.butte) - lvl - (G.isle ? 1 : 0)) : 0;
+  for (let k = 0, tries = 0; k < nB && tries < 90; tries++) {
+    const r = 15 + 21 * R() * R() + (R() < 0.3 ? 8 : 0), x = x0 + 10 + r + R() * (CXM - x0 - 60 - 2 * r), y = TOP + r * 0.2 + R() * (BOT - TOP - r * 0.4), parts = [{ x, y, rx: r, ry: r * (0.74 + R() * 0.26), rot: R() * PI, n1: R() * TAU, n2: R() * TAU, k: 1 }];
+    if (r > 18 && R() < 0.55) { const a = R() * TAU, r2 = r * (0.5 + R() * 0.25), d = r * 0.72 + r2 * 0.3; parts.push({ x: x + dcos(a) * d, y: y + dsin(a) * d, rx: r2, ry: r2 * (0.75 + R() * 0.25), rot: R() * PI, n1: R() * TAU, n2: R() * TAU, k: 0.5 + R() * 0.25 }); }
+    if (!parts.every(p => p.x > x0 + p.rx && p.x < CXM - p.rx - PAD_IMP / 2 && edgeOk(p.y, p.rx * 1.2) && clearOf(p.x, p.y, p.rx * 1.15, 24, true, 'butte'))) continue;
+    for (const p of parts) feats.push({ kind: 'butte', x: p.x, y: p.y, r: p.rx * 1.15, imp: true });
+    const m = { x, y, h: Math.min(28, 13 + r * (0.36 + R() * 0.12)), parts, center: false, steep: true, butte: true }; mtnBox(m); map.mtns.push(m); k++;
+  }
   const want = Math.round((7 + Math.floor(R() * 4)) * K), kinds = Object.assign({}, wts); delete kinds.hill;
-  for (let tries = 0; feats.filter(f => !f.center && f.kind !== 'mtn' && f.kind !== 'lake' && !f.big).length < want && tries < 220; tries++) { // (the village counts)
+  for (let tries = 0; feats.filter(f => !f.center && f.kind !== 'mtn' && f.kind !== 'butte' && f.kind !== 'lake' && !f.big).length < want && tries < 220; tries++) { // (the village counts)
     const kind = pickW(R, kinds);
     const r = (SIZE[kind][0] + R() * (SIZE[kind][1] - SIZE[kind][0])) * (tries > 130 ? 0.75 : 1), imp = kind === 'rocks' || kind === 'pond'; // smaller ones fill the last gaps
     const x = x0 + r + R() * (CXM - 30 - r - x0 - r), edge = kind === 'woods' || kind === 'rocks' ? 0.25 : 0.45;
@@ -487,7 +604,7 @@ function plantTrees(R, map, f, blob, spacing, half) {
   return got;
 }
 const BUILD = {
-  mtn() {}, lake() {}, ford() {}, keep() {}, // placed in layout() (ford, keep: the island map's clear ground)
+  mtn() {}, butte() {}, lake() {}, ford() {}, keep() {}, // placed in layout() (ford, keep: the island map's clear ground)
   woods(R, map, f) {
     // a forest (f.big) is a wider spread of more clumps, its trees a little further apart
     const blob = [], n = f.big ? 4 + Math.floor(R() * 3) : 2 + Math.floor(R() * 3), spread = f.big ? 0.55 : 0.42;
@@ -574,7 +691,7 @@ function mirror(map, G, R) {
   if (G.isle || G.coast) dryOut(map, G.isle || G.coast);
   const W = G.W, M = x => W - x, edge = x => Math.abs(x - W / 2) < 0.5;
   const twin = (list, f) => { const n = list.length; for (let i = 0; i < n; i++) { const o = list[i]; if (!edge(o.x)) list.push(f(o)); } };
-  twin(map.hills, h => Object.assign({}, h, { x: M(h.x) }));
+  twin(map.hills, h => Object.assign({}, h, { x: M(h.x) }, h.rx ? { rot: -h.rot, n1: -h.n1, n2: -h.n2 } : null));
   twin(map.ponds, p => Object.assign({}, p, { x: M(p.x), rot: -p.rot, n1: -p.n1, n2: -p.n2, n3: -(p.n3 || 0) }));
   twin(map.mtns, m => { const t = Object.assign({}, m, { x: M(m.x), parts: m.parts.map(p => Object.assign({}, p, { x: M(p.x), rot: -p.rot, n1: -p.n1, n2: -p.n2 })) }); mtnBox(t); return t; });
   map.mtns.forEach((m, i) => { m.id = i; });
@@ -601,7 +718,7 @@ function placeInto(dst, src, W, fx, fy, y0) {
   const MX = x => fx ? W - x : x, MY = y => fy ? 2 * y0 - y : y, sr = (fx ? -1 : 1) * (fy ? -1 : 1);
   const turn = a => fx && fy ? a + PI : fx ? PI - a : fy ? -a : a; // a facing angle (trees, rocks, props) under the mirrors
   const ell = p => Object.assign({}, p, { x: MX(p.x), y: MY(p.y), rot: sr * p.rot, n1: fx && !fy ? -p.n1 : fy && !fx ? PI - p.n1 : fx && fy ? p.n1 - PI : p.n1, n2: fx && !fy ? -p.n2 : fy && !fx ? PI - p.n2 : fx && fy ? p.n2 - PI : p.n2 });
-  for (const h of src.hills) dst.hills.push(Object.assign({}, h, { x: MX(h.x), y: MY(h.y) }));
+  for (const h of src.hills) dst.hills.push(h.rx ? ell(h) : Object.assign({}, h, { x: MX(h.x), y: MY(h.y) }));
   for (const p of src.ponds) { const q = ell(p); q.n3 = (fx !== fy ? -1 : 1) * (p.n3 || 0); dst.ponds.push(q); }
   for (const m of src.mtns) { const t = Object.assign({}, m, { x: MX(m.x), y: MY(m.y), parts: m.parts.map(ell) }); mtnBox(t); dst.mtns.push(t); }
   for (const t of src.trees) dst.trees.push(Object.assign({}, t, { x: MX(t.x), y: MY(t.y), rot: turn(t.rot) }));
@@ -683,7 +800,7 @@ function dryOut(map, sea) {
 // mirror the top half to the bottom (y -> 2 y0 - y): each side's bottom base faces the same ground as its top base
 function mirrorY(map, y0) {
   const M = y => 2 * y0 - y, twin = (list, f) => { const n = list.length; for (let i = 0; i < n; i++) list.push(f(list[i])); };
-  twin(map.hills, h => Object.assign({}, h, { y: M(h.y) }));
+  twin(map.hills, h => Object.assign({}, h, { y: M(h.y) }, h.rx ? { rot: -h.rot, n1: PI - h.n1, n2: PI - h.n2 } : null));
   // a wobbly ellipse turned upside down: angle a -> -a, so rot and the cos phase flip sign and the sin phases become PI - n
   twin(map.ponds, p => Object.assign({}, p, { y: M(p.y), rot: -p.rot, n1: PI - p.n1, n2: PI - p.n2, n3: -(p.n3 || 0) }));
   twin(map.mtns, m => { const t = Object.assign({}, m, { y: M(m.y), parts: m.parts.map(p => Object.assign({}, p, { y: M(p.y), rot: -p.rot, n1: PI - p.n1, n2: PI - p.n2 })) }); mtnBox(t); return t; });
@@ -722,12 +839,22 @@ function rasterize(map) {
   map.cx0 = Math.max(1, Math.floor((map.x0 - 90) / CELL)); map.cx1 = Math.min(nx - 2, Math.ceil((map.x1 + 90) / CELL)); // field domain
   const sea = map.sea || null;
   if (sea && map.kind === 'island') { map.gx0 = map.cx0; map.gx1 = map.cx1; map.cx0 = 1; map.cx1 = nx - 2; } // island: the fields cover the bases too (the sea runs between them); gx0/gx1: where each base begins
+  // the slope a unit feels is the walkable ground's (the cliff of a mountain beside it is not under its feet). On the rolling maps
+  // it is taken from cell to cell (their ground is dearer to work out, and has no small bumps to miss).
+  const walk = map.roll ? new Float32Array(N) : null;
+  if (walk) for (let cy = 0, i = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++, i++) walk[i] = heightAt(map, (cx + 0.5) * CELL, (cy + 0.5) * CELL, true);
   for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) {
     const i = cy * nx + cx, x = (cx + 0.5) * CELL, y = (cy + 0.5) * CELL;
-    map.hgt[i] = heightAt(map, x, y);
-    // the slope a unit feels: walkable ground only (the cliff of a mountain beside it is not under its feet)
-    const gx = heightAt(map, x + 2, y, true) - heightAt(map, x - 2, y, true), gy = heightAt(map, x, y + 2, true) - heightAt(map, x, y - 2, true);
-    map.slope[i] = hyp(gx, gy) / 4;
+    if (walk) {
+      let h = walk[i]; for (const m of map.mtns) if (mtnQ(m, x, y) < 1) h += mtnAt(m, x, y) - mtnAt(m, x, y, true);
+      map.hgt[i] = h;
+      const l = cx ? i - 1 : i, r = cx < nx - 1 ? i + 1 : i, a = cy ? i - nx : i, b = cy < ny - 1 ? i + nx : i;
+      map.slope[i] = hyp((walk[r] - walk[l]) / ((r - l) * CELL), (walk[b] - walk[a]) / ((b - a) / nx * CELL));
+    } else {
+      map.hgt[i] = heightAt(map, x, y);
+      const gx = heightAt(map, x + 2, y, true) - heightAt(map, x - 2, y, true), gy = heightAt(map, x, y + 2, true) - heightAt(map, x, y - 2, true);
+      map.slope[i] = hyp(gx, gy) / 4;
+    }
     let t = OPEN, own = -1;
     if (sea) { const w = seaType(sea, x, y); if (w >= 0) t = w; }
     if (x < map.x0 - 60 || x > map.x1 + 60) { map.type[i] = t; continue; }
@@ -1446,27 +1573,42 @@ function breakWall(s, w) {
 function map_set(map, i, t) { if (map.type[i] === HOUSE || map.type[i] === WALL || map.type[i] === WOODS) map.type[i] = t; }
 function dirty(map) { map.ver++; map.dirty = true; }
 
-// Explosions wreck the ground they land on: houses take damage, big blasts blow trees down and breach walls, heavy ones crack
-// boulders, and blasts in a pond boil it away (GEP 2026-12-19).
+// Explosions wreck the ground they land on: houses take damage, trees go down and field walls are breached, heavy ones crack
+// boulders, and blasts in a pond boil it away (GEP 2026-12-19). What a blast does not bring down at once it weakens (t.dmg, w.dmg),
+// so shelling that goes on levels everything it reaches in the end, whatever the size of the shells (GEP 2026-12-23: "make sure
+// that all objects that should be destroyed by explosions are actually destroyed"). The view breaks the rest: next/wreckables.js.
 // strike: a base strike's warhead (ICBM, orbital lance, plasma cannon bolt; sim.js w.strike)
+const FELL_MIN = 60, TREE_HP = { old: 900, pine: 550, leaf: 600 }, WALL_HP = { fence: 150, hedge: 300, stone: 500 };
 function blast(s, x, y, r, dmg, type, burn, strike) {
-  const map = s.map; if (!map || x < map.x0 - 60 || x > map.x1 + 60) return;
+  const map = s.map; if (!map) return;
+  const near = x >= map.x0 - 60 && x <= map.x1 + 60; if (!near && (x < map.x0 - r || x > map.x1 + r)) return; // (a strike on a base reaches out of it by its whole radius)
   const flash = !!strike && dmg >= POND_FLASH;
   if (dmg >= 60 && map.ponds.length) boil(s, x, y, r, dmg, type, burn, flash); // (first: a pond boiled dry by this blast takes its crater)
-  crater(map, x, y, r, dmg, type);
+  if (near) crater(map, x, y, r, dmg, type);
   if (dmg >= ROCK_MIN && map.rocks.length) chipRocks(s, x, y, r, dmg, type, flash);
   const k = type === 'blast' ? 1 : type === 'energy' ? 0.8 : type === 'pen' ? 0.5 : 0.3;
   for (const h of map.houses) if (h.alive && Math.abs(h.x - x) < r + 30 && hyp(h.x - x, h.y - y) < r + Math.max(h.w, h.d) / 2) { if (burn) igniteHouse(s, h); damageHouse(s, h, dmg * k, 'blast'); }
   if (burn) igniteNear(s, x, y, Math.max(14, r * 0.8), 0);
-  if (dmg >= 250) {
-    const p = Math.min(1, dmg / 1200), rr = Math.max(14, r * 0.7);
-    let any = false;
-    for (let by = ((y - rr) / 16) | 0; by <= ((y + rr) / 16 | 0); by++) for (let bx = ((x - rr) / 16) | 0; bx <= ((x + rr) / 16 | 0); bx++) {
-      const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
-      for (const id of ids) { const t = map.trees[id]; if (t.alive && hyp(t.x - x, t.y - y) < rr && hash3(id, x * 8, y * 8) < p) { fellTree(s, t, datan2(t.y - y, t.x - x), burn ? 'burn' : 'blast'); any = true; } }
+  const kd = k * dmg; if (k < 0.5 || kd < FELL_MIN) return; // (bullets, arrows and flak leave trees and walls standing)
+  // trees: a heavy blast throws those near it down outright, by chance (the harder the likelier); any blast wears down the ones it reaches
+  const p = dmg >= 250 ? Math.min(1, dmg / 1200) : 0, rr = Math.max(14, r * 0.7), R = Math.max(14, r);
+  let any = false;
+  for (let by = ((y - R) / 16) | 0; by <= ((y + R) / 16 | 0); by++) for (let bx = ((x - R) / 16) | 0; bx <= ((x + R) / 16 | 0); bx++) {
+    const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+    for (const id of ids) {
+      const t = map.trees[id]; if (!t.alive) continue;
+      const d = hyp(t.x - x, t.y - y); if (d >= R) continue;
+      t.dmg = (t.dmg || 0) + kd * (1 - 0.6 * d / R);
+      if (t.dmg >= (TREE_HP[t.kind] || 600) || (d < rr && p > 0 && hash3(id, x * 8, y * 8) < p)) { fellTree(s, t, datan2(t.y - y, t.x - x), burn ? 'burn' : 'blast'); any = true; }
     }
-    if (any) settleTrees(map, x, y, rr + TREE_R + 4);
-    if (dmg >= 300) for (const w of map.walls) if (w.alive && segDist(x, y, w.x0, w.y0, w.x1, w.y1) < r * 0.6) breakWall(s, w);
+  }
+  if (any) settleTrees(map, x, y, R + TREE_R + 4);
+  // field walls: breached at once by a heavy blast close by, else worn down
+  for (const w of map.walls) {
+    if (!w.alive) continue;
+    const d = segDist(x, y, w.x0, w.y0, w.x1, w.y1); if (d >= r) continue;
+    w.dmg = (w.dmg || 0) + kd * (1 - 0.6 * d / r);
+    if (w.dmg >= (WALL_HP[w.kind] || 300) || (dmg >= 300 && d < r * 0.6)) breakWall(s, w);
   }
 }
 // A blast of 120 damage or more digs a crater where the view draws one (battlefield3d.js keeps to the same rules: bullets and flak
@@ -1739,61 +1881,6 @@ function validateIsle(map) {
   for (let m = 0; m < NMOB; m++) for (let k = 0; k < 4; k++) field(map, m, k >> 1, k & 1); // the rest, up front
   return true;
 }
-// The island's roads: the wheeled route from each base out to the shallows, the same in all four quarters
-function roadsIsle(map) {
-  if (map.asym) return roadsIsleLands(map);
-  const fd = map.sea.ford, ym = map.TOP + map.band / 2, ex = map.W / 2, ey = fd.y - fd.ry * 1.02 - 16;
-  const i0 = cellOf(map, map.x0 - 80, ym), i1 = cellOf(map, ex, ey), r = astar(map, WHEEL, i0, i1, 30000);
-  if (r.path.length < 5) return;
-  let pts = [[map.x0 - 140, ym], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
-  pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
-  for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
-  pts.push([ex, pts[pts.length - 1][1]]);
-  const top = pts.concat(pts.slice(0, -1).reverse().map(([x, y]) => [map.W - x, y]));
-  map.roads.push({ pts: top, w: 22 }, { pts: top.map(([x, y]) => [x, map.H - y]), w: 22 });
-}
-// four lands: each base's own road out to the shallows
-function roadsIsleLands(map) {
-  const fd = map.sea.ford, ex = map.W / 2;
-  for (let q = 0; q < 4; q++) {
-    const right = q & 1, low = q >> 1, ym = map.TOP + low * map.bdy + map.band / 2, ey = low ? fd.y + fd.ry * 1.02 + 16 : fd.y - fd.ry * 1.02 - 16;
-    const sx = right ? map.W - (map.x0 - 80) : map.x0 - 80, i0 = cellOf(map, sx, ym), i1 = cellOf(map, ex, ey), r = astar(map, WHEEL, i0, i1, 30000);
-    if (r.path.length < 5) continue;
-    let pts = [[right ? map.W - (map.x0 - 140) : map.x0 - 140, ym], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
-    pts = smoothRoad(pts); pts.push([ex, pts[pts.length - 1][1]]);
-    map.roads.push({ pts, w: 22 });
-  }
-}
-function smoothRoad(pts) {
-  pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
-  for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
-  return pts;
-}
-// cosmetic dirt roads: the wheeled route from each base to the middle, mirrored, plus tracks to each village
-function roads(map) {
-  if (map.asym) { // race lands: each half's own road, meeting in the middle
-    const mid = (map.TOP + map.BOT) / 2, half = side => {
-      const sx = side ? map.W - (map.x0 - 80) : map.x0 - 80, i0 = cellOf(map, sx, mid), i1 = cellOf(map, map.W / 2, mid), r = astar(map, WHEEL, i0, i1, 9000);
-      if (r.path.length <= 4) return null;
-      const pts = smoothRoad([[side ? map.W - (map.x0 - 140) : map.x0 - 140, mid], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)])));
-      pts.push([map.W / 2, pts[pts.length - 1][1]]); return pts;
-    };
-    const a = half(0), b = half(1);
-    if (a && b) map.roads.push({ pts: a.concat(b.slice().reverse()), w: 22 }); else for (const p of [a, b]) if (p) map.roads.push({ pts: p, w: 22 });
-    return;
-  }
-  const m = WHEEL, mid = (map.TOP + map.BOT) / 2, i0 = cellOf(map, map.x0 - 80, mid), i1 = cellOf(map, map.W / 2, mid);
-  const r = astar(map, m, i0, i1, 9000);
-  if (r.path.length > 4) {
-    let pts = [[map.x0 - 140, mid], [cX(map, i0), cY(map, i0)]].concat(r.path.map(p => [cX(map, p), cY(map, p)]));
-    pts = pts.filter((p, k) => k % 3 === 0 || k === pts.length - 1);
-    for (let it = 0; it < 3; it++) { const q = [pts[0]]; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1]; q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } q.push(pts[pts.length - 1]); pts = q; }
-    const yc = pts[pts.length - 1][1]; pts.push([map.W / 2, yc]);
-    const right = pts.slice().reverse().map(([x, y]) => [map.W - x, y]);
-    map.roads.push({ pts: pts.concat(right.slice(1)), w: 22 });
-  }
-}
-
 // What the selected unit's ground gives it (info panel)
 function info(s, u) {
   if (!s.map || u.fly || u.terr == null) return null;
@@ -1820,6 +1907,6 @@ const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, 
   seaType, seaDepth, seaHW, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
   mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
-  groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
+  landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);

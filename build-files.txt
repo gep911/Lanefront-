@@ -19,6 +19,7 @@ next/fx.js
 next/kit.js
 next/machines.js
 next/mist.js
+next/mountains.js
 next/naval.js
 next/rig.js
 next/scenery.js
@@ -36,6 +37,7 @@ next/view.js
 next/water.js
 next/wind.js
 next/world.js
+next/wreckables.js
 vendor/FastNoiseLite.js
 vendor/peerjs.LICENSE
 vendor/peerjs.min.js

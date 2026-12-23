@@ -835,10 +835,10 @@ const nfmt = v => Math.round(v).toLocaleString('en-US');
 // ---------- the HQ's windows (GEP 2026-12-21): Unit shop, Perk market, Hero upgrades ----------
 // "The HQ you will be able to open new windows with upgrades and options, like the perk shop, one will be the unit shop ... one
 // shop will be the perk shop and a new one will be an upgrade window with commander/champion upgrades". The three share one
-// overlay (#perks) under a strip of window tabs; H, P and C open each one (and close it again), and the HQ panel has a button
+// overlay (#perks) under a strip of window tabs; H, P and U open each one (and close it again), and the HQ panel has a button
 // for each. The battle keeps running. Each window is built once per state; after that only numbers, bars and the buttons'
 // states change in place, so a click never lands on a card that was swapped out under it.
-const HQ_WINS = [['units', 'Unit shop', 'H'], ['perks', 'Perk market', 'P'], ['heroes', 'Hero upgrades', 'C']];
+const HQ_WINS = [['units', 'Unit shop', 'H'], ['perks', 'Perk market', 'P'], ['heroes', 'Hero upgrades', 'U']];
 let hqWin = 'perks';
 const mkOpen = () => !$('perks').hidden;
 function openHQ(w, on) {
@@ -937,7 +937,7 @@ function heroCard(kind, key, P) {
   else foot = `<button class="mi" data-train="${key}"><span class="n">Train · ${S.heroTime(key)} s <span class="c"></span></span><small></small></button>`;
   return `<div class="card ucard hero" data-herocard="${kind}"><div class="uh"><b>${heroSym(kind)} ${esc(TU.name)}</b><span class="tag">${S.HERO_NAME[kind]}</span></div>
     <small>${esc(TU.blurb || '')}</small><small class="ust">${TU.age !== P.age ? `Age ${TU.age} · ` : ''}${esc(unitLine(TU))}</small>${foot}
-    <button class="ulink" data-hqwin="heroes">Hero upgrades · ${nUp ? `${nUp} on it` : 'none yet'}<span class="kbd">C</span></button></div>`;
+    <button class="ulink" data-hqwin="heroes">Hero upgrades · ${nUp ? `${nUp} on it` : 'none yet'}<span class="kbd">U</span></button></div>`;
 }
 function shopTick(P) {
   const el = $('perks'), off = S.heroOffer(g, MEP), inf = S.offerOf(g, MEP).inf, aa = S.aaOf(g, MEP);
@@ -1025,7 +1025,7 @@ function huTick(P) {
       <div class="mktabs" role="tablist">${S.HERO_KINDS.map((kind, i) => `<button class="mkt" data-hutab="${kind}" role="tab" title="key ${i + 1}">${heroSym(kind)} ${S.HERO_NAME[kind]} · ${esc(name(kind))}<span class="n"></span></button>`).join('')}</div>
       ${S.HERO_KINDS.map(kind => `<div class="husum" data-husum="${kind}">${esc(huSummary(P, kind))}</div>`).join('')}
       <div class="pg mkg hug">${S.HERO_KINDS.map(kind => grp(kind, 'r') + grp(kind, 't')).join('')}</div>
-      <small class="mute">C opens and closes this window · 1-2 pick a hero · H the unit shop · P the perk market · the battle keeps running.</small></div>`;
+      <small class="mute">U opens and closes this window · 1-2 pick a hero · H the unit shop · P the perk market · the battle keeps running.</small></div>`;
     huShowTab(huTab);
   }
   setTxt($('mkMat'), nfmt(myMat()));
@@ -1196,10 +1196,11 @@ const AGE_COL = ['', '#d8b26a', '#d99a62', '#b9c27a', '#8fc0d8', '#d49be8'];
 const CAT_SHORT = { spawner: 'Units', special: 'Specialists', defense: 'Defenses', wall: 'Walls', intel: 'Intel', support: 'Support', econ: 'Economy', mine: 'Mines', strike: 'Strikes', sea: 'Sea' };
 // The tabs in groups, each group next to each other (GEP 2026-12-21: "line them up in groups, for example units, specialists and
 // sea will be next to each other, then the rest"): the army, then the defenses, then the base, then strikes. A race or map with
-// none of a tab (no Sea inland) leaves it out; the keys go by place (Q W E ... O, then L: P opens the perk market).
+// none of a tab (no Sea inland) leaves it out; the keys go by place, five on each row of letters (GEP 2026-12-23: "q,w,e,r,t as
+// they already are, and then a,s,d,f,g").
 const TAB_GROUPS = [['spawner', 'special', 'sea'], ['defense', 'wall', 'mine'], ['econ', 'support', 'intel'], ['strike']];
 const CAT_ORDER = TAB_GROUPS.flat();
-const TAB_KEYS = 'QWERTYUIOL';
+const TAB_KEYS = 'QWERTASDFG';
 const CAT = { sea: 'Sea buildings, on the shore with their quay at the water: fishing, warships, submarines, support ships and harbor forts', wall: 'Walls (block the lane until destroyed)', strike: 'Strategic strikes (hit the enemy base, or any spot you mark)', spawner: 'Units', special: 'Specialists: healers, banner bearers and mages', intel: 'Scouting and intel', defense: 'Defenses', mine: 'Mines (placed in the lane)', support: 'Support', econ: 'Economy' };
 let barTab = 'spawner', barKey = '';
 // healer, banner and mage buildings are spawners, but get a tab of their own
@@ -1515,7 +1516,7 @@ function hqRows(P, mm) {
   const can = S.HERO_UP_KEYS.filter(k => !asMe(() => S.canHeroUp(g, MEP, k))).length, have = S.HERO_UP_KEYS.reduce((a, k) => a + S.heroRanks(P, k), 0);
   return `<div class="mc">HQ windows</div><button class="mi hqb" data-hqwin="units"><span class="n">Unit shop <span class="c">from ${nfmt(mc)}</span></span><small>${esc(inf.name)}${aa ? ` and ${esc(S.UNITS[aa].name)}` : ''} at once; commander and champion trained. ${hs.length ? hs.join(' · ') : 'No hero in the field.'} <span class="kbd">H</span></small></button>`
     + perkRow(P, mm)
-    + `<button class="mi hqb${can ? ' hot' : ''}" data-hqwin="heroes"><span class="n">Hero upgrades <span class="c">${can ? can + ' to buy' : have ? have + ' bought' : ''}</span></span><small>Stats, aura buffs and talents for your commander and champion${have ? ` · ${have} bought` : ''}. <span class="kbd">C</span></small></button>`;
+    + `<button class="mi hqb${can ? ' hot' : ''}" data-hqwin="heroes"><span class="n">Hero upgrades <span class="c">${can ? can + ' to buy' : have ? have + ' bought' : ''}</span></span><small>Stats, aura buffs and talents for your commander and champion${have ? ` · ${have} bought` : ''}. <span class="kbd">U</span></small></button>`;
 }
 // The HQ's perk market (GEP 2026-12-18): two more perks to buy each Age, a slot left open kept for later (GEP 2026-12-21); the
 // button opens the market (P does too).
@@ -1609,7 +1610,7 @@ function renderInfo() {
     const ti = o.kind === 'unit' && S.Terrain && S.Terrain.info(g, o);
     if (ti) h += `<p class="mute">Ground: ${esc(ti.text)}${ti.mob ? ' · moves as ' + esc(ti.mob.toLowerCase()) : ''}</p>`;
     if (o.kind === 'unit' && (d.support || d.abil || o.weapons.some(w => w.spell))) h += S.specLines(d, o.blv).map(l => `<div class="brk">${esc(l)}</div>`).join('');
-    const now = o.kind === 'unit' ? [o.stunT > g.t ? `stunned for ${(o.stunT - g.t).toFixed(1)}s` : '', o.recall ? (o.rearmAt != null ? `rearming at its airfield, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'hit by an EMP: flying home to rearm, holding fire') : '', o.wardT > g.t && o.ward > 0 ? `shielded, ${Math.ceil(o.ward)} damage left` : '',
+    const now = o.kind === 'unit' ? [o.stunT > g.t ? `stunned for ${(o.stunT - g.t).toFixed(1)}s` : '', o.recall ? (o.rearmAt != null ? `rearming at its airfield, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'hit by an EMP: flying home to rearm, holding fire') : o.def.sortie && o.ammo <= 0 ? (o.rearmAt != null ? `rearming, back in ${Math.max(0, o.rearmAt - g.t).toFixed(1)}s` : 'bombs gone: flying home to rearm') : '', o.wardT > g.t && o.ward > 0 ? `shielded, ${Math.ceil(o.ward)} damage left` : '',
       o.bf ? 'banner aura: ' + [o.bf.rof && `+${Math.round(o.bf.rof * 100)}% fire rate`, o.bf.dmg && `+${Math.round(o.bf.dmg * 100)}% damage`, o.bf.rng && `+${Math.round(o.bf.rng * 100)}% range`, o.bf.dr && `${Math.round(o.bf.dr * 100)}% less damage taken`].filter(Boolean).join(', ') : '',
       o.home ? 'fighting for their home: ' + [o.homeDmg && `+${Math.round((o.homeDmg - 1) * 100)}% damage`, o.homeRof && `+${Math.round((o.homeRof - 1) * 100)}% attack speed`, o.homeHp && `+${Math.round((o.homeHp - 1) * 100)}% health`, o.homeTough && `${(S.RACES[(g.players[o.pl] || {}).race] || { home: {} }).home.armor ? `+${Math.round(S.RACES[g.players[o.pl].race].home.armor * 100)}% armor, ` : ''}${Math.round((1 - o.homeTough) * 100)}% less damage taken`].filter(Boolean).join(', ') : ''].filter(Boolean) : [];
     if (now.length) h += `<p class="mute">Now: ${esc(now.join(' · '))}</p>`;
@@ -1949,12 +1950,12 @@ function weaponTable(ws) {
   if (!ws.length) return '';
   const tr = ws.map(w => [w.name, wTraits(w)]).filter(x => x[1].length);
   return `<table class="tt-w"><tr><th>Weapon</th><th>Type</th><th>Dmg</th><th>Every</th><th>DPS</th><th>Pen</th><th>Range</th><th>Hits</th></tr>` +
-    ws.map(w => `<tr><td>${esc(w.name)}</td><td>${S.TYPES[w.type]}</td><td>${nf(w.dmg)}</td><td>${nf(w.cd)}s</td><td>${nf(w.dmg / w.cd)}</td><td>${nf(w.pen)}</td><td>${w.melee ? 'melee' : w.range}</td><td>${w.airOnly ? 'air' : w.air ? 'both' : 'ground'}</td></tr>`).join('') + '</table>' +
+    ws.map(w => `<tr><td>${esc(w.name)}</td><td>${S.TYPES[w.type]}</td><td>${nf(w.dmg)}</td>${w.proj === 'bomb' ? '<td>pass</td><td>-</td>' : `<td>${nf(w.cd)}s</td><td>${nf(w.dmg / w.cd)}</td>`}<td>${nf(w.pen)}</td><td>${w.melee ? 'melee' : w.proj === 'bomb' ? 'below' : w.range}</td><td>${w.airOnly ? 'air' : w.air ? 'both' : 'ground'}</td></tr>`).join('') + '</table>' +
     (tr.length ? `<div class="tt-tr">${tr.map(([n, l]) => (tr.length > 1 || ws.length > 1 ? `<b>${esc(n)}:</b> ` : '') + esc(l.join(', '))).join(' · ')}</div>` : '');
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `lays ${U.sortie} bombs in line per sortie, then rearms at its field` : U.raid ? `flies straight for its target, lays ${U.ammo} bombs in line across it and flies home` : U.stick ? `hovers, and drops ${U.stick} bombs in line at a time` : 'flies'),
+  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -2111,7 +2112,7 @@ $('guideB').classList.toggle('on', GD.on);
 function guideOn(v, told) {
   GD.on = v; $('guideB').classList.toggle('on', v);
   try { localStorage.setItem('lf.guide', v ? '1' : '0'); } catch (e) { /* storage blocked */ }
-  if (told) showAlert({ text: v ? 'Guide on' : 'Guide off · G or the Guide button brings it back', local: true });
+  if (told) showAlert({ text: v ? 'Guide on' : 'Guide off · I or the Guide button brings it back', local: true });
   GD.html = ''; guideTick(true);
 }
 const GD_LV = { warn: 'gd-w', tip: 'gd-t', good: 'gd-g' };
@@ -2135,7 +2136,7 @@ function guideTick(now) { // now: right after a click on the panel (the press is
   el.hidden = !list.length;
   if (!list.length || (pressing && !now)) return; // never swap buttons out from under a press
   const top = list.find(x => x.id === GD.open) || list[0];
-  const html = `<div class="gd-head"><span>Guide</span>${list.length > 1 ? `<em>${list.length} tips</em>` : ''}<button class="x" data-gd-off title="Turn the guide off (G). The Guide button at the top turns it back on.">×</button></div>` +
+  const html = `<div class="gd-head"><span>Guide</span>${list.length > 1 ? `<em>${list.length} tips</em>` : ''}<button class="x" data-gd-off title="Turn the guide off (I). The Guide button at the top turns it back on.">×</button></div>` +
     list.map(x => x === top
       ? `<div class="gd-tip ${GD_LV[x.lvl]}"><b>${esc(x.title)}</b><p>${esc(x.text)}</p><div class="gd-acts">${guideAct(x.act)}<button class="gd-ok" data-gd-ok="${x.id}" title="Hide this tip for a while">Got it</button></div></div>`
       : `<button class="gd-row ${GD_LV[x.lvl]}" data-gd-show="${x.id}" title="Show this tip"><i></i><span>${esc(x.title)}</span></button>`).join('');
@@ -2162,8 +2163,8 @@ $('guide').addEventListener('click', e => {
   }
   GD.html = ''; guideTick(true);
 });
-document.addEventListener('keydown', e => { // G turns the guide on and off
-  if ((e.key !== 'g' && e.key !== 'G') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
+document.addEventListener('keydown', e => { // I turns the guide on and off (G is a build tab's since 2026-12-23)
+  if ((e.key !== 'i' && e.key !== 'I') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
   if (!$('screen').hidden || !g || g.mode !== 'match') return;
   guideOn(!GD.on, true);
 });
@@ -2174,9 +2175,55 @@ function openScreen(on) {
   if (on) { wasPaused = paused; setPaused(true); } else setPaused(wasPaused);
 }
 let wasPaused = false;
-// Online, pausing pauses everyone (any player can pause or resume); the host alone sets the speed.
-function setPaused(v) { if (NET()) { if (!!g.paused !== !!v) act('pause', [!!v]); return; } paused = v; pauseView(); }
-function pauseView() { const p = isPaused(); $('pause').textContent = p ? 'Resume' : 'Pause'; $('pause').classList.toggle('on', p); $('paused').hidden = !p || !$('screen').hidden || !$('codex').hidden; }
+// Online, a pause is asked for and voted on (lockstep.js pauseTick, GEP 2026-12-23); the host alone sets the speed.
+function setPaused(v) { if (NET()) { pressPause(); return; } paused = v; pauseView(); }
+// The Pause button and Space in a match with friends: ask for a pause, agree to the one asked for, call my own request off, or
+// end my pause, whichever fits now.
+function pressPause() {
+  const q = g.ask, [f, a] = g.paused ? ['pause', [false]] : !q ? ['pause', [true]] : q.by === MYSEAT ? ['pause', [false]] : ['pauseVote', [true]];
+  act(f, a, r => { if (r) toast(r); pauseView(); });
+}
+function pauseView() {
+  const p = isPaused(), net = NET(), q = net && !g.winner && g.ask || null, by = net && g.cmdrs && g.cmdrs[g.pausedBy], may = !p || !net || Lockstep.canResume(g, MYSEAT);
+  setTxt($('pause'), p ? may ? 'Resume' : 'Paused' : q ? q.by === MYSEAT ? 'Asking…' : 'Accept pause' : 'Pause');
+  $('pause').classList.toggle('on', p || !!q); $('paused').hidden = !p || !$('screen').hidden || !$('codex').hidden;
+  const left = net && p && g.pauseLeft != null ? Math.max(0, Math.ceil(g.pauseLeft)) : null; // (no limit alone against AIs)
+  $('pausedS').hidden = left == null;
+  if (left != null) setTxt($('pausedS'), `${by.id === MYSEAT ? 'Your pause' : 'Paused by ' + by.name} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left\n${by.id === MYSEAT ? 'Press Resume or Space to go on' : may ? by.name + ' left the match: anyone can press Resume' : `Only ${by.name} can end it sooner`}`);
+  askView(q);
+}
+// The request on everyone's screen: Yes and No for the others, who has answered for the player who asked. The buttons are made
+// once for each request, so a press is never lost to a redraw; the rest is text.
+let askKey = '';
+function askView(q) {
+  const el = $('askbox'); el.hidden = !q; if (!q) { askKey = ''; return; }
+  const mine = q.by === MYSEAT, who = g.cmdrs[q.by].name, all = Lockstep.voters(g, q.by), key = Net.info().code + ':' + q.by + ':' + mine;
+  if (key !== askKey) {
+    askKey = key;
+    el.innerHTML = `<div class="eyebrow">Pause</div><b class="ak-t"></b><p class="ak-p"></p><div class="ak-bar"><i></i></div>
+      <div class="ak-b">${mine ? '<button data-ask="off">Call it off</button>' : '<button class="primary" data-ask="yes">Yes, pause <span class="kbd">Space</span></button><button data-ask="no">No</button>'}</div>`;
+    setTxt(el.querySelector('.ak-t'), mine ? 'You asked for a pause' : `${who} asks for a pause`);
+  }
+  const ans = c => q.yes.includes(c.id) ? 'yes' : q.no.includes(c.id) ? 'no' : 'no answer yet', me = all.find(c => c.id === MYSEAT), said = me && ans(me), s = Math.max(0, Math.ceil(q.left));
+  setTxt(el.querySelector('.ak-p'), (mine || (all.length > 1 && said !== 'no answer yet') ? all.map(c => `${c.id === MYSEAT ? 'You' : c.name}: ${ans(c)}`).join(' · ')
+    : all.length > 1 ? 'Half of the votes is enough' : `Up to 5 minutes, only ${who} can end it sooner`) + ` · ${s} s`);
+  el.querySelector('.ak-bar i').style.width = Math.max(0, Math.min(100, q.left / Lockstep.ASK_S * 100)) + '%';
+  el.querySelectorAll('[data-ask]').forEach(b => b.classList.toggle('on', b.dataset.ask === said));
+}
+$('askbox').onclick = e => {
+  const b = e.target.closest('[data-ask]'); if (!b || !NET()) return;
+  const v = b.dataset.ask; act(v === 'off' ? 'pause' : 'pauseVote', [v === 'yes'], r => { if (r) toast(r); pauseView(); });
+};
+// What became of a request or a pause, said once on every screen.
+function pauseNews(e) {
+  pauseView(); if (!NET() || !g.cmdrs[e.by]) return;
+  const me = e.by === MYSEAT, who = g.cmdrs[e.by].name, say = (text, bad) => showAlert({ text, local: true, bad, ms: 3500 });
+  const one = e.of === 1 && Lockstep.voters(g, e.by)[0]; // (a 1v1: the opponent by name)
+  if (e.what === 'no') say(e.no ? me ? `No pause: ${one ? one.name : 'the others'} said no` : `No pause for ${who}` : me ? `No pause: ${one ? 'no answer from ' + one.name : 'not enough yes votes in time'}` : `No pause for ${who}: no answer in time`, me);
+  else if (e.what === 'off') { if (!me) say(`${who} no longer asks for a pause`); }
+  else if (e.what === 'end') say(me ? 'The battle goes on' : `${who} ended the pause`);
+  else if (e.what === 'limit') say('5 minutes are over: the battle goes on');
+}
 function syncSpeed() { const sp = gameSpeed(); document.querySelectorAll('[data-sp]').forEach(x => x.classList.toggle('on', +x.dataset.sp === sp)); }
 function netChip() {
   const el = $('netchip'); if (!el) return;
@@ -2253,7 +2300,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.s) runScenario(+b.dataset.s);
   else if (b.dataset.zoom) { zoomAt(b.dataset.zoom === 'in' ? 1.4 : 1 / 1.4, CW / 2, CH / 2); }
   else if (b.dataset.fit != null) { view = { z: FIT, x: 0, y: 0 }; clampView(); if (V3) View3D.fit(); }
-  else if (b.dataset.home != null) { view = HOME(); clampView(); if (V3) View3D.home(); }
+  else if (b.dataset.home != null) goBase();
   else if (b.dataset.gfx != null && V3) { const st = View3D.gfx(), i = st.auto ? 0 : GFX_PICK.indexOf(st.level), nx = (Math.max(0, i) + 1) % GFX_PICK.length; if (nx === 0) View3D.gfx(st.level, true); else View3D.gfx(GFX_PICK[nx], false); gfxLabel(); }
 });
 $('pause').onclick = () => setPaused(!isPaused());
@@ -2362,21 +2409,61 @@ document.addEventListener('keydown', e => {
   }
   if (e.target.closest && e.target.closest('input,select,textarea')) return;
   if (!$('screen').hidden) return;
-  if (e.key === ' ') { e.preventDefault(); setPaused(!isPaused()); return; }
+  if (e.key === ' ') { e.preventDefault(); if (!e.repeat || !NET()) setPaused(!isPaused()); return; } // (held down online, it would ask and call off in turns)
   if (e.key === '+' || e.key === '=') zoomAt(1.25, CW / 2, CH / 2);
   if (e.key === '-') zoomAt(0.8, CW / 2, CH / 2);
   if (!g || g.mode !== 'match' || e.ctrlKey || e.metaKey || e.altKey) return;
   if ((e.key === 'p' || e.key === 'P') && !e.repeat) { toggleHQ('perks'); return; } // the perk market
   if ((e.key === 'k' || e.key === 'K') && g.test && !e.repeat) { testAct('testClear'); return; } // the test room: clear my units
   if ((e.key === 'h' || e.key === 'H') && !e.repeat) { toggleHQ('units'); return; } // the HQ's unit shop (GEP 2026-12-21)
-  if ((e.key === 'c' || e.key === 'C') && !e.repeat) { toggleHQ('heroes'); return; } // hero upgrades
+  if ((e.key === 'u' || e.key === 'U') && !e.repeat) { toggleHQ('heroes'); return; } // hero upgrades (C upgrades a building since 2026-12-23)
   if (mkOpen() && hqWin === 'heroes') { const t = S.HERO_KINDS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) huShowTab(t); return; } // 1-2: commander, champion
   if (mkOpen() && hqWin === 'units') return; // the build bar's keys wait
   if (mkOpen()) { const t = S.PERK_TAGS[+e.key - 1]; if (/^[1-9]$/.test(e.key) && t) mkShowTab(t[0]); return; } // 1-5: the market's tabs; the build bar's keys wait
+  if (e.key === 'z' || e.key === 'Z') { goBase(); return; }
+  if (e.key === 'x' || e.key === 'X') { if (!e.repeat) goFight(); return; }
   if (/^[1-9]$/.test(e.key)) { const b = $('bbtns').querySelector(`[data-slot="${+e.key - 1}"]`); if (b && !b.disabled) pickBar(b.dataset.bb); } // the key goes with the slot
   const ti = TAB_KEYS.indexOf(e.key.toUpperCase()), c = ti >= 0 && barTabs()[ti], age = g.players[MEP].age;
   if (c) { if (barCats(age).includes(c)) { barTab = c; renderBuildBar(); } else { const at = tabFrom(c, age); toast(at ? `${CAT_SHORT[c]} open in Age ${at}` : `No ${CAT_SHORT[c].toLowerCase()} in this Age`); } }
 });
+
+// ---------- camera keys (GEP 2026-12-23: "z moves you to your base, x moves you to where combat is happening") ----------
+// Z is the Base button. X goes to the biggest fight my side can see; pressed again within FIGHT_AGAIN it goes on to the next one, and
+// round again. A fight is where units are being hit: every unit hurt in the last 2 s, and the target of every unit or gun that
+// fired in the last 2 s (a long gun in my base points at the front, not at itself). The camera keeps its zoom, but comes in to
+// FIGHT_W across if it was further out. Only the camera moves, so nothing here is an order (online play needs none).
+const FIGHT_R = 220, FIGHT_W = 900, FIGHT_AGAIN = 4000;
+function goBase() { view = HOME(); clampView(); if (V3) View3D.home(); }
+function fights() { // [{ x, y, n }], the biggest first. Counted by 50 px squares first, so a battle of hundreds takes no time
+  const sq = new Map(), add = o => { const k = (o.x / 50 | 0) * 1e4 + (o.y / 50 | 0), b = sq.get(k); if (b) { b.x += o.x; b.y += o.y; b.n++; } else sq.set(k, { x: o.x, y: o.y, n: 1 }); };
+  for (const l of [g.units, g.buildings]) for (const o of l) {
+    if (!o.alive || !seeable(o)) continue;
+    if (o.hurtT > g.t - 2) add(o);
+    if (o.shotT > g.t) { const st = (o.ws || []).find(w => w.target && w.target.alive && seeable(w.target)); add(st ? st.target : o); }
+  }
+  let pts = [...sq.values()].map(b => ({ x: b.x / b.n, y: b.y / b.n, n: b.n }));
+  const out = [], gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  while (pts.length && out.length < 6) {
+    let best = null, top = null;
+    for (const p of pts) { const f = { x: 0, y: 0, n: 0 }; for (const q of pts) if (gap(p, q) < FIGHT_R) { f.x += q.x * q.n; f.y += q.y * q.n; f.n += q.n; } if (!top || f.n > top.n) { best = p; top = f; } }
+    if (out.length && top.n < 2) break; // a stray shot is no second fight
+    out.push({ x: top.x / top.n, y: top.y / top.n, n: top.n });
+    pts = pts.filter(q => gap(best, q) >= FIGHT_R * 2);
+  }
+  return out;
+}
+let fightSeen = []; // the fights X has just shown
+function goFight() {
+  const l = fights(), now = performance.now();
+  if (!l.length) { showAlert({ text: 'No fighting in sight right now', local: true }); return; }
+  if (fightSeen.length && (fightSeen[0].g !== g || now - fightSeen[fightSeen.length - 1].t > FIGHT_AGAIN)) fightSeen = [];
+  let f = l.find(a => !fightSeen.some(b => Math.hypot(a.x - b.x, a.y - b.y) < FIGHT_R * 1.5));
+  if (!f) { fightSeen = []; f = l[0]; }
+  fightSeen.push({ x: f.x, y: f.y, t: now, g });
+  if (!V3) { view.x = f.x - CW / view.z / 2; view.y = f.y + OY - CH / view.z / 2; clampView(); return; }
+  const was = View3D.camera(); View3D.focus(f.x, FIGHT_W, f.y);
+  const c = View3D.camera(); if (was.dist < c.dist) View3D.camera(Object.assign(c, { dist: was.dist }));
+}
 
 // ---------- faith: the Temple line (Temple > Church > Cathedral > Basilica) and its religions (GEP 2026-12-16) ----------
 // The temple panel: choose the side's religion, then one tenet each Age; the codex lists every religion and tenet.
@@ -2431,11 +2518,12 @@ function faithCodex() {
   slate.appendChild(sec);
 }
 faithCodex();
-// ---------- hover hotkeys (GEP 2026-12-17): point at one of your buildings, Q upgrades it, R sells it ----------
-// Q does what the panel's main upgrade does (a level, or the refit to the current Age once PR 40 is in), once per press (holding the key does not repeat). R takes a second press on
-// the same building within HK_ARM: the first press only arms it and hangs a small "R again · sell +N" tag over the building, which
-// fades by itself; Esc drops it, and R on another building arms that one instead. While the pointer rests on one of your buildings Q and R act on it; anywhere
-// else they keep picking build-bar tabs. Both go through the same lockstep orders as the panel ('upgrade', 'sell'), so they work online.
+// ---------- hover hotkeys (GEP 2026-12-17): point at one of your buildings, C upgrades it, B sells it ----------
+// (Q and R until 2026-12-23, GEP: "C now upgrades instead of q and b now sells"; Q and R are now only build tabs.)
+// C does what the panel's main upgrade does (a level, or the refit to the current Age once PR 40 is in), once per press (holding the key does not repeat). B takes a second press on
+// the same building within HK_ARM: the first press only arms it and hangs a small "B again · sell +N" tag over the building, which
+// fades by itself; Esc drops it, and B on another building arms that one instead. With the pointer anywhere else
+// they do nothing. Both go through the same lockstep orders as the panel ('upgrade', 'sell'), so they work online.
 const HK_ARM = 3000;
 let hkHov = null, hkArm = null;
 cv.addEventListener('pointermove', e => { if (e.pointerType === 'touch') return; const q = toWorld(e); hkHov = { sx: q.sx, sy: q.sy }; });
@@ -2478,18 +2566,18 @@ function hkSell(b) {
   act('sell', [b.id], r => { if (r) toast(r); else soldTexts([[x, y, v]]); renderBuildBar(); });
   if (menu && menu.b && menu.b.id === b.id && !several()) { sel = null; closeMenu(); }
 }
-// Capture phase on window: runs before the build-bar keys (document, bubbling), so a key used here never also switches a tab.
+// Capture phase on window: runs before the other keys (document, bubbling), so a key used here never does anything else.
 window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && hkArm) { hkArm = null; e.stopImmediatePropagation(); return; }
   const k = e.key.length === 1 ? e.key.toLowerCase() : '';
-  if ((k !== 'q' && k !== 'r') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((k !== 'c' && k !== 'b') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest && e.target.closest('input,select,textarea')) return;
   if (!g || g.mode !== 'match' || g.winner || g.result || aim || ptrs.size) return;
   if (['screen', 'codex', 'perks', 'over', 'online'].some(id => $(id) && !$(id).hidden)) return;
-  const b = hkBuilding(); if (!b) return; // not on a building of mine: Q and R stay tab keys
+  const b = hkBuilding(); if (!b) return; // not on a building of mine
   e.preventDefault(); e.stopImmediatePropagation();
   if (e.repeat) return; // a held key never upgrades twice or confirms a sale
-  if (k === 'q') hkUpgrade(b); else hkSell(b);
+  if (k === 'c') hkUpgrade(b); else hkSell(b);
 }, true);
 // The armed tag: a small DOM label over the building's top (drawn by the browser, so the 3D overlay needs no hook)
 const hkTag = document.createElement('div'); hkTag.id = 'hkTag'; hkTag.hidden = true; document.body.appendChild(hkTag);
@@ -2500,7 +2588,7 @@ const hkTag = document.createElement('div'); hkTag.id = 'hkTag'; hkTag.hidden = 
   if (!b || left <= 0 || $('screen') && !$('screen').hidden) { hkTag.hidden = true; return; }
   const p = V3 ? View3D.toScreen(b.x, b.y, barH(b)) : { x: (b.x - view.x) * view.z, y: (b.y + OY - view.y) * view.z - 24 * view.z };
   if (p.behind) { hkTag.hidden = true; return; }
-  const r = cv.getBoundingClientRect(), s = r.width / CW, h = `<b class="kbd">R</b> again · sell <span class="mono">+${S.sellValue(g, b)}</span><i style="width:${(left / HK_ARM * 100).toFixed(1)}%"></i>`;
+  const r = cv.getBoundingClientRect(), s = r.width / CW, h = `<b class="kbd">B</b> again · sell <span class="mono">+${S.sellValue(g, b)}</span><i style="width:${(left / HK_ARM * 100).toFixed(1)}%"></i>`;
   if (hkTag.dataset.h !== h) { hkTag.innerHTML = h; hkTag.dataset.h = h; }
   hkTag.style.left = (r.left + p.x * s) + 'px'; hkTag.style.top = (r.top + p.y * s - 12) + 'px'; hkTag.hidden = false;
 })();
@@ -2769,7 +2857,7 @@ function showAlert(e) {
   if (!alertEl) { alertEl = document.createElement('div'); alertEl.className = 'alert'; alertEl.setAttribute('role', 'status'); document.body.appendChild(alertEl); }
   alertEl.textContent = e.own != null ? (e.side !== ME ? e.foe : e.pl != null && e.pl !== MEP ? e.ally || e.own : e.own) : e.text; // (island map: an ally's news)
   alertEl.classList.toggle('foe', e.local ? !!e.bad : e.side !== ME); alertEl.classList.add('show');
-  clearTimeout(alertT); alertT = setTimeout(() => alertEl.classList.remove('show'), e.local ? 1800 : 3500);
+  clearTimeout(alertT); alertT = setTimeout(() => alertEl.classList.remove('show'), e.ms || (e.local ? 1800 : 3500));
 }
 
 // ---------- scouted strike buildings: warn like the enemy religion alert, but only once my side has seen it (GEP 2026-12-17) ----------
@@ -2806,7 +2894,7 @@ setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every op
 // "A minimap at the bottom of the screen that will be a very simplistic layout of the battleground with all visible units as
 // dots; you can also use this map to ping events to the player, like seeing a base strike building, or seeing the Champion unit
 // from the HQ. We can expand on that later."
-// It shows what my side knows and nothing more: the ground (terrain, roads, the bases' build areas) is known from the start;
+// It shows what my side knows and nothing more: the ground (terrain, the bases' build areas) is known from the start;
 // units and buildings show while my side sees them (S.visible, the same test the 3D view draws by); an enemy building seen
 // before stays as the faint ghost my side remembers (g.seen); ground out of sight right now is shaded. It is turned like the
 // 3D view (my base on the left), outlines the patch of ground the camera shows, and a click or drag on it moves the camera
@@ -2855,7 +2943,7 @@ function mmLayout() {
 }
 
 // The ground, drawn once per map (and again when it changes: houses fall, woods are felled): terrain cells shaded by height,
-// the roads, and each base's build area tinted in its side's colour.
+// and each base's build area tinted in its side's colour.
 function mmGround() {
   const map = g.map; MM.g = g; MM.ver = map ? map.ver : 0;
   const K = 2, cw = 8, nx = map ? map.nx : Math.ceil(S.W / cw), ny = map ? map.ny : Math.ceil(S.H / cw);
@@ -2864,6 +2952,7 @@ function mmGround() {
   for (let i = 0; i < nx * ny; i++) {
     const t = map ? map.type[i] : 0, c = MM_GROUND[t] || MM_GROUND[0], y = ((i / nx) | 0) * cw + cw / 2;
     let k = 1 + (map && t !== 8 && t !== 11 ? Math.min(0.28, Math.max(0, map.hgt[i]) / 50) : 0); // hills a little lighter
+    if (map && map.roll && t !== 11) { const n = nx * ny, l = map.hgt[i ? i - 1 : i], u = map.hgt[i >= nx ? i - nx : i], r = map.hgt[i < n - 1 ? i + 1 : i], b = map.hgt[i < n - nx ? i + nx : i]; k += Math.max(-0.4, Math.min(0.4, (Math.min(9, Math.max(-9, r - l)) + Math.min(9, Math.max(-9, b - u))) * (t === 8 ? 0.022 : 0.07))); } // lit from the top left, so swells, hills and cliffs stand out
     if (y < S.TOP || y > S.BOT) k *= 0.55; // past the lane's edge
     d[i * 4] = Math.min(255, c[0] * k); d[i * 4 + 1] = Math.min(255, c[1] * k); d[i * 4 + 2] = Math.min(255, c[2] * k); d[i * 4 + 3] = 255;
   }
@@ -2871,10 +2960,6 @@ function mmGround() {
   const cv2 = MM.ground || document.createElement('canvas'); cv2.width = nx * K; cv2.height = ny * K;
   const c = cv2.getContext('2d'), k = K / cw;
   c.imageSmoothingEnabled = true; c.drawImage(cells, 0, 0, nx * K, ny * K);
-  if (map && map.roads) { // dirt roads, faint
-    c.strokeStyle = 'rgba(150,128,92,.55)'; c.lineCap = c.lineJoin = 'round';
-    for (const r of map.roads) { if (!r.pts || r.pts.length < 2) continue; c.lineWidth = Math.max(1, (r.w || 20) * k * 0.45); c.beginPath(); r.pts.forEach(([x, y], j) => j ? c.lineTo(x * k, y * k) : c.moveTo(x * k, y * k)); c.stroke(); }
-  }
   for (const P of g.players) { // each base's building land: from its end of the map out to the build line, across its rows
     const m = S.homeMid(g, { pl: P.id }), hh = S.LANE_H / 2 - S.TOP + 4, x0 = P.side ? S.W - S.BUILD_X : 0, y0 = m - hh, w = S.BUILD_X, h = 2 * hh;
     const s = MM_SIDE[P.side]; c.fillStyle = `rgba(${s},.14)`; c.strokeStyle = `rgba(${s},.45)`; c.lineWidth = 1;
@@ -3244,7 +3329,7 @@ function simFrame(dt) { // -> seconds of battle played
 }
 function eventFrame(simDt) {
   const E = g.events.slice(); g.events.length = 0; // (emptied first: one that throws is not met again)
-  for (const e of E) { if (e.k === 'alert') showAlert(e); else V3 ? View3D.onEvent(e, evSeen) : FX.onEvent(e, evSeen); }
+  for (const e of E) { if (e.k === 'alert') showAlert(e); else if (e.k === 'pause') pauseNews(e); else V3 ? View3D.onEvent(e, evSeen) : FX.onEvent(e, evSeen); }
   if (!V3) FX.update(simDt);
 }
 function drawFrame(dt, simDt) {

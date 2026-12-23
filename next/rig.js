@@ -218,7 +218,7 @@ export function rigMaterial(o = {}) {
 }
 
 // ---------------------------------------------------------------- pools
-const STRIDE = 20;
+export const STRIDE = 20; // numbers a copy (Pool.put)
 export class Pool {
   // geo from Kit.geometry(); mat from rigMaterial(); o.cap first size, o.shadow casts shadows
   constructor(scene, geo, mat, o = {}) {
@@ -272,6 +272,8 @@ export class Pool {
     if (this.n && this.dirty) { this.buf.clearUpdateRanges(); this.buf.addUpdateRange(0, this.n * STRIDE); this.buf.needsUpdate = true; }
     this.dirty = false;
   }
+  // copy i was changed in place (wreckables.js: scenery a blast broke): only its numbers go to the card, not the whole pool
+  touch(i) { if (i < this.n) { this.buf.addUpdateRange(i * STRIDE, STRIDE); this.buf.needsUpdate = true; } }
   dispose() { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); }
 }
 
