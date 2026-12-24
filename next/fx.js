@@ -139,7 +139,8 @@ export function createFx(scene, mat, opt = {}) {
   // the light of the biggest blasts: a few point lights, always in the scene (dark when unused) so materials never recompile
   // for them; none on the lower levels
   const lights = [], lit = [];
-  let K = 1, shake = 0, nLights = 0;
+  let K = 1, nLights = 0;
+  const shakes = []; // what is shaking the ground now: { v (strength), t, life, x, y, z }
   const wind = [5, -2.5]; // sim px per second: every column of smoke leans the same way
   const gyAt = (x, z) => fx.groundY ? fx.groundY(x, z) + 0.4 : 0.5;
   const pick = a => a[(Math.random() * a.length) | 0];
@@ -157,9 +158,12 @@ export function createFx(scene, mat, opt = {}) {
         nLights = n;
       }
     },
-    get shake() { return shake; },
     get wind() { return wind; },
-    addShake(v) { shake = Math.min(3, shake + v); },
+    // the ground shakes at (x, y, z): v ~ 0.3 a bomb, 1 a howitzer's shell, 2+ a base strike. shake(felt): how hard it shakes for
+    // whoever looks on, felt(x, y, z) = 0..1 how much of a shake there reaches the view (view.js shakeCam). Many at once do not
+    // add up to one long earthquake: the hardest is what counts.
+    addShake(v, x, y, z) { if (shakes.length > 40) shakes.shift(); shakes.push({ v, t: 0, life: 0.3 + 0.2 * v, x, y, z }); },
+    shake(felt) { let q = 0; for (const s of shakes) { const v = s.v * (1 - s.t / s.life) ** 2 * felt(s.x, s.y, s.z); q += v * v; } return Math.min(3, Math.sqrt(q)); },
     // one cartoon card of its own (toon.js Toon.add), standing or lying; thin: thinned out on the lower levels like the rest
     card(o, thin = false) { if (!thin || Math.random() < K) up.add(o); },
     groundCard(o) { flat.add(o); },
@@ -301,7 +305,7 @@ export function createFx(scene, mat, opt = {}) {
           rnd(4.5, 6.5) * q, rnd(10, 14) * q, 0.85, st.smoke[0], st.smoke[1], { drag: 1.2, grav: -3, delay: rnd(0.15, 0.4), ramp: st.ramp, heat: [0.42 * st.fireK, -1.6], hold: 0.25 });
       }
       if (o.chunks !== false) fx.chunks(x, y + 2, z, Math.round(3 * q), 22 * q, o.cols || ['#6b5636', '#7d6a4f', '#4d4036']);
-      if (k >= 1.5) fx.addShake(0.25 * kl);
+      if (k >= 2) fx.addShake(0.25 * (kl - 1), x, y, z);
     },
     // a short burst of light that lights the models round it (a blast's fireball); only on the levels that have lights
     light(x, y, z, c, power = 2, range = 80, life = 0.3) {
@@ -352,7 +356,7 @@ export function createFx(scene, mat, opt = {}) {
       fx.spark(x, y, z, 5, 46);
     },
     step(dt, cam) {
-      shake = Math.max(0, shake - dt * 3);
+      for (let i = shakes.length - 1; i >= 0; i--) if ((shakes[i].t += dt) >= shakes[i].life) shakes.splice(i, 1);
       glow.step(dt, cam, wind); pool.step(dt, cam, wind); up.step(dt, cam, wind); flat.step(dt, cam, wind);
       for (let i = 0; i < nLights; i++) {
         const l = lit[i], L = lights[i]; if (!l) continue;
@@ -376,7 +380,7 @@ export function createFx(scene, mat, opt = {}) {
       chunkPool.end();
     },
     groundY: null, // the ground's height at world (x, z), set by the view (debris lands on hills)
-    clear() { glow.clear(); pool.clear(); up.clear(); flat.clear(); chunks.length = 0; for (let i = 0; i < lights.length; i++) { lit[i] = null; lights[i].intensity = 0; } },
+    clear() { glow.clear(); pool.clear(); up.clear(); flat.clear(); chunks.length = shakes.length = 0; for (let i = 0; i < lights.length; i++) { lit[i] = null; lights[i].intensity = 0; } },
     stats() { return { glow: glow.n, puff: up.n, ground: pool.n + flat.n, chunks: chunks.length, lights: lit.filter(Boolean).length, sheet: T.ready }; }
   };
   // steam: pale puffs that rise slowly, swell and break up (a blast boiling a pond, a pond bed still hot after it dried; world.js)

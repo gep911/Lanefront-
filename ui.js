@@ -144,7 +144,10 @@ terrain.width = WW; terrain.height = VH;
     t.fillStyle = `rgba(40,${70 + r() * 30},35,.85)`; t.beginPath(); t.arc(x, y, 4 + r() * 6, 0, 7); t.fill();
   }
 })();
-FX.init({ OY, ALT: S.ALT, W: WW, H: VH });
+FX.init({ OY, ALT: S.ALT, W: WW, H: VH, near: (x, y) => { // how much an explosion there shakes the 2D view: from close by only, and only on screen (the 3D view: shakeCam in next/view.js)
+  const u = (x - view.x) * view.z / CW, v = (y + OY - view.y) * view.z / CH;
+  return u < 0 || u > 1 || v < 0 || v > 1 ? 0 : Math.max(0, Math.min(1, (view.z - 1.7) / 1.3));
+} });
 const fogC = document.createElement('canvas'); fogC.width = WW / 4; fogC.height = VH / 4;
 const fctx = fogC.getContext('2d');
 
@@ -439,7 +442,7 @@ function draw() {
   // my building land: the build line, and the building being placed (no build tiles since 2026-12-21)
   if (g.mode === 'match') {
     const L = buildLine();
-    ctx.strokeStyle = place || menuSpot() ? 'rgba(255,211,92,.85)' : 'rgba(255,255,255,.28)'; ctx.lineWidth = 2; ctx.setLineDash([10, 7]);
+    ctx.strokeStyle = place ? 'rgba(255,211,92,.85)' : 'rgba(255,255,255,.28)'; ctx.lineWidth = 2; ctx.setLineDash([10, 7]);
     ctx.beginPath(); ctx.moveTo(L.x, L.y0 + OY); ctx.lineTo(L.x, L.y1 + OY); ctx.stroke(); ctx.setLineDash([]);
     for (const f of ghostFeet()) { ctx.strokeStyle = f.ok ? '#ffd35c' : '#ff6a5c'; ctx.fillStyle = f.ok ? 'rgba(255,211,92,.18)' : 'rgba(255,106,92,.18)'; ctx.lineWidth = 2; ctx.fillRect(f.x0, f.y0 + OY, f.x1 - f.x0, f.y1 - f.y0); ctx.strokeRect(f.x0, f.y0 + OY, f.x1 - f.x0, f.y1 - f.y0); }
   }
@@ -568,7 +571,7 @@ function draw3d() {
   const reach = reachRings(); // how far the defense being placed, or selected, fires
   fitCanvas();
   const bs = cv.width / CW;
-  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, reach, place: place ? { key: place, feet: ghostFeet(), grid: gridCells(), ats: ghostAts() } : menuSpot() ? { feet: ghostFeet() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
+  View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, reach, place: place ? { key: place, feet: ghostFeet(), grid: gridCells(), ats: ghostAts() } : null, seeable, reduceMotion: CALM, frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
     aims: aimMarks().concat(pathMarks()), aiming: aiming() });
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(bs, 0, 0, bs, 0, 0);
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
@@ -708,6 +711,9 @@ function aimLabel(b, a, x, y, gap) { // gap: marks spread along a path, this far
 // end of a line of them first, so a line closes without a crack. While a building is being placed the view shows its own
 // model on the ghost's spot and the grid's free cells (gridCells); the grid goes when nothing is being placed. The view draws
 // the build line on the ground.
+// Building first, then the spot (GEP 2026-12-23: "the player can no longer select a building tile and then build, the only way
+// to build is to first select the building from the interface or keybinds and then select the location"): with nothing being
+// placed, a click on empty land only clears the selection.
 // The point under the pointer (a toWorld result) on my land: over water the ground pick finds the sea bed, far beyond the water's
 // face, so there the point on a plane at the quays' deck height (QUAY_H) counts.
 const QUAY_H = 2;
@@ -760,17 +766,11 @@ function wallRow(k, a, p) {
   for (let i = 0; i <= n; i++) { const y = a.y + dir * i * step; out.push({ x: a.x, y, ok: !S.spotErr(g, MEP, d, a.x, y) }); }
   return out;
 }
-const menuSpot = () => menu && menu.kind === 'spot' ? menu : null;
-const WALL_CELL = { cat: 'wall', hx: S.CELL_W / 2, hy: S.CELL_H / 2 }; // a free cell of the wall ground
-// the footprints to show on the ground: what is being placed (a dragged row of walls: each segment), or the spot a build menu is open on
+// the footprints to show on the ground: what is being placed (a dragged row of walls: each segment)
 function ghostFeet() {
-  if (!g || g.mode !== 'match') return [];
-  if (place) {
-    const d = S.BUILDINGS[place], list = drag && drag.row ? drag.row.pts : ghost ? [ghost] : [];
-    return list.map(p => Object.assign(S.footRect(g, d, p.x, p.y), { ok: p.ok }));
-  }
-  const m = menuSpot();
-  return m ? [Object.assign(S.footRect(g, { cat: 'support' }, m.x, m.y), { ok: true, spot: true })] : [];
+  if (!place || !g || g.mode !== 'match') return [];
+  const d = S.BUILDINGS[place], list = drag && drag.row ? drag.row.pts : ghost ? [ghost] : [];
+  return list.map(p => Object.assign(S.footRect(g, d, p.x, p.y), { ok: p.ok }));
 }
 // ---------- reach: how far a defense fires ----------
 // GEP 2026-12-23: "when building a defense building, its attack range is also shown, anti air circles are blueish". While a
@@ -849,9 +849,7 @@ function tap3d(e) {
   if (!best) { bd = 1e9; for (const o of g.buildings) { if (!o.alive || !seeable(o) || (o.def && o.def.cat === 'mine')) continue; const p = View3D.toScreen(o.x, o.y, Math.min(30, topH(o) * 0.4)); const d = seaHit(o, ps) ? 0 : Math.hypot(p.x - sx, p.y - sy), lim = (o.hq ? 46 : o.def && o.def.cat === 'wall' ? 12 : 22) * k * 1.4; if (d < lim && d < bd) { bd = d; best = o; } } }
   if (best && best.kind === 'building' && mine(best) && g.mode === 'match') { if (e.shiftKey && !best.hq) shiftBuilding(best); else openBuilding(best, q.px, q.py); return; }
   if (best) { sel = best; closeMenu(); renderInfo(); return; }
-  const p = landPick(pg, ps);
-  if (onMyLand(p) && !e.shiftKey) { tapLand(p, e); return; }
-  if (!place && !(e.shiftKey && several())) { sel = null; closeMenu(); renderInfo(); } // a Shift-click that misses keeps the selection
+  if (!(e.shiftKey && several())) { sel = null; closeMenu(); renderInfo(); } // a Shift-click that misses keeps the selection
 }
 
 // ---------- HUD (top bar, perk picker) ----------
@@ -1103,7 +1101,7 @@ function hud() {
   marketTick();
   renderBuildBar();
   const P = g.mode === 'match' && g.players[MEP];
-  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from their panels · two more perks and new hero upgrades at your HQ'); lastAge = P.age; renderBuildBar(true); }
+  if (P && P.age !== lastAge) { if (P.age > lastAge) banner(`Age ${P.age} · ${eraOf(P.age, P)}`, 'Upgrade your buildings from the menu on the left · two more perks and new hero upgrades at your HQ'); lastAge = P.age; renderBuildBar(true); }
 }
 let bannerT = 0;
 function banner(t, sub, note, ms) { const b = $('banner'); b.innerHTML = `${esc(t)}<small>${esc(sub || '')}</small>${note ? `<p>${esc(note)}</p>` : ''}`; b.classList.add('show'); clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('show'), ms || 3200); }
@@ -1118,7 +1116,7 @@ const FL = ' fill="currentColor" fill-opacity=".3"', SOLID = ' fill="currentColo
 const UP = '<path d="M17.5 6.5L20 4l2.5 2.5M20 4v6"/>'; // "more of it": support buildings that raise a number
 const BOOM = (x, y) => `<path d="M${x} ${y - 3.2}v1.8M${x - 2.6} ${y - 2}l1.2 1.1M${x + 2.6} ${y - 2}l-1.2 1.1M${x - 3} ${y + 0.6}h6"/>`; // a shell landing
 const ICON = {
-  // build bar tabs and the tile menu's categories
+  // build bar tabs
   spawner: '<path d="M4 4l11 11M20 4L9 15M6 17l-2 3M18 17l2 3M7 14l3 3M17 14l-3 3"/>',
   special: '<path d="M12 3l2.2 6.3L20.5 12l-6.3 2.7L12 21l-2.2-6.3L3.5 12l6.3-2.7z"/>',
   defense: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="M12 7v10M8 11h8"/>',
@@ -1317,12 +1315,13 @@ const barTabs = () => { const id = slotId('tabs', 0); if (!slotMemo.has(id)) slo
 const tabGroups = tabs => TAB_GROUPS.map(gr => gr.filter(c => tabs.includes(c))).filter(gr => gr.length); // the shown tabs, by group
 // The bar is one panel of the same size all match: as wide as the longest row any tab gets by the last Age (or as the tabs, if
 // that is wider), with as many rows as that row needs in this window, so neither a new Age, a new tab nor Material moves a
-// button. In a narrow window the slots shrink down to BAR_MIN before a row goes under. Left of it, the minimap if there is one.
+// button. In a narrow window the slots shrink down to BAR_MIN before a row goes under. Right of it, the minimap if there is one:
+// the bar sits in the middle of the window, and moves left when the minimap needs more room than that leaves (mmRoom).
 // GEP 2026-12-21: "reduce by half the box where the buildings are located so it covers less of the screen": slots 68 x 70 (were
 // 96 x 100), and 58 x 60 in a small window (900 px wide or 760 px high and under; were 78 x 90). Every tab gets the same width
 // (--tabw): the bar's width shared out evenly, and never less than the longest tab name needs. When the tabs will not fit in one
 // row, their names get smaller ('small'), and if they still will not, whole groups go on in a row under.
-const BAR_SLOT = [68, 58], BAR_ROW = [70, 60], BAR_MIN = [56, 50], BAR = { cols: 0, rows: 0, slot: 0, want: 0, tab: 0 };
+const BAR_SLOT = [68, 58], BAR_ROW = [70, 60], BAR_MIN = [56, 50], BAR = { cols: 0, rows: 0, slot: 0, want: 0, tab: 0, mm: 0 }; // want: its own width, before a narrow window squeezes it; mm: the room left for the minimap
 function tabMinOf(tb) { // the widest tab's own width: its whole name (scrollWidth, even where it is cut), the icon, the padding
   let m = 60;
   for (const t of tb.querySelectorAll('.tabb')) { const ct = getComputedStyle(t), px = k => parseFloat(ct[k]) || 0, ic = t.querySelector('svg');
@@ -1336,11 +1335,12 @@ function barFit() {
   const big = BAR_SLOT[+small], gap = parseFloat(cs.columnGap) || 0, padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
   const edge = bb.offsetWidth - bb.clientWidth, tabs = barTabs(), groups = tabGroups(tabs), most = Math.max(1, ...tabs.map(c => slotsOf(c, S.MAX_AGE).length));
   const g0 = tb.querySelector('.tgrp'), inGap = g0 ? parseFloat(getComputedStyle(g0).columnGap) || 0 : 3; // between tabs of a group; ts.columnGap between groups
+  const tall = bb.offsetHeight; // (before 'small' comes off to measure the tabs: it changes the height)
   const tabsFix = (tabs.length - groups.length) * inGap + (groups.length - 1) * (parseFloat(ts.columnGap) || 0) + parseFloat(ts.paddingLeft) + parseFloat(ts.paddingRight);
   bb.classList.remove('small');
   const tabsW = tabs.length * tabMinOf(tb) + tabsFix; // (the tabs at their own size: what the minimap makes room for, BAR.want)
-  const mm = document.getElementById('minimap'), mmR = mm && !mm.hidden && mm.getClientRects().length ? mm.getBoundingClientRect().right + 10 : 12;
-  const room = Math.max(200, vw - 12 - mmR), want = most * (big + gap) - gap + padX;
+  const want = most * (big + gap) - gap + padX; BAR.want = Math.round(Math.max(tabsW, want) + edge);
+  BAR.mm = mmRoom(vw, tall); const right = 12 + BAR.mm, room = Math.max(200, vw - 12 - right); // right: what stays free of the bar at the right of the window
   let slot = big, cols = most;
   if (want + edge > room) { // squeeze the slots to keep one row; past BAR_MIN, the row goes on under, at full size
     slot = Math.floor((room - edge - padX + gap) / most - gap); if (slot < BAR_MIN[+small]) slot = big;
@@ -1348,12 +1348,12 @@ function barFit() {
   }
   const smallTabs = small || tabsW + edge > room; bb.classList.toggle('small', smallTabs);
   const tabMin = smallTabs ? tabMinOf(tb) : (tabsW - tabsFix) / Math.max(1, tabs.length);
-  const w = Math.min(room, Math.max(tabs.length * tabMin + tabsFix, cols * (slot + gap) - gap + padX) + edge), shift = Math.max(0, Math.round(mmR - (vw - w) / 2));
+  const w = Math.min(room, Math.max(tabs.length * tabMin + tabsFix, cols * (slot + gap) - gap + padX) + edge), shift = Math.max(0, Math.round(right - (vw - w) / 2));
   const tab = Math.max(tabMin, Math.floor((w - edge - tabsFix) / Math.max(1, tabs.length))); // all the same width
-  BAR.cols = cols; BAR.rows = Math.ceil(most / cols); BAR.slot = slot; BAR.tab = tab; BAR.want = Math.round(Math.max(tabsW, want) + edge);
+  BAR.cols = cols; BAR.rows = Math.ceil(most / cols); BAR.slot = slot; BAR.tab = tab;
   const set = (el, k, v) => { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); };
   set(bt, '--slot', slot + 'px'); set(bt, '--row', (slot < BAR_SLOT[0] - 4 ? BAR_ROW[1] : BAR_ROW[0]) + 'px'); set(bt, '--cols', String(cols)); set(bt, '--rows', String(BAR.rows));
-  set(tb, '--tabw', tab + 'px'); set(bb, 'width', Math.round(w) + 'px'); set(bb, 'margin-left', shift ? shift + 'px' : '');
+  set(tb, '--tabw', tab + 'px'); set(bb, 'width', Math.round(w) + 'px'); set(bb, 'margin-left', shift ? -shift + 'px' : '');
   bb.classList.toggle('tight', slot < BAR_SLOT[0] - 4);
 }
 // A name that needs more than two lines in its slot ("Missile defense battery") gets a smaller font until it fits in two.
@@ -1390,7 +1390,6 @@ function hint() {
   let t = '';
   if (aim && aimTargets().length) { const a = S.aimOf(aim.b); t = `Aiming <b>${esc(aim.group && aim.group.length > 1 ? aim.group.length + ' × ' + aim.b.def.name : aim.b.def.name)}</b> · radius <b>${Math.round(a.r)}</b> · click any spot on the map${aimTargets().length > 1 ? ' · drag a path to spread them along it' : ''} · scroll to zoom · Esc cancels`; }
   else if (place) t = `Placing <b>${esc(S.BUILDINGS[place].name)}</b>${cellsText(place)} · ${lineKey(place) ? 'click your land, out to the front of the wall ground · drag to lay a line' : `click your land, up to the build line${S.BUILDINGS[place].sea ? ', its quay at the water beside or behind the base' : ''}`} · Alt: off the grid · Shift: keep placing · Esc or right-click: stop`;
-  else if (menuSpot()) t = 'Pick what to build here, in the panel or the bar below · Esc closes';
   else if (g && several()) { const n = picked().length; if (n > 1) t = `<b>${n}</b> buildings selected · Shift-click a building to add or remove it · Esc clears`; }
   h.hidden = !t; if (h.dataset.t !== t) { h.innerHTML = t; h.dataset.t = t; }
 }
@@ -1400,38 +1399,20 @@ function setPlace(k) {
   if (k && aim) endAim(true);
   place = k; ghost = null;
   $('stage').classList.toggle('placing', !!k);
-  if (k && menuSpot()) closeMenu();
   if (g) renderBuildBar(); else hint();
 }
-// Pressing a building in the bar: mines go straight into the lane; with a build menu open on a spot it goes there at once;
-// otherwise start placing.
+// Pressing a building in the bar: mines go straight into the lane; anything else is taken in hand, to be placed with a click.
 function pickBar(k) {
-  const d = S.BUILDINGS[k], m = menuSpot();
+  const d = S.BUILDINGS[k];
   if (d.cat === 'mine') { act('build', [k], e => { if (e) toast(e); renderBuildBar(); }); return; }
-  if (m) { const q = spotFor(k, m); if (q) { buildAt(k, q); return; } }
   setPlace(place === k ? null : k);
 }
-// The spot a build menu's building takes: on the grid nearest to where the menu was opened, else the nearest that fits it (null: none near).
-function spotFor(k, m) { const d = S.BUILDINGS[k]; return d ? (S.lockSpot && S.lockSpot(g, MEP, d, m.x, m.y)) || S.nearSpot(g, MEP, d, m.x, m.y, d.sea ? 48 : 24) : null; }
-function buildAt(k, q) {
-  act('build', [k, q.x, q.y], r => {
-    if (r) toast(r);
-    else { const nb = g.lastBuilt; if (nb && mine(nb) && nb.x === q.x && nb.y === q.y && menuSpot()) openBuilding(nb); else if (menu) renderMenu(); }
-    renderBuildBar();
-  });
-}
-// A tap on my land: while placing, build there (a tap that misses keeps placing; Shift keeps placing after a build too); else
-// open the build menu on that spot.
+// A tap while placing: build there. A tap that misses keeps placing; Shift keeps placing after a build too.
 function tapLand(p, e) {
   sel = null;
-  if (place) {
-    const k = place, q = placeAt(k, p, e && e.altKey), err = !q ? 'Not a place to build' : q.ok ? asMe(() => S.canBuild(g, MEP, k, q)) : q.err;
-    if (err) toast(err); else act('build', [k, q.x, q.y], r => { if (r) toast(r); renderBuildBar(); });
-    if ((!err && !e.shiftKey) || err === 'Not enough Material') setPlace(null);
-    renderBuildBar(); renderInfo(); return;
-  }
-  const c = S.snapLock && !(e && e.altKey) ? S.snapLock(g, g.players[MEP], { cat: 'support' }, p.x, p.y) : null; // the cell clicked
-  openMenu('spot', c && !S.spotErr(g, MEP, onWallGround(c) ? WALL_CELL : { cat: 'support' }, c.x, c.y) ? c : { x: Math.round(p.x), y: Math.round(p.y) });
+  const k = place, q = placeAt(k, p, e && e.altKey), err = !q ? 'Not a place to build' : q.ok ? asMe(() => S.canBuild(g, MEP, k, q)) : q.err;
+  if (err) toast(err); else act('build', [k, q.x, q.y], r => { if (r) toast(r); renderBuildBar(); });
+  if ((!err && !e.shiftKey) || err === 'Not enough Material') setPlace(null);
   renderBuildBar(); renderInfo();
 }
 // A row of walls dragged out (wallRow): every segment that fits, while Material lasts.
@@ -1448,7 +1429,7 @@ function toast(t) { showAlert({ text: t, bad: true, local: true }); }
 CAT.wall = 'Walls and line works (walls block the lane; ditches, posts and traps let enemies in and work on them)'; // line works share the Walls tab
 function text0(t) { const hq = S.hqOf(g, MEP); if (hq) g.texts.push({ x: hq.x + 60, y: hq.y - 40, str: t, color: '#bfe6a0', life: 1.4, max: 1.4, size: 11 }); }
 
-// ---------- selection panel (left): build menu on a spot of my land, building orders, unit details ----------
+// ---------- selection panel (left): building orders, unit details ----------
 function unitLine(U) { const w = U.weapons[0]; if (U.support) return `${S.CLS[U.cls]}, armor ${U.armor}, unarmed`; return w ? `${S.CLS[U.cls]}, armor ${U.armor}. ${S.TYPES[w.type]}, pen ${w.pen}, range ${w.range}${w.airOnly ? ', air only' : w.air ? ', hits air' : ''}` : `${S.CLS[U.cls]}, sight ${U.sight}`; }
 function bDesc(d, o) { // o: one that stands, its own reach (levels and doctrines) told
   if (d.info && (d.cat === 'strike' || d.abm || d.shield || d.line)) return d.info; // line works: their own text (sim.js LINE_WORKS)
@@ -1502,27 +1483,7 @@ const SELL_ARM = 4000; // ms the "Confirm sell" button stays armed
 function renderMenu() {
   const P = g.players[MEP], mm = myMat();
   let h = '';
-  if (menu.kind === 'spot') { // a tap on my land: what to build there (each building takes the nearest spot to it that fits)
-    const front = onWallGround(menu); // in front of the build line stand walls and line works only
-    if (front && ofCat('wall', P.age).length) menu.cat = 'wall';
-    const seaQ = S.HAS_SEA && !front && ofCat('sea', P.age).map(k => spotFor(k, menu)).find(Boolean); // the Sea tab only on the shore
-    const cats = barCats(P.age).filter(c => c !== 'mine' && (c !== 'sea' || seaQ) && (!front || c === 'wall'));
-    if (menu.cat && !cats.includes(menu.cat)) menu.cat = null;
-    if (!menu.cat) { // step 1: pick a category
-      h = `<div class="mh"><b>Build here</b><button class="x" data-close aria-label="Close">✕</button></div><div class="cats">` + cats.map(c => {
-        const ks = ofCat(c, P.age), lo = Math.min(...ks.map(k => costOf(S.BUILDINGS[k])));
-        return `<button class="ct" data-cat="${c}">${icon(c, AGE_COL[P.age])}<span><b>${CAT_SHORT[c]}</b><small>${ks.length} · from ${lo}</small></span></button>`;
-      }).join('') + '</div><small class="mute">Or pick a building in the bar below. Anywhere on your land up to the build line; walls also in front of it.</small>';
-    } else {
-      const cat = menu.cat, at = {}; // the spot for each footprint kind, worked out once
-      h = `<div class="mh">${front ? '' : '<button class="x" data-back aria-label="Back">‹</button>'}<b>${CAT_SHORT[cat]}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
-      h += `<div class="mc">${front ? 'Wall ground: only walls and line works stand in front of the build line' : CAT[cat]}</div>` + slotsOf(cat, P.age).filter(Boolean).map(k => { // in the build bar's order
-        const d = S.BUILDINGS[k], fk = S.footKind(d), q = fk in at ? at[fk] : (at[fk] = spotFor(k, menu));
-        const e = asMe(() => S.buildRule(g, MEP, k)) || (q ? null : S.spotErr(g, MEP, d, menu.x, menu.y) || 'No room here'), dc = costOf(d);
-        return `<button class="mi" data-b="${k}" ${e ? `disabled title="${esc(e)}"` : ''}><span class="n"><span class="nn">${icon(iconKey(d), AGE_COL[P.age])}${esc(d.name)}</span> <span class="c">${dc}</span></span><small>${d.cat !== 'mine' ? `Builds in ${Math.round(S.buildTime(d))}s. ` : ''}${d.draw ? `Draws ${d.draw} ${nrg(P.age).toLowerCase()}. ` : ''}${esc(bDesc(d))}</small></button>`;
-      }).join('');
-    }
-  } else {
+  if (menu.kind === 'bld') {
     if (!menu.b.alive && several()) { const rest = picked(); if (rest.length) menu.b = sel = rest[0]; } // its building went: another selected one takes over
     if (menu.ids && picked().length < 2) delete menu.ids; // one left: its own panel
     const b = menu.b, d = b.def;
@@ -1532,7 +1493,7 @@ function renderMenu() {
       const c = S.ageUpCost(g, MEP);
       h += `<p class="mute">Age ${b.age} · ${eraOf(b.age, P)} · HP ${Math.ceil(b.hp)} / ${b.maxHp}. Lose it and you lose the match.</p>`;
       if (d.shield) h += hqVeilNote(b) + docNote(b); // the Age 5 HQ's own Aegis veil (GEP 2026-12-21)
-      if (c != null) h += P.research ? `<p>Researching Age ${P.age + 1}: ${Math.ceil(P.research)}s left.</p>` : `<button class="mi" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings to build, two more perks to buy and a commander. Your other buildings stay in their Age until you upgrade them, each from its own panel.</small></button>`;
+      if (c != null) h += P.research ? `<p>Researching Age ${P.age + 1}: ${Math.ceil(P.research)}s left.</p>` : `<button class="mi" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings to build, two more perks to buy and a commander. Your other buildings stay in their Age until you upgrade them, from the menu that opens on the left or each from its own panel.</small></button>`;
       h += hqRows(P, mm); // the unit shop, the perk market and hero upgrades: each in its own window (GEP 2026-12-21)
     } else if (several() && (menu.ids || b.cons == null || picked().length > 1)) {
       h = groupPanel(picked(), P, mm);
@@ -1569,8 +1530,8 @@ function renderMenu() {
       }
       h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, b.war ? `The ${S.DOCTRINES[b.war.key].name} goes with it: a new one starts from nothing.` : 'Shift-click more buildings to select several.');
     }
+    h = withKits(withWing(h)); // the air wing and loadouts sit above the sell footer
   }
-  if (menu.kind === 'bld') h = withKits(withWing(h)); // the air wing and loadouts sit above the sell footer
   const m = $('menu');
   if (m.dataset.h !== h) { m.innerHTML = h; m.dataset.h = h; }
   const nx = $('stkNext'); if (nx) nx.textContent = nextLaunch(orderTargets());
@@ -1827,8 +1788,8 @@ $('mx').innerHTML = `<tr><th>Damage type</th>${cls.map(c => `<th>${S.CLS[c]}</th
 const MOB_EG = ['infantry', 'cavalry', 'command cars', 'tanks, howitzers', 'walkers, Choir cannon'];
 if (S.Terrain && $('terr')) $('terr').innerHTML = '<tr><th>Moves as</th><th>Woods</th><th>Houses</th><th>Field walls</th><th>Ponds, lake shallows</th><th>Deep lake</th><th>Dry pond bed</th><th>Rocks</th><th>Mountains</th></tr>' +
   S.Terrain.rules().map((r, m) => `<tr><td>${esc(r.mob)} <span class="mute">(${esc(MOB_EG[m] || '')})</span></td>${['woods', 'house', 'wall', 'water', 'deep', 'mud', 'rocks', 'mountain'].map(k => `<td style="color:${/crush/.test(r[k]) ? 'var(--amber)' : /round/.test(r[k]) ? 'var(--dim)' : 'inherit'}">${esc(r[k])}</td>`).join('')}</tr>`).join('');
-const COAST_NOTE = 'A sea runs along the south of the lane: build on the shore, the quay at the water (Sea tab), for fishing boats, warships, submarines, support ships and harbor forts. Only ships, aircraft, artillery and strikes can hit a ship, and only artillery ships reach the land. Only submarines, support ships and strikes can hurt a submarine, and a strike (strategic bombers, ICBM, orbital lance, plasma bolt) sinks every ship and submarine in its blast. Artillery ships and carriers hold their own half of the sea.';
-const ISLE_NOTE = 'Two bases a side: the sea runs between you and your ally, and the only way across is the shallows round the island in the middle. Half of every army marches on each enemy base; a side loses when both its HQs fall. Warships cross the shallows; submarines, torpedoes, artillery ships and carriers cannot.';
+const COAST_NOTE = 'A sea runs along the south of the lane: build on the shore, the quay at the water (Sea tab), for fishing boats, warships, submarines, support ships and harbor forts. Only ships, aircraft, artillery and strikes can hit a ship, and only artillery ships reach the land. Bombers fly out over the sea for enemy ships; fighter ships and carriers shoot back at them. Only submarines, support ships and strikes can hurt a submarine, and a strike (strategic bombers, ICBM, orbital lance, plasma bolt) sinks every ship and submarine in its blast. Artillery ships and carriers hold their own half of the sea.';
+const ISLE_NOTE = 'Two bases a side: the sea runs between you and your ally, and the only way across is the shallows round the island in the middle. Half of every army marches on each enemy base; a side loses when both its HQs fall. Warships cross the shallows; submarines, torpedoes, artillery ships and carriers cannot. Bombers go for enemy ships too.';
 const MAP_NOTE = {
   Farmland: 'Villages, fields and hedged lanes between wooded ridges. Houses shelter infantry; armor goes round them or knocks them down.',
   Woodland: 'Thick forests and rocky ridges. Infantry hide among the trees; tanks crush a way through, wheels go round.',
@@ -2022,7 +1983,7 @@ function weaponTable(ws) {
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : 'flies'),
+  const notes = [U.fly && (U.patrol ? 'patrols the sky over the lane, short of the enemy base' : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm${S.HAS_SEA ? '; goes for enemy ships too' : ''}` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -2167,10 +2128,10 @@ if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.sty
 // ---------- new player guide (GEP 2026-12-17) ----------
 // "Guide them to build eco buildings first, but not fall off building unit buildings and etc, warn them if they have inefficient
 // energy and etc, it should not be too intrusive and should be able to be turned off and on at any moment."
-// guide.js reads the battle as my side knows it and ranks its advice; this small panel at the bottom right (the building panel's
-// mirror; the timers sit top right) shows the most urgent tip in full and the next two as one line each (click one to read it).
+// guide.js reads the battle as my side knows it and ranks its advice; this small panel at the top left (GEP 2026-12-23: "the
+// guide is on the left"; the building panel opens under it, the timers sit top right, the minimap bottom right) shows the most urgent tip in full and the next two as one line each (click one to read it).
 // A tip's button does its first step: start placing the building in its build bar tab, open the building's panel, or show a
-// tab. "Got it" hides that tip for a while. The Guide button in the top bar, the panel's × and the G key turn it off and on, and
+// tab. "Got it" hides that tip for a while. The Guide button in the top bar, the panel's × and the I key turn it off and on, and
 // the choice is remembered. UI only: it gives no orders of its own (its buttons do what the build bar and panels do), so online
 // games stay in step. Its own timer, not a line in frame().
 const GD = { on: true, mem: null, game: null, open: null, html: '', pinged: new Set() };
@@ -2194,6 +2155,17 @@ function guideAct(a) { // the button for a tip's first step
   if (a.tab) { const i = barTabs().indexOf(a.tab); return i < 0 || !barCats(g.players[MEP].age).includes(a.tab) ? '' : `<button class="gd-go" data-gd-tab="${a.tab}">${esc(CAT_SHORT[a.tab])} tab <span class="k">${TAB_KEYS[i]}</span></button>`; }
   return '';
 }
+// Where it goes: under the top bar at the left (under the test room's panel, if that is up). An open building panel tall enough to
+// reach it keeps its place and the guide steps to its right, so neither ever covers the other.
+function gdPlace() {
+  const el = $('guide'); if (el.hidden) return;
+  const bar = Math.max(44, Math.round($('topbar').getBoundingClientRect().bottom - 14)), tr = $('testroom'), sp = $('selpanel');
+  let top = tr && !tr.hidden ? Math.round(tr.getBoundingClientRect().bottom + 6) : bar, left = '';
+  const a = sp.hidden ? null : sp.getBoundingClientRect();
+  if (a && top + el.offsetHeight + 8 > a.top) { top = bar; left = Math.round(a.right + 8) + 'px'; }
+  el.style.top = top + 'px'; el.style.left = left;
+}
+if (window.ResizeObserver) { const o = new ResizeObserver(gdPlace); for (const id of ['guide', 'selpanel', 'topbar']) o.observe($(id)); } // at once when a panel opens or grows
 function guideTick(now) { // now: right after a click on the panel (the press is over), so the press guard does not apply
   const el = $('guide');
   const show = GD.on && window.Guide && g && g.mode === 'match' && started && !g.winner && !g.result && $('screen').hidden && $('perks').hidden
@@ -2208,6 +2180,7 @@ function guideTick(now) { // now: right after a click on the panel (the press is
       ? `<div class="gd-tip ${GD_LV[x.lvl]}"><b>${esc(x.title)}</b><p>${esc(x.text)}</p><div class="gd-acts">${guideAct(x.act)}<button class="gd-ok" data-gd-ok="${x.id}" title="Hide this tip for a while">Got it</button></div></div>`
       : `<button class="gd-row ${GD_LV[x.lvl]}" data-gd-show="${x.id}" title="Show this tip"><i></i><span>${esc(x.title)}</span></button>`).join('');
   if (html !== GD.html) { el.innerHTML = html; GD.html = html; }
+  gdPlace();
   if (top.lvl === 'warn' && !GD.pinged.has(top.id)) { GD.pinged.add(top.id); el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping'); } // a new warning glows once
 }
 setInterval(guideTick, 500);
@@ -2306,13 +2279,6 @@ document.addEventListener('click', e => {
   if (b.dataset.hqwin) { openHQ(b.dataset.hqwin, true); return; } // the HQ's windows: the panel's buttons and the windows' tab strip
   if (b.closest('#menu')) {
     if (b.dataset.close != null) { if (!menu) { if (!sel) infoOff = true; sel = null; } closeMenu(); renderBuildBar(); $('selpanel').hidden = true; }
-    else if (b.dataset.cat) { menu.cat = b.dataset.cat; renderMenu(); }
-    else if (b.dataset.back != null) { menu.cat = null; renderMenu(); }
-    else if (b.dataset.b) {
-      const k = b.dataset.b;
-      const q = menuSpot() && spotFor(k, menu);
-      if (q) buildAt(k, q); else toast('No room here');
-    }
     else if (b.dataset.up != null) act('upgrade', [menu.b.id], after);
     else if (b.dataset.refit != null) act('refit', [menu.b.id], after);
     else if (b.dataset.refitall != null) act('refitMany', [(menu.ids ? picked() : groupOf(menu.b)).map(x => x.id)], after);
@@ -2397,7 +2363,7 @@ for (const id of ['race', 'airace', 'mapsel']) {
 }
 
 const ptrs = new Map(); let drag = null, pinch = null;
-cv.addEventListener('contextmenu', e => { if (aim) { e.preventDefault(); endAim(true); return; } if (place || menuSpot()) { e.preventDefault(); setPlace(null); if (menuSpot()) closeMenu(); renderBuildBar(); } });
+cv.addEventListener('contextmenu', e => { if (aim) { e.preventDefault(); endAim(true); return; } if (place) { e.preventDefault(); setPlace(null); renderBuildBar(); } });
 cv.addEventListener('pointerdown', e => {
   clearTimeout(aimBack); aimBack = 0; // taking over the camera cancels the trip back after aiming
   if (e.button === 2) return;
@@ -2456,13 +2422,12 @@ function tap(e) {
   const p = toWorld(e);
   if (aim) { commitAim(p); return; }
   if (place) { tapLand(p, e); return; }
-  // units first (air drawn higher; none over my base), then buildings, then my land
+  // units first (air drawn higher; none over my base), then buildings
   let best = null, bd = 18 / Math.max(1, view.z / 1.5) + 8;
   if (!overMyBase(p)) for (const o of g.units) { if (!o.alive || !seeable(o)) continue; const d = Math.hypot(o.x - p.x, o.y - (o.fly ? S.ALT : 0) - 8 - p.y); if (d < bd) { bd = d; best = o; } }
   if (!best) for (const o of g.buildings) { if (!o.alive || !seeable(o)) continue; const d = Math.hypot(o.x - p.x, o.y - 6 - p.y); if (d < o.r + 10 && d < bd + 20) { bd = d; best = o; } }
   if (best && best.kind === 'building' && mine(best) && g.mode === 'match') { if (e.shiftKey && !best.hq) shiftBuilding(best); else openBuilding(best); return; }
   if (best) { sel = best; menu = null; renderInfo(); return; }
-  if (onMyLand(p) && !e.shiftKey) { tapLand(p, e); return; }
   if (!(e.shiftKey && several())) { sel = null; closeMenu(); }
 }
 document.addEventListener('keydown', e => {
@@ -2906,12 +2871,12 @@ function eaBody(snap) {
   const picks = snap.picks.length ? `<div class="ea-st">Counter</div>` + snap.picks.map(x => `<div class="cr${place === x.k ? ' on' : ''}" data-ea="${x.k}" title="${esc(S.BUILDINGS[x.k].name)}"><span class="ek">${esc(x.name)}</span><b class="mono">${x.p}%</b><span class="tb"><i style="width:${x.p}%"></i></span></div>`).join('') : '';
   return `<div class="ea-mix">${eaPie(parts)}<div class="ea-leg">${leg}</div></div>${picks}`;
 }
-// Where it goes: straight under the timers; if it would run into the guide or the build bar, only its header shows.
+// Where it goes: straight under the timers; if it would run into the minimap or the build bar, only its header shows.
 function eaPlace() {
   const tm = $('timers'), top = tm && !tm.hidden ? tm.getBoundingClientRect().bottom + 6 : Math.max(44, $('topbar').getBoundingClientRect().bottom - 14);
   eaBox.style.top = Math.round(top) + 'px';
   const left = window.innerWidth - eaBox.offsetWidth - 16; let floor = window.innerHeight - 8;
-  for (const id of ['guide', 'buildbar']) { const el = $(id); if (!el || el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width && r.right > left) floor = Math.min(floor, r.top - 6); }
+  for (const id of ['guide', 'buildbar', 'minimap']) { const el = $(id); if (!el || el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width && r.right > left) floor = Math.min(floor, r.top - 6); }
   return floor - top;
 }
 function eaRender() {
@@ -2930,7 +2895,7 @@ function eaRender() {
   const head = `<div class="hp-head" data-eafold><span>Enemy army</span>${tag}<button class="x" aria-label="${eaFold ? 'Show' : 'Hide'} the enemy army">${eaFold ? '+' : '−'}</button></div>`;
   const h = head + (eaFold ? '' : `<div class="ea${s && s.old ? ' old' : ''}">${s ? eaBody(s) : '<div class="ea-none">None in sight</div>'}</div>`);
   if (eaBox.dataset.h !== h && !eaPress) { eaBox.innerHTML = h; eaBox.dataset.h = h; eaLight(); }
-  // no room between the timers and the guide (or the build bar): only the header shows until there is
+  // no room between the timers and the minimap (or the build bar): only the header shows until there is
   eaBox.classList.remove('tight');
   if (eaBox.offsetHeight > room) eaBox.classList.add('tight');
 }
@@ -2988,6 +2953,112 @@ trBox.addEventListener('click', e => {
 });
 setInterval(() => { if (g) trRender(); }, 250);
 
+// ---------- Age upgrades (GEP 2026-12-23): every kind of building of mine that can move to my Age, on the left ----------
+// "Make an upgrade menu on the interface on the left of the map with all buildings eligible for age upgrade, for example:
+// building name - number of buildings available to move to the next age and then an upgrade button"; "each click on the upgrade
+// button upgrades 1 building, but you can click it a lot of times fast".
+// One row for each kind (in the build bar's order) with how many can go now and the price of the next one: a click moves one
+// building up, the cheapest first (the lowest level), with the same order as its own panel's button ('refit'). Made for fast
+// clicking: a row and its button are the same elements for as long as the row stands, so a redraw never eats a press; an online
+// order still on its way counts as done, so the next click takes the next building; and while the pointer is on the menu, or a
+// press was under AU_HOLD ago, the menu does not move, no row leaves and none is put in between, so the button under the
+// pointer stays the one you meant. Only kinds with a building that can go up now have a row (GEP 2026-12-24: "only the buildings
+// that can be upgraded"): one whose buildings are all moving up, still being built or gaining a level leaves the list, and comes
+// back when one of them can go. Nothing to upgrade: no menu. It folds to its header (remembered on this device) and gives no
+// orders of its own kind, so online games stay in step.
+const AU_HOLD = 1500, AU_SENT = 3000; // ms: rows stay put after a press; an online order without an answer is given up
+let auFold = false; try { auFold = localStorage.getItem('lf.ageups') === '0'; } catch (e) { /* storage blocked: start open */ }
+const AU = { g: null, pl: -1, els: new Map(), sent: new Map(), over: false, press: -1e9, aside: false, placed: false }; // els: kind -> its row; sent: building id -> { c: price, t: when }
+const auBox = document.createElement('div'); auBox.id = 'ageups'; auBox.className = 'slate'; auBox.hidden = true; auBox.setAttribute('aria-label', 'Age upgrades');
+auBox.innerHTML = `<div class="hp-head" data-aufold><span></span><b class="mono"></b><button class="x"></button></div><div class="au"></div>`;
+document.body.appendChild(auBox);
+const auList = auBox.querySelector('.au'), auSay = (el, k, v) => { if (el[k] !== v) el[k] = v; };
+function auTo(k, age) { let t = k; while (S.BUILDINGS[t].next && S.BUILDINGS[S.BUILDINGS[t].next].age <= age) t = S.BUILDINGS[t].next; return t === k ? null : t; } // what this kind becomes in that Age
+const auHold = () => AU.over || performance.now() - AU.press < AU_HOLD;
+function auScan() { // [{ k, to, ready: [[price, building]...] cheapest first, going: how many are moving up, left: seconds, cons, lv }], in the build bar's order
+  const P = g.players[MEP], rows = new Map(), now = performance.now();
+  for (const [id, o] of AU.sent) if (now - o.t > AU_SENT) AU.sent.delete(id);
+  for (const b of g.buildings) {
+    if (!b.alive || b.hq || b.age >= P.age || !mine(b)) continue;
+    let r = rows.get(b.key);
+    if (!r) { const to = auTo(b.key, P.age); if (!to) continue; rows.set(b.key, r = { k: b.key, to, ready: [], going: 0, left: 0, cons: 0, lv: 0 }); }
+    if (b.up && b.up.k === 'age') { r.going++; r.left = Math.max(r.left, S.upLeft(g, b)); }
+    else if (AU.sent.has(b.id)) r.going++;
+    else if (b.cons != null) r.cons++;
+    else if (b.up) r.lv++;
+    else r.ready.push([S.refitCost(g, b), b]);
+  }
+  for (const r of rows.values()) { const d = S.BUILDINGS[r.k], c = catOf(d); r.at = CAT_ORDER.indexOf(c) * 1e4 + d.age * 1e3 + ofCat(c, d.age).indexOf(r.k); r.ready.sort((x, y) => x[0] - y[0] || x[1].id - y[1].id); }
+  return [...rows.values()].sort((x, y) => x.at - y.at);
+}
+const auMat = () => { let m = myMat(); for (const o of AU.sent.values()) m -= o.c; return m; }; // what is left to spend, orders on their way paid
+function auRow(k) {
+  const d = S.BUILDINGS[k], el = document.createElement('div'); el.className = 'ar'; el.dataset.k = k;
+  el.innerHTML = `<i>${icon(iconKey(d), AGE_COL[d.age])}</i><span class="an">${esc(d.name)}</span><b class="mono"></b><small></small><button data-au="${k}"><span>Upgrade</span><em class="mono"></em></button>`;
+  return { el, n: el.querySelector('b'), sub: el.querySelector('small'), btn: el.querySelector('button'), c: el.querySelector('em') };
+}
+function auFill(o, k, r, mat) { // r: what auScan says of this kind now; none: all of them have moved up (or are gone)
+  const n = r ? r.ready.length : 0, c = n ? r.ready[0][0] : 0, to = r && S.BUILDINGS[r.to];
+  auSay(o.n, 'textContent', '× ' + n); o.el.classList.toggle('none', !n);
+  auSay(o.sub, 'textContent', !r ? 'All upgraded' : r.going ? `${r.going} upgrading${r.left ? `, ${Math.ceil(r.left)}s` : ''}` : n ? 'to ' + to.name : r.cons ? `${r.cons} still being built` : `${r.lv} gaining a level`);
+  o.sub.classList.toggle('go', !!(r && r.going));
+  auSay(o.c, 'textContent', n ? nfmt(c) : r ? '–' : '✓');
+  auSay(o.btn, 'disabled', !n || mat < c);
+  auSay(o.btn, 'title', !n ? '' : `Upgrade one ${S.BUILDINGS[k].name} to ${to.name} (Age ${to.age}) for ${nfmt(c)} Material${mat < c ? `: ${nfmt(Math.ceil(c - mat))} short` : ''}. Every click upgrades one more, the cheapest first; each keeps its level and works on meanwhile`);
+}
+function auRender() {
+  const on = g && g.mode === 'match' && started && !g.winner && !g.result && !$('topbar').hidden && $('screen').hidden && !(innerWidth < 720 && !$('selpanel').hidden); // narrow screens: the building panel first
+  if (AU.g !== g || AU.pl !== MEP) { AU.g = g; AU.pl = MEP; AU.els.clear(); AU.sent.clear(); auList.textContent = ''; AU.over = false; AU.press = -1e9; }
+  const all = on ? auScan() : [], rows = all.filter(r => r.ready.length), hold = on && auHold(), by = new Map(all.map(r => [r.k, r])); // by: also what a row that waits for the pointer to leave has to say
+  if (!hold) for (const [k, o] of AU.els) if (!rows.some(r => r.k === k)) { o.el.remove(); AU.els.delete(k); }
+  auBox.hidden = !AU.els.size && !rows.length; if (auBox.hidden) { AU.over = AU.placed = false; return; }
+  let last = null;
+  for (const r of rows) {
+    let o = AU.els.get(r.k); if (!o) AU.els.set(r.k, o = auRow(r.k));
+    if (hold) { if (!o.el.isConnected) auList.appendChild(o.el); } // a new kind goes last until the pointer leaves
+    else if (last ? last.nextSibling !== o.el : auList.firstChild !== o.el) auList.insertBefore(o.el, last ? last.nextSibling : auList.firstChild);
+    last = o.el;
+  }
+  const mat = auMat(), n = rows.reduce((a, r) => a + r.ready.length, 0), hd = auBox.firstChild;
+  for (const [k, o] of AU.els) auFill(o, k, by.get(k), mat);
+  auSay(hd.children[0], 'textContent', `Upgrade to Age ${g.players[MEP].age}`); auSay(hd.children[1], 'textContent', String(n)); auSay(hd.children[1], 'title', `${n} of your buildings can move to Age ${g.players[MEP].age} now`);
+  auPlace(); const shut = auFold || AU.aside;
+  auSay(hd.children[2], 'textContent', shut ? '+' : '−'); auSay(hd.children[2], 'ariaLabel', `${shut ? 'Show' : 'Hide'} the Age upgrades`);
+}
+// Where it goes: down the left side, under the guide (or the test room's panel). While an open building panel leaves too little room
+// there, its header alone waits at that panel's right (a click on it closes the panel and opens the menu again): two full panels
+// side by side would cover the base. In a window too low for a few rows it stands beside the guide.
+function auPlace(now) { // now: whatever the pointer does
+  if (auBox.hidden || (AU.placed && !AU.aside && now !== true && auHold())) return; // (the guide's tips change as Material is spent: the button under the pointer stays put)
+  AU.placed = true;
+  const box = id => { const el = $(id); if (!el || el.hidden) return null; const r = el.getBoundingClientRect(); return r.width ? r : null; };
+  const bar = Math.max(44, Math.round($('topbar').getBoundingClientRect().bottom - 14)), gd = box('guide'), tr = box('testroom'), sp = box('selpanel'), bb = box('buildbar');
+  const floor = (bb ? bb.top : innerHeight) - 8, w = auBox.offsetWidth, need = auFold ? 26 : Math.min(150, 30 + AU.els.size * 38); // (its header and up to three rows)
+  const under = l => { let t = bar; for (const q of [tr, gd]) if (q && q.left < l + w && q.right > l) t = Math.max(t, q.bottom + 8); return Math.round(t); }; // below whatever of those two stands in this column
+  let left = 12, top = under(left), room = (sp ? sp.top - 8 : floor) - top, head = auFold;
+  if (sp && room < need) { left = Math.round(sp.right + 8); top = under(left); room = floor - top; head = true; }
+  else if (gd && room < need && gd.right + 8 + w < innerWidth - 230) { const l = Math.round(gd.right + 8), t = under(l); if (floor - t > room) { left = l; top = t; room = floor - t; } }
+  AU.aside = head && !auFold;
+  auBox.style.left = left === 12 ? '' : left + 'px'; auBox.style.top = top + 'px'; auBox.style.maxHeight = Math.max(26, Math.floor(room)) + 'px';
+  auBox.classList.toggle('tight', head || room < Math.min(need, 80)); // (no room for a row and a half: its header alone)
+}
+function auUp(k) { // one more of this kind moves up
+  const r = auScan().find(x => x.k === k), q = r && r.ready[0]; if (!q) return;
+  if (NET()) AU.sent.set(q[1].id, { c: q[0], t: performance.now() });
+  act('refit', [q[1].id], e => { AU.sent.delete(q[1].id); if (typeof e === 'string') toast(e); auRender(); if (menu && !pressing) renderMenu(); });
+}
+auBox.addEventListener('pointerenter', e => { AU.over = e.pointerType !== 'touch'; });
+auBox.addEventListener('pointerleave', () => { AU.over = false; });
+auBox.addEventListener('pointerdown', () => { AU.press = performance.now(); });
+addEventListener('resize', () => { AU.over = false; AU.press = -1e9; }); // another window size: its place is worked out anew, whatever the pointer does
+auBox.addEventListener('click', e => {
+  if (!g) return; AU.press = performance.now();
+  if (e.target.closest('[data-aufold]')) { if (AU.aside) { sel = null; closeMenu(); gdPlace(); auPlace(true); auRender(); return; } auFold = !auFold; try { localStorage.setItem('lf.ageups', auFold ? '0' : '1'); } catch (er) { /* ignore */ } auPlace(true); auRender(); return; }
+  const b = e.target.closest('[data-au]'); if (b) { auUp(b.dataset.au); auRender(); }
+});
+if (window.ResizeObserver) { const o = new ResizeObserver(auPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom']) o.observe($(id)); } // at once when a panel opens or grows (after gdPlace: it watches them too)
+setInterval(() => { if (g) auRender(); }, 250);
+
 // ---------- strike alerts ----------
 let alertEl = null, alertT = 0;
 function showAlert(e) {
@@ -3028,7 +3099,7 @@ function strikeWatch() {
 }
 setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every open change edits that loop
 
-// ---------- minimap (GEP 2026-12-19): the battleground in miniature at the bottom left, units as dots, pings for news ----------
+// ---------- minimap (GEP 2026-12-19): the battleground in miniature at the bottom right, units as dots, pings for news ----------
 // "A minimap at the bottom of the screen that will be a very simplistic layout of the battleground with all visible units as
 // dots; you can also use this map to ping events to the player, like seeing a base strike building, or seeing the Champion unit
 // from the HQ. We can expand on that later."
@@ -3036,8 +3107,12 @@ setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every op
 // units and buildings show while my side sees them (S.visible, the same test the 3D view draws by); an enemy building seen
 // before stays as the faint ghost my side remembers (g.seen); ground out of sight right now is shaded. It is turned like the
 // 3D view (my base on the left), outlines the patch of ground the camera shows, and a click or drag on it moves the camera
-// there. N hides it and brings it back (remembered on this device; M is the sound's mute key). It sits level with the build bar; when both don't fit,
-// the bar moves right (and on a narrow window gets narrower: its buttons scroll), never under the minimap.
+// there. N hides it and brings it back (remembered on this device; M is the sound's mute key).
+// GEP 2026-12-23: "the minimap is larger, is on the right side, the guide is on the left, the minimap extends from the building
+// interface to the end of the screen on the right, and is not higher than the building interface bar". So its frame runs from
+// the build bar to the right-hand margin, level with the bar's foot and never taller than the bar. The map fills the frame: it
+// may be drawn up to MM_FIT wider or taller than its true shape, and in a wider frame still, the sea at its two ends runs on.
+// When the bar in the middle of the window leaves less than the map needs at full height, the bar moves left (barFit).
 // Pings: mmPing({ x, y, kind, text }) rings a spot on the minimap and shows a one-line caption on it (a click on the caption
 // looks there). Two news so far: an enemy strike building scouted (strikeWatch above calls mmPing) and an enemy commander
 // from the HQ sighted (champion or warlord; MM_RULES). To ping something new, add a rule to MM_RULES: it is checked four
@@ -3048,35 +3123,38 @@ const MM_GROUND = [ // per terrain cell type (terrain.js): rgb, muted so the dot
   [138, 138, 130], [36, 70, 106], [76, 124, 138], [22, 46, 72], [92, 76, 52]]; // mountain, deep water, shallows, sea, (mud)
 const MM_SIDE = [[92, 160, 240], [240, 96, 72]]; // blue and red, a shade lighter than COL so a dot reads on dark ground
 const MM_KIND = { strike: '#ff6a4a', champion: '#ffd35c', info: '#9cd2ff' }; // ping colours
-const MM_PAD = 3, MM_MIN = 150;
+const MM_PAD = 3, MM_EDGE = MM_PAD * 2 + 2, MM_GAP = 8, MM_FIT = 1.25; // MM_EDGE: padding and border of the frame, MM_GAP: between the bar and the frame
 let mmOn = true; try { mmOn = localStorage.getItem('lf.minimap') !== '0'; } catch (e) { /* storage blocked: on for this visit */ }
 const mmBox = document.createElement('div'); mmBox.id = 'minimap'; mmBox.className = 'slate'; mmBox.hidden = true;
 mmBox.setAttribute('aria-label', 'Minimap'); mmBox.title = 'Minimap: click or drag to look there · N hides it';
 mmBox.innerHTML = '<canvas></canvas><div class="mm-cap" role="status"></div>';
 document.body.appendChild(mmBox);
 const mmCv = mmBox.querySelector('canvas'), mmCtx = mmCv.getContext('2d'), mmCap = mmBox.querySelector('.mm-cap');
-const MM = { w: 0, h: 0, dpr: 1, g: null, ver: -1, ground: null, fog: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
+const MM = { w: 0, h: 0, mx: 0, mw: 0, z: 1, dpr: 1, // w, h: the picture; mx, mw: where the map starts in it and how wide it is; z: how big its marks are
+  g: null, ver: -1, ground: null, fog: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
 // map spot <-> minimap pixel (in canvas pixels). Turned like the 3D view: on the right-hand side (ME 1) the map is upside down.
-const mmX = x => (ME ? S.W - x : x) * MM.w * MM.dpr / S.W, mmY = y => (ME ? S.H - y : y) * MM.h * MM.dpr / S.H;
+const mmX = x => (MM.mx + (ME ? S.W - x : x) * MM.mw / S.W) * MM.dpr, mmY = y => (ME ? S.H - y : y) * MM.h * MM.dpr / S.H;
 const mmShown = () => !!(mmOn && g && g.mode === 'match' && started && !$('topbar').hidden && $('screen').hidden && !$('buildbar').hidden);
 
-// Size and place it, and keep the build bar clear of it. Runs 4x a second. The build bar keeps one size all match (barFit), and
-// barFit moves it right of the minimap when they would meet, so this only tells it when the minimap comes, goes or resizes.
+// The room the build bar leaves at its right for the minimap, gap included (barFit asks): the map's true shape at the bar's full
+// height. A narrow window: what the bar's own width leaves, down to a least size; past that the bar gives way. 0 with no minimap.
+function mmRoom(vw, tall) { // tall: the bar's height
+  if (!mmShown() || vw < 640) return 0;
+  const full = (Math.max(60, tall) - MM_EDGE) * S.W / S.H + MM_EDGE, least = Math.max(150, Math.min(220, vw * 0.18));
+  return Math.round(Math.max(least, Math.min(full, vw - 24 - MM_GAP - BAR.want))) + MM_GAP;
+}
+// Size and place it: from the build bar to the right-hand margin. Runs 4x a second. The bar comes first (barFit keeps it one
+// size all match and leaves mmRoom), so it is told when the minimap comes or goes, or when it needs other room (a new map).
 function mmLayout() {
-  const bb = $('buildbar'), vw = document.documentElement.clientWidth;
-  if (!mmShown() || vw < 640) { if (!mmBox.hidden) { mmBox.hidden = true; barFit(); } return false; }
-  const was = mmBox.hidden; mmBox.hidden = false;
-  const nat = BAR.want || bb.offsetWidth; // the bar's own width, before the window squeezes it
-  const ratio = S.H / S.W, lane = S.H <= S.LANE_H, edge = MM_PAD * 2 + 2;
-  let w = Math.min(lane ? Math.max(300, Math.min(380, vw * 0.2)) : 236, (Math.max(60, bb.offsetHeight) - edge) / ratio); // no taller than the bar (the building panel sits above both)
-  w = Math.round(Math.max(MM_MIN, Math.min(w, vw - nat - 12 - 10 - 12 - edge))); // narrow window: the minimap gives way down to MM_MIN, then the bar
-  const h = Math.round(w * ratio), dpr = Math.min(2, window.devicePixelRatio || 1);
-  const moved = w !== MM.w || h !== MM.h || dpr !== MM.dpr;
-  if (moved) {
-    MM.w = w; MM.h = h; MM.dpr = dpr; MM.fogAt = 0;
+  const bb = $('buildbar'), vw = document.documentElement.clientWidth, need = mmRoom(vw, bb.offsetHeight);
+  if (need !== BAR.mm || mmBox.hidden === !!need) { mmBox.hidden = !need; barFit(); }
+  if (!need) return false;
+  const box = Math.floor(vw - 12 - MM_GAP - bb.getBoundingClientRect().right), w = Math.max(60, box - MM_EDGE), tall = Math.max(40, bb.offsetHeight - MM_EDGE);
+  const h = Math.round(Math.min(tall, w * S.H / S.W * MM_FIT)), mw = Math.round(Math.min(w, h * S.W / S.H * MM_FIT)), dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (w !== MM.w || h !== MM.h || mw !== MM.mw || dpr !== MM.dpr) {
+    MM.w = w; MM.h = h; MM.mw = mw; MM.mx = (w - mw) / 2; MM.z = Math.max(1, Math.min(1.4, mw / 300)); MM.dpr = dpr; MM.fogAt = MM.drawAt = 0;
     mmCv.style.width = w + 'px'; mmCv.style.height = h + 'px'; mmCv.width = Math.round(w * dpr); mmCv.height = Math.round(h * dpr);
   }
-  if (was || moved) barFit(); // the bar starts right of the minimap if they would meet
   return true;
 }
 
@@ -3110,19 +3188,19 @@ function mmGround() {
 // What my side does not see right now, shaded: a dark sheet with my units' and buildings' sight cut out (and my watch posts'
 // strip). The whole map is clear while a satellite pass shows it, or with no fog at all.
 function mmFog() {
-  const W = MM.w * MM.dpr, H = MM.h * MM.dpr;
+  const W = mmCv.width, H = mmCv.height;
   if (!MM.fog) MM.fog = document.createElement('canvas');
   const f = MM.fog; if (f.width !== W || f.height !== H) { f.width = W; f.height = H; }
-  const c = f.getContext('2d'), k = W / S.W;
+  const c = f.getContext('2d'), kx = MM.mw * MM.dpr / S.W, ky = MM.h * MM.dpr / S.H;
   c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
   if (!g.fog || (g.reveal && g.reveal[ME] && g.reveal[ME].all > 0)) return;
   c.fillStyle = 'rgba(6,8,7,.52)'; c.fillRect(0, 0, W, H);
   c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000'; c.beginPath();
-  const wx = S.watchOf(g, ME); if (wx > 0) { const a = mmX(ME ? S.W - wx : 0), b = mmX(ME ? S.W : wx); c.rect(Math.min(a, b), 0, Math.abs(b - a), H); }
+  const wx = S.watchOf(g, ME); if (wx > 0) { c.rect(0, 0, mmX(ME ? S.W - wx : wx), H); } // (from my end of the picture)
   for (const list of [g.units, g.buildings]) for (const o of list) {
     if (!o.alive || o.side !== ME) continue;
-    const r = S.sightOf(o) * k, x = mmX(o.x), y = mmY(o.y); if (!(r > 0) || x !== x) continue;
-    c.moveTo(x + r, y); c.arc(x, y, r, 0, 7);
+    const r = S.sightOf(o), x = mmX(o.x), y = mmY(o.y); if (!(r > 0) || x !== x) continue;
+    c.moveTo(x + r * kx, y); c.ellipse(x, y, r * kx, r * ky, 0, 0, Math.PI * 2);
   }
   c.fill();
 }
@@ -3144,13 +3222,16 @@ function mmCamera(c) {
 function mmDraw(now) {
   if (MM.g !== g || !MM.ground || MM.ver !== (g.map ? g.map.ver : 0)) mmGround();
   if (now - MM.fogAt > 150 || now < MM.fogAt) { MM.fogAt = now; mmFog(); }
-  const c = mmCtx, W = mmCv.width, H = mmCv.height, d = MM.dpr, TAU = Math.PI * 2;
+  const c = mmCtx, W = mmCv.width, H = mmCv.height, d = MM.dpr, m = d * MM.z, TAU = Math.PI * 2; // m: the marks grow a little with the map
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.clearRect(0, 0, W, H);
-  c.save(); if (ME) { c.translate(W, H); c.scale(-1, -1); } c.imageSmoothingEnabled = true; c.drawImage(MM.ground, 0, 0, W, H); c.restore();
+  c.save(); if (ME) { c.translate(W, H); c.scale(-1, -1); } c.imageSmoothingEnabled = true;
+  const x0 = Math.round(MM.mx * d), gr = MM.ground; c.drawImage(gr, x0, 0, W - 2 * x0, H);
+  if (x0 > 0) { c.drawImage(gr, 0, 0, 1, gr.height, 0, 0, x0, H); c.drawImage(gr, gr.width - 1, 0, 1, gr.height, W - x0, 0, x0, H); } // past the map's ends the sea runs on
+  c.restore();
   c.drawImage(MM.fog, 0, 0);
   // buildings: squares (the HQ a big one); an enemy building out of sight is drawn hollow where my side last saw it
   const memo = g.seen && g.seen[ME], sq = (o, ghost) => {
-    const def = o.def || {}, s = (o.hq ? 6 : def.cat === 'wall' ? 2 : def.cat === 'mine' ? 0 : 3.2) * d; if (!s) return;
+    const def = o.def || {}, s = (o.hq ? 6 : def.cat === 'wall' ? 2 : def.cat === 'mine' ? 0 : 3.2) * m; if (!s) return;
     const x = mmX(o.x), y = mmY(o.y), col = MM_SIDE[o.side] || MM_SIDE[1];
     if (ghost) { c.strokeStyle = `rgba(${col},.75)`; c.lineWidth = d; c.strokeRect(x - s / 2 + d / 2, y - s / 2 + d / 2, s - d, s - d); return; }
     c.fillStyle = `rgba(${col},${o.cons != null ? 0.5 : 1})`; c.fillRect(x - s / 2, y - s / 2, s, s);
@@ -3168,12 +3249,12 @@ function mmDraw(now) {
       if (!u.alive || u.side !== side || !!u.def.fly !== air || !seeable(u)) continue;
       drawn.units.push(u.id);
       if (u.def.commander) { big.push(u); continue; }
-      const r = (u.cls === 'arm' || u.cls === 'veh' ? 1.5 : 1.15) * d, x = mmX(u.x), y = mmY(u.y);
+      const r = (u.cls === 'arm' || u.cls === 'veh' ? 1.5 : 1.15) * m, x = mmX(u.x), y = mmY(u.y);
       c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU);
     }
     c.fill();
   }
-  for (const u of big) { const x = mmX(u.x), y = mmY(u.y), r = 2.6 * d; c.fillStyle = `rgb(${MM_SIDE[u.side]})`; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.strokeStyle = '#ffd35c'; c.lineWidth = 1.2 * d; c.beginPath(); c.arc(x, y, r + 1.4 * d, 0, TAU); c.stroke(); }
+  for (const u of big) { const x = mmX(u.x), y = mmY(u.y), r = 2.6 * m; c.fillStyle = `rgb(${MM_SIDE[u.side]})`; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.strokeStyle = '#ffd35c'; c.lineWidth = 1.2 * d; c.beginPath(); c.arc(x, y, r + 1.4 * d, 0, TAU); c.stroke(); }
   mmCamera(c);
   // pings: three rings run out from the spot, then a small diamond stays a while
   for (let i = MM.pings.length - 1; i >= 0; i--) {
@@ -3189,7 +3270,7 @@ function mmDraw(now) {
   if (MM.cap && now > MM.capT) { MM.cap = null; mmCap.classList.remove('show'); }
 }
 // for tools/browser-tests/minimap.js: is it up, its size, what the last picture drew, the pings; draw() draws one now
-const mmProbe = () => ({ shown: !mmBox.hidden, w: MM.w, h: MM.h, drawn: MM.drawn, pings: MM.pings.map(p => ({ x: p.x, y: p.y, kind: p.kind, text: p.text })), cap: MM.cap ? MM.cap.text : null, draw: () => { if (g && !mmBox.hidden && MM.w) mmDraw(performance.now()); } });
+const mmProbe = () => ({ shown: !mmBox.hidden, w: MM.w, h: MM.h, mx: MM.mx, mw: MM.mw, drawn: MM.drawn, pings: MM.pings.map(p => ({ x: p.x, y: p.y, kind: p.kind, text: p.text })), cap: MM.cap ? MM.cap.text : null, draw: () => { if (g && !mmBox.hidden && MM.w) mmDraw(performance.now()); } });
 function mmLoop(now) {
   requestAnimationFrame(mmLoop);
   if (mmBox.hidden || document.hidden || !g || now - MM.drawAt < 66) return; // about 15 pictures a second
@@ -3230,7 +3311,7 @@ function mmLook(x, y) {
   View3D.camera({ dist: c.dist, tx: Math.max(0, Math.min(S.W, x)) - S.W / 2, tz: Math.max(0, Math.min(S.H, y)) - S.MID, home: false, ry: c.ry, pitch: c.pitch });
 }
 function mmAt(e) {
-  const r = mmCv.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+  const r = mmCv.getBoundingClientRect(), fx = (e.clientX - r.left - MM.mx) / MM.mw, fy = (e.clientY - r.top) / r.height; // (past the map's ends: mmLook stops at the end)
   return { x: (ME ? 1 - fx : fx) * S.W, y: (ME ? 1 - fy : fy) * S.H };
 }
 mmCv.addEventListener('pointerdown', e => {
@@ -3501,6 +3582,7 @@ window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, run
 LF.bars = { actOf, barH }; // the activity bars' check (activity-bars.js)
 LF.faults = FAULTS; // what the frame loop caught (soak.js)
 LF.minimap = mmProbe; // the minimap's check
+LF.ageUps = () => ({ scan: auScan(), sent: AU.sent.size, over: AU.over }); // the Age upgrades menu's check
 LF.keyOf = keyOf; // which letter a key is: the sound's M key (next/audio.js)
 // A battle runs behind the title screen; New match starts a fresh one.
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;

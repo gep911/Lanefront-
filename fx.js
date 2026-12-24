@@ -2,11 +2,11 @@
 (function (root) {
 'use strict';
 const MAXP = 2200;
-let P = [], wrecks = [], shake = 0, OY = 30, ALT = 30, scorch = null, sctx = null, fadeT = 0;
+let P = [], wrecks = [], shake = 0, near = () => 1, OY = 30, ALT = 30, scorch = null, sctx = null, fadeT = 0;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 function init(o) {
-  OY = o.OY; ALT = o.ALT;
+  OY = o.OY; ALT = o.ALT; if (o.near) near = o.near; // (near(x, y): 0..1, how much of a shake there reaches the view)
   scorch = document.createElement('canvas'); scorch.width = o.W; scorch.height = o.H;
   sctx = scorch.getContext('2d');
 }
@@ -34,7 +34,7 @@ function explosion(x, y, z, size, opts) {
   for (let i = 0; i < n * 0.5; i++) { const a = rnd(0, 7), sp = rnd(30, 110); add({ kind: 'debris', x, y, z: z + 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.5, vz: rnd(40, 130), r: rnd(1, 2.4), life: rnd(0.6, 1.3), grav: 260, col: opts.debris || '#2a241a' }); }
   for (let i = 0; i < n * 0.6; i++) { const a = rnd(0, 7), sp = rnd(60, 180); add({ kind: 'spark', x, y, z: z + 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.5, vz: rnd(20, 120), life: rnd(0.2, 0.5), grav: 200 }); }
   if (!z) scorchMark(x, y, size * 0.9, Math.min(0.55, 0.15 + size / 120));
-  shake = Math.min(9, shake + size / 14);
+  shake = Math.min(3, shake + size / 40 * near(x, y));
 }
 
 function onEvent(e, see) {
@@ -70,7 +70,6 @@ function onEvent(e, see) {
         const dir = Math.sign(e.tx - e.x) || 1;
         for (let i = 0; i < 4; i++) add({ kind: 'smoke', x: e.x + dir * rnd(6, 14), y: e.y + rnd(-2, 2), z: e.a + 10, vx: dir * rnd(10, 30), vz: rnd(4, 14), r: rnd(3, 5), gr: 10, life: rnd(0.6, 1.2), drag: 2, shade: rnd(110, 150) });
         add({ kind: 'flash', x: e.x + dir * 12, y: e.y, z: e.a + 10, r: e.big ? 14 : 9, life: 0.07 });
-        if (e.big && !e.a) shake = Math.min(9, shake + 0.6);
       }
       break;
     }

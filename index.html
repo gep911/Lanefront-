@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build f2c45c0, 2026-12-23. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build 45218c8, 2026-12-24. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -129,11 +129,6 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .wtree>b{font:600 12.5px/1.15 var(--f-cond);letter-spacing:.03em;text-transform:uppercase;text-align:center;color:#bdbaa4;align-self:end;padding-bottom:2px;border-bottom:2px solid var(--line)}.wtree>b.on{color:#efe8cf;border-color:var(--fc)}.wtree>b small{color:var(--fc);margin-left:3px;font-size:11px}
 .wt{min-height:38px;padding:3px 4px;font-size:12px;line-height:1.15;font-weight:500;letter-spacing:0;text-transform:none;text-align:center;border:1px solid var(--line);background:rgba(255,255,255,.03);color:#cfcbb4;clip-path:none;white-space:normal;overflow-wrap:anywhere}
 .wt.on{border-color:var(--fc);background:color-mix(in srgb,var(--fc) 30%,#14120c);color:#fff}.wt.open{border-color:var(--amber);color:#ffe9b0;box-shadow:inset 0 0 0 1px rgba(255,190,70,.25)}.wt.off{opacity:.38}.wt.lock{border-style:dashed;color:#a8a48e}.wt.look{outline:2px solid #efe8cf;outline-offset:-2px;opacity:1}
-.cats{display:grid;grid-template-columns:1fr 1fr;gap:5px}
-.ct{display:flex;gap:8px;align-items:center;padding:8px;text-transform:none;letter-spacing:.02em;text-align:left}
-.ct svg{flex:none;width:28px;height:28px}
-.ct b{display:block;font:600 16px var(--f-cond);letter-spacing:.06em;text-transform:uppercase}
-.ct small{display:block;color:var(--dim);font-size:12.5px;font-weight:400}
 .tag{display:inline-block;padding:0 6px;font:11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;border:1px solid var(--line2);color:var(--dim)}
 .brk{font-size:14px;border-top:1px dashed var(--line);padding-top:6px}
 .brk b{color:var(--amber)}
@@ -196,7 +191,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .bbtn.poor .c{color:#e36a6a}
 .bbtn .bn{position:absolute;top:2px;right:3px;min-width:13px;padding:0 2px;font:9.5px/12px var(--f-mono);text-align:center;color:#e6e0c8;background:rgba(8,12,9,.72);border:1px solid rgba(200,170,100,.45)} /* how many I have (ui.js haveOf) */
 .bbtn.full:disabled{opacity:1}.bbtn.full:disabled > :not(.bn){opacity:.38}.bbtn.full .bn{color:#9fe07c;border-color:rgba(130,200,100,.55)} /* one of each, and it is built: the count stays clear */
-#bhint{position:fixed;left:50%;transform:translateX(-50%);top:96px;z-index:4;font:13px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--term);background:rgba(6,8,7,.85);border:1px solid var(--line2);padding:4px 12px;pointer-events:none;box-sizing:border-box;width:max-content;max-width:max(320px,calc(100vw - 460px));text-align:center} /* (wraps clear of the timers at the right instead of running off the window) */
+#bhint{position:fixed;left:50%;transform:translateX(-50%);top:96px;z-index:4;font:13px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--term);background:rgba(6,8,7,.85);border:1px solid var(--line2);padding:4px 12px;pointer-events:none;box-sizing:border-box;width:max-content;max-width:max(320px,calc(100vw - 660px));text-align:center} /* (wraps clear of the guide at the left and the timers at the right instead of running off the window) */
 #bhint b{color:var(--amber);font-weight:400}
 /* build bar tooltip (GEP 2026-12-16): hover a building for its name, a 3D preview and what it does; hold Ctrl for the details */
 #btip{position:fixed;z-index:7;left:8px;bottom:120px;width:310px;max-width:calc(100vw - 16px);pointer-events:none;display:flex;flex-direction:column;animation:ttIn .12s ease-out}
@@ -272,10 +267,10 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 /* the building panel sits just above the build bar, however tall the bar is (ui.js sets --bar-h) */
 :root #selpanel{bottom:calc(var(--bar-h,140px) + 10px);max-height:calc(100vh - var(--bar-h,140px) - 70px)}
 
-/* ---------- new player guide (GEP 2026-12-17): bottom right, just above the build bar (the building panel's mirror; the timers
-   sit top right, so it never grows past 320px from the top); the Guide button in the top bar or G turns it off and on ---------- */
-#guide{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:calc(var(--bar-h,140px) + 18px);z-index:4;width:300px;max-width:calc(100% - 24px);
-  max-height:max(96px,calc(100vh - var(--bar-h,140px) - 330px));overflow-y:auto;display:flex;flex-direction:column}
+/* ---------- new player guide (GEP 2026-12-17): top left since 2026-12-23, under the top bar (ui.js gdPlace: beside the
+   building panel when that is open and needs the room); the Guide button in the top bar or I turns it off and on ---------- */
+#guide{position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:300px;max-width:calc(100% - 24px);
+  max-height:max(96px,calc(100vh - var(--bar-h,140px) - 120px));overflow-y:auto;display:flex;flex-direction:column}
 #guide .gd-head{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 10px;background:linear-gradient(180deg,#1d2620,#121813);border-bottom:1px solid #3a463c;font:11.5px var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--term)}
 #guide .gd-head::before{content:"+++";color:var(--brass)}
 #guide .gd-head span{flex:1}
@@ -379,6 +374,26 @@ ul.help li::marker{color:var(--brass)}
 #foes .old .ea-mix,#foes .old .cr{opacity:.5}
 #foes .ea-none{font:12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 @media (max-width:900px){#foes{width:184px}#foes .ea-pie{width:40px;height:40px}}
+/* Age upgrades (ui.js au*): the kinds of building that can move to my Age, down the left side under the guide */
+#ageups{position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:264px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+#ageups .hp-head{flex:none;padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:pointer}
+#ageups .hp-head b{font:12px var(--f-mono);color:#ffb04a;letter-spacing:.04em}
+#ageups .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
+#ageups.tight .au{display:none}
+#ageups .au{overflow-y:auto;overscroll-behavior:contain;padding:2px 0;scrollbar-width:thin;scrollbar-color:#6e5a30 transparent}
+#ageups .ar{display:grid;grid-template-columns:20px minmax(0,1fr) auto 74px;grid-template-rows:17px 14px;column-gap:7px;align-items:center;padding:3px 6px 3px 8px}
+#ageups .ar + .ar{border-top:1px solid rgba(47,58,51,.7)}
+#ageups .ar i{grid-row:1/3;line-height:0}#ageups .ar i svg{width:20px;height:20px}
+#ageups .an{font:600 14px/17px var(--f-cond);letter-spacing:.03em;text-transform:uppercase;color:#e6e0c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ageups .ar b{grid-row:1/3;grid-column:3;font-size:15px;font-weight:400;letter-spacing:0;color:#ffb04a;white-space:nowrap}
+#ageups .ar small{grid-row:2;grid-column:2;font-size:12.5px;line-height:14px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ageups .ar small.go{color:#ffd35c}
+#ageups .ar button{grid-row:1/3;grid-column:4;height:30px;padding:0 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-color:#b9782a;touch-action:manipulation}
+#ageups .ar button span{font:600 12px/13px var(--f-cond);letter-spacing:.08em}
+#ageups .ar button em{font-size:11.5px;line-height:12px;font-style:normal;letter-spacing:.02em;color:#ffb04a}
+#ageups .ar button:active:not(:disabled){background:#4a3513}
+#ageups .ar.none b,#ageups .ar.none .an{color:var(--dim)}
+@media (max-width:900px){#ageups{width:236px}#ageups .ar{column-gap:5px;grid-template-columns:18px minmax(0,1fr) auto 66px}}
 /* the test room (ui.js trRender): a small panel under the top bar, on the left */
 #testroom{position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
 #testroom .hp-head{padding:3px 8px;font-size:11px;letter-spacing:.14em}
@@ -414,9 +429,9 @@ ul.help li::marker{color:var(--brass)}
 #timers .tsep{height:1px;margin:2px 0;background:var(--line)}
 @media (max-width:900px){#timers{width:184px}#timers .tk{font-size:12.5px}}
 @media (prefers-reduced-motion:reduce){#timers .on .tb i{animation:none}}
-/* ---------- minimap (GEP 2026-12-19): bottom left, level with the build bar; ui.js mmLayout sizes it to the map and moves the bar
-   right when both would not fit. Pings flash its frame and put a caption on it (a click on the caption looks there) ---------- */
-#minimap{position:fixed;left:max(12px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));z-index:4;padding:3px;line-height:0}
+/* ---------- minimap (GEP 2026-12-19): bottom right since 2026-12-23, from the build bar to the window's right margin and
+   no taller than the bar; ui.js mmLayout sizes it, and barFit moves the bar left when it needs more room. Pings flash its frame and put a caption on it (a click on the caption looks there) ---------- */
+#minimap{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));z-index:4;padding:3px;line-height:0}
 #minimap canvas{display:block;cursor:pointer;touch-action:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.6)}
 #minimap .mm-cap{position:absolute;left:3px;right:3px;top:3px;padding:2px 7px 3px;line-height:1.2;font:11.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   color:#ffd9cf;background:linear-gradient(180deg,rgba(40,10,6,.92),rgba(40,10,6,.78));border-bottom:1px solid #ff6a4a;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .3s}
@@ -576,8 +591,8 @@ ul.help li::marker{color:var(--brass)}
     <section><h3>How to play</h3>
       <ul class="help">
         <li>Pick a building in the bar at the bottom (keys <span class="kbd">1</span>–<span class="kbd">9</span>; the tabs switch the category, keys <span class="kbd">Q</span> <span class="kbd">W</span> <span class="kbd">E</span> <span class="kbd">R</span> <span class="kbd">T</span> then <span class="kbd">A</span> <span class="kbd">S</span> <span class="kbd">D</span> <span class="kbd">F</span> <span class="kbd">G</span>, left to right), then click anywhere on your land, up to the dashed build line (sea buildings on the shore beside or behind the base, their quay at the water). Only walls stand on the strip in front of that line, the wall ground. Drag to lay a row of walls. Hold <span class="kbd">Shift</span> to keep placing. Point at a building in the bar to see it and what it does; hold <span class="kbd">Ctrl</span> for its numbers, its unit's weapons and match-ups, upgrades and next Age.</li>
-        <li>Click empty ground of your land to open a build menu on that spot. Units walk through buildings; only enemy walls stop them.</li>
-        <li>Click one of your buildings to upgrade it (up to level 10), adopt doctrines or sell it. Double-click selects every building of that kind. Click your HQ to advance an Age (a fixed price per Age), recruit infantry or call a commander. Advancing does not change your other buildings: each one stays in its Age, marked ▲ AGE over it, until you upgrade it to the new Age from its panel (or a selection at once), paying the difference in value. It keeps its level and doctrines. A level or an Age upgrade takes a few seconds (a gold bar over the building); the building keeps working meanwhile.</li>
+        <li>The building always comes first, then its place: with nothing picked, a click on empty ground only clears your selection. Units walk through buildings; only enemy walls stop them.</li>
+        <li>Click one of your buildings to upgrade it (up to level 10), adopt doctrines or sell it. Double-click selects every building of that kind. Click your HQ to advance an Age (a fixed price per Age), recruit infantry or call a commander. Advancing does not change your other buildings: each one stays in its Age, marked ▲ AGE over it, until you upgrade it to the new Age, paying the difference in value: from the <b>Upgrade to Age</b> menu on the left (each kind of building that can go now, with how many; every click on <b>Upgrade</b> takes one more, the cheapest first, and you can click as fast as you like), or from its own panel (or a selection at once). It keeps its level and doctrines. A level or an Age upgrade takes a few seconds (a gold bar over the building); the building keeps working meanwhile.</li>
         <li>The thin bar under each of your buildings shows what it is working towards: blue, the next squad (grey while your army is at its cap); orange, the next strike or bomber sortie; violet, the next satellite pass, spy report or scout; teal, missile defense reloading; pale blue, a veil or ward dome recharging; gold over the HQ, the Age research.</li>
         <li>Every unit building has a <b>Loadout</b> toggle: <b>As is</b> (free) or one of two paid loadouts, such as fire arrows, HE instead of armor-piercing shells, or heavier plate. A paid loadout costs Material for every unit sent out in it; short of Material, the unit goes out as is. Double-click or Shift-click to set many buildings at once. Diamonds beside a health bar show a loadout: one pale for the second choice, two gold for the third.</li>
         <li>Strike buildings (bomber wing, ICBM silo, orbital lance array, Vesper plasma cannon) pick their own target until you aim them: click the building, press <b>Aim the strike</b> and click any spot on the map. Every strike from it then lands there, until you move the mark or press <b>Auto target</b>. Each weapon has its own fixed radius, shown by its ring. With several selected (double-click one), press and drag across the map instead: their marks spread out evenly along the path you draw, the one that launches next at its start.</li>
@@ -585,8 +600,8 @@ ul.help li::marker{color:var(--brass)}
         <li>New units march out as soon as they are trained, straight from their building towards the enemy.</li>
         <li>Online, a pause needs the others: they get a message with 20 seconds to say yes or no, and half of the votes is enough (in a 1v1 your opponent has to agree). Only the player who asked can end the pause; after 5 minutes it ends by itself.</li>
         <li><b>Fighting for their home</b>: in the quarter of the field next to your base (up to the faint dashed line in your colour) and in the base itself, your units fight harder: Humanity +25% damage, Orcs +25% health, Elves +25% attack speed, Dwarves +50% armor (20% less damage taken). The enemy gets the same in its own quarter, so an army that is winning slows down once it pushes in. A warm ring under a unit shows it is fighting for its home.</li>
-        <li>The <b>Guide</b> at the bottom right tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
-        <li>The <b>minimap</b> at the bottom left shows the whole battlefield: your side's units and buildings as dots, the enemy only where your side sees it now (enemy buildings seen before stay as outlines). Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
+        <li>The <b>Guide</b> at the top left tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
+        <li>The <b>minimap</b> at the bottom right shows the whole battlefield: your side's units and buildings as dots, the enemy only where your side sees it now (enemy buildings seen before stay as outlines). Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
         <li>Your HQ opens three windows: the <b>Unit shop</b> (<span class="kbd">H</span>: the Age's recruits and anti-air guns at once, a commander and a champion trained at the HQ first, one of each in the field), the <b>Perk market</b> (<span class="kbd">P</span>) and <b>Hero upgrades</b> (<span class="kbd">U</span>: stats, aura buffs and talents for your commander and champion, one more rank each Age).</li>
         <li>Perks are for sale at your HQ: open its panel and press <b>Perk market</b> (or <span class="kbd">P</span>). Its 31 perks sit in five tabs: army, unit types, commanders (a stronger champion or warlord, cheaper commanders), defenses and economy. Buy up to two in each Age; each lasts the whole match, a slot you leave unused stays yours in the later Ages, and prices rise with each Age. Destroy the enemy HQ to win (on the 2v2 island, both of them). The enemy base is hidden until you scout it: scouts, recon planes, spies and satellites reveal it, and a cheap watch post keeps your own half in view all the time. Artillery only fires at what your side can see.</li>
         <li>The <b>War council</b> (Support tab; later a Staff college, General staff, Joint command and Strategy conclave) gives your army a <b>war doctrine</b>: Infantry, Mobile, Artillery, Air, Logistics, Fortress, Command, Combined arms, and Naval on maps with a sea. Each changes how your units fight and has three branches; Ages 2 to 5 each open one tactic in every branch and you take one. Staying with one branch makes it stronger. The choices belong to the building: to change them, sell it and start over. If the enemy destroys it, they are lost. The codex lists them all.</li>

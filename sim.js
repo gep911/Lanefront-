@@ -1085,6 +1085,15 @@ for (const b of Object.values(BUILDINGS)) {
 for (const w of [...Object.values(UNITS), ...Object.values(BUILDINGS)].flatMap(d => d.weapons || []).concat(Object.values(HQ_GUN))) if (w.type !== 'aa' && !w.spell) delete w.air;
 // Aircraft reach ships (GEP 2026-12-19): the bombs, rockets and guns they turn on the ground hit hulls on the sea too.
 for (const u of Object.values(UNITS)) if (u.fly) for (const w of u.weapons) if (!w.airOnly && !w.spell) w.sea = true;
+// Bombers go out for them (GEP 2026-12-23: "Bomber planes will also attack ships"). Their road runs down the middle of the lane, the
+// ships lie some 500 off it, and a unit looks out only to AGGRO, so on the coast hardly a bomb ever fell on a ship. On a map with a
+// sea every bomber of the fight (UNITS: sortie; airships too) spots ships on the open water from SEA_SEEK away (updateVision), and as
+// long as its side has an enemy ship in sight it picks its target, afloat or ashore, from everything within SEA_SEEK (pickTarget).
+// Its bombs come down on the deck, which is thinner than the side armor: DECK_K of a hull's armor counts against them (damage), so
+// a dive bomber can hurt a battleship. A carrier's wing keeps to its own leash (WING_R), strategic bombers to the enemy base or
+// their mark.
+const SEA_SEEK = 600, DECK_K = 0.6;
+const bombs = u => !!(u.def && u.def.sortie && u.weapons[0] && u.weapons[0].proj === 'bomb');
 // Torpedoes and anti-submarine weapons only reach what floats: ships, submarines and the sea buildings on the shore.
 // Who may fire on a ship (GEP 2026-12-19: "nothing can attack the ships other than other ships, planes and artillery. Only ships
 // with artillery can attack ground units"): other ships and the sea defenses, aircraft (above), and artillery on land: the
@@ -4183,7 +4192,8 @@ function damage(att, w, t) {
   if (t.cls === 'ship' ? !(w.sea || w.strike) : t.cls === 'sub' ? !(w.asw || w.strike || w.deep) : t.seaMid ? !(w.sea || w.strike) : w.seaOnly && !(t.def && t.def.sea)) return { dmg: 0, mult: 0, m: 0, P: 0, G: 1, tr: 1, noReach: true };
   const m = MATRIX[w.type][t.cls];
   const pen = w.pen * (att.penMult || 1);
-  let P = pen >= t.armor ? 1 : 0.05 * ipow(pen / t.armor, 2);
+  const armor = t.cls === 'ship' && w.proj === 'bomb' ? t.armor * DECK_K : t.armor; // a bomb hits a ship from above, on the deck
+  let P = pen >= armor ? 1 : 0.05 * ipow(pen / armor, 2);
   if (t.wall) P = Math.max(P, 0.12); // any soldier can hack, dig or blast through a wall in time
   const gap = t.age - att.age;
   const G = gap > 0 ? ipow(0.6, gap) : gap < 0 ? ipow(1.5, -gap) : 1;
@@ -4231,6 +4241,7 @@ function threatOf(e, me) {
   if (e.kind === 'building') base *= e.weapons ? 0.6 : 0.25;
   return Math.max(1, base);
 }
+function shipSeen(foes) { if (foes.ship == null) foes.ship = foes.units.some(e => e.cls === 'ship'); return foes.ship; } // an enemy ship in sight (worked out once a step)
 function pickTarget(s, u, wi, foes) {
   const w = u.weapons[wi], st = u.ws[wi];
   // units look out to AGGRO and walk into range; a building cannot move, so it only considers what is already in its range
@@ -4240,15 +4251,17 @@ function pickTarget(s, u, wi, foes) {
   let best = null, bs = 0;
   const cur = st.target && st.target.alive ? st.target : null;
   const wr = wi === 0 && u.carrier != null ? WING_R[u.wingK] || AGGRO : 0; // a carrier's aircraft: what comes within its wing's reach of the carrier (carrierTick)
+  const wide = !wr && wi === 0 && HAS_SEA && bombs(u) && shipSeen(foes); // a bomber looks out over the sea too, with ships about
+  const out = wr || (wide ? Math.max(SEA_SEEK, reach) : reach);
   const ux = wr ? u.cx : u.x, uy = wr ? u.cy : u.y;
   const consider = (e) => {
     // late-game speed (2026-12-16): a foe further than reach + its radius along x or y is out of reach whatever the full
     // distance says (it is never shorter than either side); the +1 keeps this test clear of rounding, so exactly the same
     // foes go on to the full check as before
-    const far = (wr || reach) + e.r + 1, ox = e.x - ux, oy = e.y - uy;
+    const far = out + e.r + 1, ox = e.x - ux, oy = e.y - uy;
     if (ox > far || ox < -far || oy > far || oy < -far) return;
     const d = (wr ? hyp(ox, oy) : dist(u, e)) - e.r;
-    if (d > (wr || reach)) return;
+    if (d > out) return;
     if (w.minRange && d < w.minRange) return;
     if (w.proj === 'torpedo' && torpBlock(s, u, e)) return; // no open water all the way: a torpedo cannot reach it from here
     const r = damage(att || (att = attOf(s, u)), w, e), hit = r.dmg;
@@ -4259,9 +4272,11 @@ function pickTarget(s, u, wi, foes) {
     if (e.incoming >= e.hp) return;
     const com = committed(e, st, etaOf(u, w, st, e)), doomed = com >= e.hp;
     const rem = doomed ? Math.max(1, e.hp - e.incoming) : Math.max(1, e.hp - com);
-    let sc = threatOf(e, u) * (hit * hitChance(u, w, e) / w.cd) / rem; // inaccurate guns prefer targets they are likely to hit
+    // inaccurate guns prefer targets they are likely to hit; a bomber weighing the army against ships counts no more than what is
+    // left of a target (a bomb that would kill a rifleman five times over is worth one rifleman, or no ship would ever be picked)
+    let sc = threatOf(e, u) * ((wide ? Math.min(hit, rem) : hit) * hitChance(u, w, e) / w.cd) / rem;
     if (hit >= rem) sc *= 1.5;
-    sc /= 1 + Math.max(0, d) / (w.melee ? 60 : 250); // melee strongly prefers what it can actually reach
+    sc /= 1 + Math.max(0, d) / (w.melee ? 60 : wide ? SEA_SEEK : 250); // melee strongly prefers what it can actually reach; a few seconds' more flight matter little to a bomber's sortie
     if (u.avoid && u.avoid.id === e.id && s.t < u.avoid.until) return;
     if (e === cur) sc *= 1.25;
     if (wi === 0 && u.sea && u.def.aim) { sc /= 1 + layTime(u, e) / 4; if (e === cur) sc *= 1.6; } // a ship keeps to what its guns bear on
@@ -4271,7 +4286,7 @@ function pickTarget(s, u, wi, foes) {
     if (sc > bs) { bs = sc; best = e; }
   };
   // big armies (GEP 2026-12-18, caps up to 400 a side): only the foes within reach along x, in the list's own order (same pick)
-  const span = (wr || reach) + 1;
+  const span = out + 1;
   if (!u.def || !u.def.raid) nearX(foes, 'units', ux, span, foes.mv ? foes.mv.d : 0, consider);
   nearX(foes, 'blds', ux, span, 0, consider);
   // hand to hand, nobody walks off from a foe in his reach to one that is not, only because that one is as good as dead already
@@ -5101,6 +5116,7 @@ function updateVision(s) {
     const eyes = []; let maxSr = 0;
     for (const o of src) { const sr = sightOf(o) * (o.highK > 1 ? 1 + (o.highK - 1) * 1.25 : 1); if (sr === sr && o.x === o.x) { eyes.push({ x: o.x, y: o.y, sr }); if (sr > maxSr) maxSr = sr; } }
     eyes.sort((a, b) => a.x - b.x);
+    const crews = HAS_SEA ? src.filter(o => o.fly && bombs(o)) : []; // bomber crews: they spot ships from far off (SEA_SEEK)
     for (const e of foes) {
       const wx = watchOf(s, side);
       let v = R.all > 0 || (R.blds > 0 && e.kind === 'building') || (wx > 0 && (side === 0 ? e.x <= wx : e.x >= W - wx));
@@ -5110,6 +5126,7 @@ function updateVision(s) {
         let a = 0, b = eyes.length; while (a < b) { const m = (a + b) >> 1; if (eyes[m].x < lo) a = m + 1; else b = m; }
         for (let k = a; k < eyes.length; k++) { const o = eyes[k]; if (o.x > hi) break; const sr = o.sr * hid + e.r; if (Math.abs(o.x - e.x) < sr && hyp(o.x - e.x, o.y - e.y) < sr) { v = true; break; } }
       }
+      if (!v && e.cls === 'ship') v = crews.some(o => hyp(o.x - e.x, o.y - e.y) < SEA_SEEK + e.r);
       if (e.sub && !e.det) v = false; // below the surface: only sonar finds it (sonarTick)
       if (v) { vis.add(e.id); if (e.kind === 'building') seen.set(e.id, { x: e.x, y: e.y, key: e.key, def: e.def, age: e.age, hq: e.hq, hp: e.hp, maxHp: e.maxHp, level: e.level, side: e.side, r: e.r }); }
     }

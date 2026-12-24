@@ -184,7 +184,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // ---------------------------------------------------------------- camera
   const CW = 1200; let CH = 470;
   const cam = { tx: 0, tz: 0, dist: 600, ry: 0, pitch: 0.92, home: true, side: 0, base: 0 };
-  let ME = 0, MEP = 0, shakeV = 0;
+  let ME = 0, MEP = 0, shX = 0, shY = 0, shT = 0; // (sh: the shake, how far it moves the view right and up, and its clock)
   const hfov = () => Math.atan(Math.tan(camera.fov * Math.PI / 360) * CW / CH);
   const fitDist = () => S.W * 0.45 / Math.tan(hfov()) * Math.max(0.6, Math.sin(cam.pitch) * 0.95);
   const yaw = () => (ME ? Math.PI : 0) + cam.ry;
@@ -195,10 +195,10 @@ export async function createView(host, overlay, S, opt = {}) {
   }
   function placeCam() {
     clampCam();
-    const y = yaw(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), sx = (Math.random() - 0.5) * shakeV, sy = (Math.random() - 0.5) * shakeV;
+    const y = yaw(), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
     const gy = Math.max(0, world.hG(cam.tx + S.W / 2, cam.tz + S.MID) * 0.6); // (the ground's, not a mountain's: the camera does not jump over one)
-    camera.position.set(cam.tx + Math.sin(y) * cp * cam.dist + sx, gy + sp * cam.dist + sy, cam.tz + Math.cos(y) * cp * cam.dist);
-    camera.lookAt(cam.tx + sx, gy, cam.tz);
+    camera.position.set(cam.tx + Math.sin(y) * cp * cam.dist, gy + sp * cam.dist, cam.tz + Math.cos(y) * cp * cam.dist);
+    camera.lookAt(cam.tx, gy, cam.tz); if (shX || shY) { camera.translateX(shX); camera.translateY(shY); }
     camera.updateMatrixWorld();
     if (scene.fog) { scene.fog.near = cam.dist * 1.1 + 200; scene.fog.far = cam.dist * 3.2 + 1600; } // haze over the far hills, never over the battle
     AIR.focus.value.set(cam.tx, cam.tz, -Math.sin(y), -Math.cos(y)); AIR.reach.value = Math.max(330, cam.dist) + 60; AIR.land.value.set(S.W / 2, S.H / 2, 0, S.H / 2 - S.MID); // the mist closes in round what the camera looks at
@@ -206,6 +206,18 @@ export async function createView(host, overlay, S, opt = {}) {
     const span = Math.min(1300, cam.dist * (1.0 + 0.6 * (1.45 - cam.pitch)) + 140);
     const fwd = 0.25 * cam.dist * cp;
     st.aimSun(cam.tx - Math.sin(y) * fwd, cam.tz - Math.cos(y) * fwd, span);
+  }
+  // Explosions shake the view only from close by, and only where they can be seen (GEP 2026-12-23): in full up to SHAKE_NEAR from
+  // the ground, not at all from SHAKE_FAR on (X shows a fight from about 900, the Base view stands at 1200), and less
+  // toward the edges of the screen, nothing beyond them. SHAKE: of the camera's distance, about 3 px of a 1920 wide screen for a
+  // strength of 1. A smooth wobble, the same at any frame rate; it stands still while the battle is paused.
+  const SHAKE_NEAR = 250, SHAKE_FAR = 700, SHAKE = 0.0016;
+  function shakeCam(dt, calm) {
+    shX = shY = 0; placeCam(); shT += dt; // (what is on screen is judged from where the camera stands when all is quiet)
+    const zoom = clamp((SHAKE_FAR - cam.dist) / (SHAKE_FAR - SHAKE_NEAR), 0, 1); if (calm || !zoom) return;
+    const v = zoom * SHAKE * cam.dist * fx.shake((x, y, z) => { _n.set(x, y, z).project(camera); return _n.z > 1 ? 0 : clamp((1 - Math.max(Math.abs(_n.x), Math.abs(_n.y))) / 0.3, 0, 1); });
+    if (!v) return;
+    shX = v * (0.6 * Math.sin(shT * 67) + 0.4 * Math.sin(shT * 103 + 1)); shY = v * (0.6 * Math.sin(shT * 79 + 2) + 0.4 * Math.sin(shT * 113)); placeCam();
   }
   const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), _hit = new THREE.Vector3(), _a = new THREE.Vector3();
   const _n = new THREE.Vector3(), ndc = (x, y, h) => { _n.set(X(x), h || 0, Z(y)).project(camera); return { x: _n.x, y: _n.y, behind: _n.z > 1 }; }; // where a sim spot is on screen (-1..1): sounds pan by it
@@ -216,9 +228,9 @@ export async function createView(host, overlay, S, opt = {}) {
   const _p = new THREE.Vector3();
   const projY = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 - _p.y) / 2; };
   const projX = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 + _p.x) / 2; };
-  // the panels over the right of the view (timers and enemy army at the top, the guide above the build bar), as shares of the
-  // view: [{ l: left edge, t: top, b: bottom }]
-  function panelsR(ids = ['timers', 'foes', 'guide']) {
+  // the panels over the right of the view (timers and enemy army at the top; the minimap is no taller than the build bar), as
+  // shares of the view: [{ l: left edge, t: top, b: bottom }]
+  function panelsR(ids = ['timers', 'foes']) {
     const out = [];
     try {
       const cr = host.getBoundingClientRect(); if (!(cr.width > 0 && cr.height > 0)) return out;
@@ -229,6 +241,14 @@ export async function createView(host, overlay, S, opt = {}) {
       }
     } catch (e) { /* no page */ }
     return out;
+  }
+  // the guide at the top left, at its own place even while an open building panel has pushed it aside: { r, t, b }, or null
+  function panelL() {
+    try {
+      const cr = host.getBoundingClientRect(), e = document.getElementById('guide'); if (!e || e.hidden || !(cr.width > 0 && cr.height > 0)) return null;
+      const r = e.getBoundingClientRect(); if (!(r.height > 0 && r.width > 0)) return null;
+      return { r: (12 + r.width) / cr.width + 0.01, t: (r.top - cr.top) / cr.height - 0.01, b: (r.bottom - cr.top) / cr.height + 0.01 };
+    } catch (e) { return null; /* no page */ }
   }
   // the share of the view's height left free between the top bar and the build bar (the island HUD has a second row)
   function hudBand() {
@@ -250,7 +270,7 @@ export async function createView(host, overlay, S, opt = {}) {
     // a coast: the shore is the base's too, with its quays, piers and moored ships (GEP 2026-12-20: sea buildings sat under the build bar)
     const sy = world.map && world.map.sea && S.shoreY && game ? S.shoreY(game, MEP) : null; if (sy != null) { if (sy > (y0 + y1) / 2) y1 = Math.max(y1, sy + 108); else y0 = Math.min(y0, sy - 108); }
     const [TOP, BOT] = hudBand(), want = (TOP + BOT) / 2;
-    cam.ry = 0; cam.pitch = 0.9; cam.tx = x - S.W / 2;
+    cam.ry = 0; cam.pitch = 0.9; cam.tx = x - S.W / 2; shX = shY = 0;
     const aim = d => { // at this distance, slide the view so the base's depth sits in the middle of the free band; does it fit?
       cam.dist = d; cam.tz = (y0 + y1) / 2 - S.MID;
       let a = 0, b = 1;
@@ -267,12 +287,24 @@ export async function createView(host, overlay, S, opt = {}) {
     aim(hi);
     // across: in a narrower window the land's front edge can slip under the panels on the right. Slide the view so the base
     // moves left while its back edge stays on screen, then pull back a little if that is not enough
-    const pn = S.BUILD_X ? panelsR() : []; if (!pn.length) return;
+    const pn = S.BUILD_X ? panelsR() : [], pl = S.BUILD_X ? panelL() : null; if (!pn.length && !pl) return;
     const fx = ME ? S.W - front : front, bx = ME ? S.W - back : back, dir = ME ? -1 : 1;
     const under = () => { for (let y = y0 + 12; y <= y1 - 12; y += 23) { const sy = projY(fx, y), sx = projX(fx, y); for (const q of pn) if (sy > q.t && sy < q.b && sx > q.l) return true; } return false; };
     const backIn = () => Math.min(projX(bx, y0 + 12), projX(bx, y1 - 12)) >= 0.01;
     for (let i = 0; i < 20 && under(); i++) { cam.tx += dir * 8; placeCam(); if (!backIn()) { cam.tx -= dir * 8; placeCam(); break; } }
     for (let i = 0; i < 12 && under(); i++) aim(cam.dist * 1.03);
+    // and the guide over the land's back edge at the left (GEP 2026-12-23: the guide is on the left): slide the base right as far
+    // as the front edge allows, pulling back a little for it; a window too small for both keeps the view it had
+    const lx = ME ? S.W - S.GRID_X0 : S.GRID_X0, was = { tx: cam.tx, dist: cam.dist };
+    const underL = () => { if (pl) for (let y = y0 + 12; y <= y1 - 12; y += 23) { const sy = projY(lx, y); if (sy > pl.t && sy < pl.b && projX(lx, y) < pl.r) return true; } return false; };
+    const frontOut = () => under() || Math.max(projX(fx, y0 + 12), projX(fx, y1 - 12)) > 0.99;
+    let ok = !underL();
+    for (let i = 0; i < 9 && !ok; i++) {
+      if (i) aim(cam.dist * 1.03);
+      for (let j = 0; j < 40 && underL() && !frontOut(); j++) { cam.tx -= dir * 8; placeCam(); }
+      ok = !underL() && !frontOut();
+    }
+    if (!ok) { cam.tx = was.tx; aim(was.dist); }
   }
 
   // right-drag turns the view (and tilts it); a right click without a drag stays a right click
@@ -711,7 +743,7 @@ export async function createView(host, overlay, S, opt = {}) {
         // the hull jumps with the blast and settles, then burns; a light one may roll over
         let lift = 0;
         if (c.flip != null) { const u = Math.min(1, c.t / 0.9); fall = c.flip * (u < 1 ? 1 - (1 - u) * (1 - u) : 1); lift = Math.max(0, c.vh * c.t - 40 * c.t * c.t); }
-        else if (c.style === 'topple') { const u = Math.min(1, c.t / 1.3); fall = c.fall * 0.92 * u * u; if (u >= 1 && !c.down) { c.down = 1; fx.ring(c.x, gy, c.z, 6, 40 * c.s, 0.7, 0.5); for (let k = 0; k < 10; k++) fx.dust(c.x + rnd(-16, 16) * c.s, gy + 3, c.z + rnd(-16, 16) * c.s, 8, 0.5); fx.addShake(0.4); } }
+        else if (c.style === 'topple') { const u = Math.min(1, c.t / 1.3); fall = c.fall * 0.92 * u * u; if (u >= 1 && !c.down) { c.down = 1; fx.ring(c.x, gy, c.z, 6, 40 * c.s, 0.7, 0.5); for (let k = 0; k < 10; k++) fx.dust(c.x + rnd(-16, 16) * c.s, gy + 3, c.z + rnd(-16, 16) * c.s, 8, 0.5); fx.addShake(0.4, c.x, gy, c.z); } }
         else { lift = c.t < 0.3 ? Math.sin(c.t / 0.3 * Math.PI) * (c.big ? 2.2 : 3) : 0; pitch = c.t < 0.6 ? Math.sin(c.t / 0.6 * Math.PI * 2) * 0.05 * (1 - c.t / 0.6) : 0; }
         y = c.y + lift; ch = Math.min(0.88, 0.15 + c.t * 1.4);
         if (c.pop) { // the turret's flight
@@ -1110,7 +1142,7 @@ export async function createView(host, overlay, S, opt = {}) {
     }
   }
   // a shot of the salvo: the bolt will leave from the mouth as drawn; a blinding flare there, a spray of plasma along the
-  // way it goes, gun smoke and steam, the ground shakes
+  // way it goes, gun smoke and steam, the ground shakes round it
   function vesperShot(e, vis) {
     const r = objs.get(e.src), m = r && r.vm; if (!m) return;
     vFrom.set(e.id + ':' + e.n, m.slice()); if (vFrom.size > 24) vFrom.delete(vFrom.keys().next().value);
@@ -1123,7 +1155,7 @@ export async function createView(host, overlay, S, opt = {}) {
     for (let i = 0; i < 26; i++) { const sp = rnd(60, 260), j = 0.35; fx.emit({ x: m[0], y: m[1], z: m[2], vx: (ux + rnd(-j, j)) * sp, vy: (uy + rnd(-j, j)) * sp, vz: (uz + rnd(-j, j)) * sp, drag: 2.6, life: rnd(0.3, 0.7), s0: rnd(6, 14), s1: 1, c0: V_PL, c1: V_PL2, a0: 1, a1: 0 }); }
     for (let i = 0; i < 6; i++) { const sp = rnd(10, 40); fx.exhaust(m[0] + ux * 4, m[1] + uy * 4, m[2] + uz * 4, ux * sp + rnd(-6, 6), uy * sp + rnd(0, 8), uz * sp + rnd(-6, 6), rnd(1.4, 2.6), 6, 20, 0.32, V_SMOKE); }
     if (r.o) for (let i = 0; i < 4; i++) fx.steam(X(r.o.x) + rnd(-14, 14), m[1] * 0.45, Z(r.o.y) + rnd(-14, 14), 1.1, 0.4); // the power cells vent
-    fx.light(m[0], m[1] + 10, m[2], '#9fdcff', 5, 300, 0.4); fx.addShake(0.5);
+    fx.light(m[0], m[1] + 10, m[2], '#9fdcff', 5, 300, 0.4); fx.addShake(0.5, m[0], m[1], m[2]);
   }
   // a bolt comes down: a blue-white burst (not a fire: no soot, no napalm), a pillar of light where it struck, a ring of light
   // racing out over the ground, molten droplets; on water, a column of spray and steam
@@ -1153,7 +1185,7 @@ export async function createView(host, overlay, S, opt = {}) {
     fx.emit({ x, y, z, life: 0.24, s0: 60, s1: 110, c0: V_HOT, a0: 1, a1: 0, spin: 0 }, false);
     for (let i = 0; i < 40; i++) fx.emit(Object.assign({ x, y, z, drag: 2.2, life: rnd(0.5, 1.1), s0: rnd(10, 20), s1: 3, c0: V_PL, c1: V_PL2, a0: 1, a1: 0 }, along(rnd(40, 180), rnd(6, 40))));
     for (let i = 0; i < 16; i++) fx.emit(Object.assign({ x, y, z, grav: 160, gy: 0.5, drag: 0.5, life: rnd(0.9, 1.6), s0: rnd(2, 3.5), s1: 0.8, c0: [1, 1, 1], c1: V_PL, a0: 1, a1: 0.2, str: 1.6 }, along(rnd(20, 90), rnd(10, 50))));
-    fx.light(x, y, z, '#9fdcff', 6, 480, 0.9); fx.addShake(0.8);
+    fx.light(x, y, z, '#9fdcff', 6, 480, 0.9); fx.addShake(0.8, x, y, z);
   }
   function lance(x, z, y0 = 0) {
     const mt = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }); mt.fog = false;
@@ -1180,8 +1212,7 @@ export async function createView(host, overlay, S, opt = {}) {
     veils.flare(id, 1, true); if (!veils.get(id)) return;
     for (let i = 0; i < 46; i++) { const p = veils.spot(id); fx.emit({ x: p[0], y: p[1], z: p[2], vx: rnd(-14, 14), vy: rnd(-4, 22), vz: rnd(-14, 14), grav: 70, gy: 0.5, drag: 0.4, life: rnd(0.7, 1.5), s0: rnd(1.8, 3.4), s1: 0.6, c0: [1, 0.62, 0.35], c1: [1, 0.2, 0.08], a0: 1, a1: 0.1, str: 2.2 }); }
     for (let i = 0; i < 7; i++) { const p = veils.spot(id); fx.crackle(p[0], p[1], p[2], rnd(16, 30), 2, RAMP.fire); }
-    if (at) fx.light(at[0], at[1] + 10, at[2], '#ff9a6a', 3, 260, 0.5);
-    fx.addShake(0.4);
+    if (at) { fx.light(at[0], at[1] + 10, at[2], '#ff9a6a', 3, 260, 0.5); fx.addShake(0.4, at[0], at[1], at[2]); }
   }
 
   // ---------------------------------------------------------------- how far a defense fires (ui.js reachRings)
@@ -1219,7 +1250,7 @@ export async function createView(host, overlay, S, opt = {}) {
   function drawOverlays(g, o) {
     flatN = 0;
     // my building land (GEP 2026-12-21: no build tiles): the build line on the ground (dashes, none over water), faint while
-    // nothing is being built and clear while placing or with a build menu open; the footprints of what is being placed (gold
+    // nothing is being built and clear while placing; the footprints of what is being placed (gold
     // where it fits, red where it does not) and a defense's reach round it. In front of the build line lies the wall ground
     // (sim FRONT): its own edge (L.fx) is the bright one while a wall is being placed, the build line for anything else
     if (g.mode === 'match' && o.land) {
@@ -1238,7 +1269,7 @@ export async function createView(host, overlay, S, opt = {}) {
         }
         for (const f of o.place.feet || []) {
           const cx = (f.x0 + f.x1) / 2, cy = (f.y0 + f.y1) / 2;
-          flat(X(cx), 1 + Math.max(0, world.hS(cx, cy)), Z(cy), 1, tileTex, f.ok ? '#ffd35c' : '#ff5a4a', f.spot ? 0.75 : 0.95, { sx: (f.x1 - f.x0) / 2, sz: (f.y1 - f.y0) / 2, depthTest: false });
+          flat(X(cx), 1 + Math.max(0, world.hS(cx, cy)), Z(cy), 1, tileTex, f.ok ? '#ffd35c' : '#ff5a4a', 0.95, { sx: (f.x1 - f.x0) / 2, sz: (f.y1 - f.y0) / 2, depthTest: false });
         }
       }
     }
@@ -1300,7 +1331,6 @@ export async function createView(host, overlay, S, opt = {}) {
             let T = L / 900; for (let i = game.projs.length - 1; i >= 0; i--) { const p = game.projs[i]; if (p.src && p.src.id === e.id && p.w.proj === 'bullet') { T = p.life; break; } }
             const k = 1 / (T = Math.max(0.05, T)); fx.dart(mx, y0, mz, (X(e.tx) - mx) * k, (ty - y0) * k, (Z(e.ty) - mz) * k, T, e.big ? 11 : 7.5, age <= 2 ? RAMP.powder : RAMP.fire);
           }
-          if (e.proj === 'shell' && (e.big || age >= 2)) fx.addShake(0.08);
         }
         break;
       }
@@ -1367,7 +1397,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (!e.proj && e.type === 'blast' && (e.r || 0) >= 90) {
           fx.blast(x, y, z, Math.min(15, e.r / 14 * 1.7), { style: 'he' });
           fx.blast(x, y + e.r * 0.62, z, 6, { style: 'he', air: true }); fx.blast(x + rnd(-14, 14), y + e.r * 0.95, z, 8, { style: 'he', air: true });
-          fx.ring(x, y + 0.4, z, e.r * 0.6, e.r * 3.4, 0.9, 0.3, '#c9b48a'); fx.flash(x, y + 20, z, '#fff1d0', e.r * 2.2, 0.16); fx.addShake(0.6);
+          fx.ring(x, y + 0.4, z, e.r * 0.6, e.r * 3.4, 0.9, 0.3, '#c9b48a'); fx.flash(x, y + 20, z, '#fff1d0', e.r * 2.2, 0.16); fx.addShake(2, x, y, z);
           break;
         }
         fx.blast(x, y, z, k, { burn: fire, style: fire ? null : style });
@@ -1392,7 +1422,7 @@ export async function createView(host, overlay, S, opt = {}) {
         for (let i = 0; i < 16; i++) { const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * R, px = e.x + Math.cos(a) * q, py = e.y + Math.sin(a) * q; fx.crackle(X(px), world.hU(px, py) + 5, Z(py), rnd(9, 18), 2, RAMP.plasma, 0.1 + q / R * 0.35); }
       } break;
       case 'built': if (vis && e.x != null) for (let i = 0; i < 8; i++) fx.dust(X(e.x) + rnd(-14, 14), 2, Z(e.y) + rnd(-14, 14), 6, 0.45); break;
-      case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } if (h && lowFog) lowFog.blast(X(h.x), Z(h.y), Math.max(h.w, h.d)); fx.addShake(0.6); } break;
+      case 'collapse': if (vis && e.x != null && world.map) { const h = world.map.houses[e.id]; if (h) for (let i = 0; i < 26; i++) { const a = Math.random() * TAU, rr = rnd(0.2, 0.75) * Math.max(h.w, h.d); fx.dust(X(h.x) + Math.cos(a) * rr, world.hS(h.x, h.y) + rnd(1, 10), Z(h.y) + Math.sin(a) * rr, 12, 0.6); } if (h && lowFog) lowFog.blast(X(h.x), Z(h.y), Math.max(h.w, h.d)); fx.addShake(0.6, X(e.x), world.hS(e.x, e.y), Z(e.y)); } break;
       case 'treefall': if (vis && e.x != null && lowFog) lowFog.shove(X(e.x), Z(e.y), 20, 0.8); if (vis && e.x != null) fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.4); break;
       case 'wallbreak': case 'crush': if (vis && e.x != null) { if (lowFog) lowFog.shove(X(e.x), Z(e.y), 18, 0.9); fx.dust(X(e.x), world.hS(e.x, e.y) + 2, Z(e.y), 6, 0.5); fx.chunks(X(e.x), world.hS(e.x, e.y) + 3, Z(e.y), 4, 10, ['#a39c8d', '#8f877a', '#6b4a30']); } break;
       case 'domehit': { const p = veils.spot(e.id, X(e.x), Z(e.y)); if (p) { veils.hit(e.id, p[0], p[1], p[2], 0.4); if (vis) fx.strike(p[0], p[1], p[2], 'ping', 7, RAMP.plasma); } break; } // a shot soaked by a ward pylon's dome
@@ -1407,7 +1437,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (!vis) break;
         fx.flash(x, y, z, c, 55 * big, 0.3); fx.strike(x, y, z, 'metal', 52 * big, e.broke ? RAMP.fire : RAMP.plasma); fx.spark(x, y, z, 14, 90, c); fx.crackle(x, y, z, 40 * big, 3);
         if (e.kind === 'orbital') lance(x, z, y);
-        if (e.kind === 'icbm' && e.stop) { fx.blast(x, y, z, 3.2, { flash: '#ffd9a8' }); fx.addShake(0.5); }
+        if (e.kind === 'icbm' && e.stop) { fx.blast(x, y, z, 3.2, { flash: '#ffd9a8' }); fx.addShake(0.5, x, y, z); }
         if (e.kind === 'plasma') vesperSplash(e, x, y, z);
         break;
       }
@@ -1499,16 +1529,15 @@ export async function createView(host, overlay, S, opt = {}) {
       // behind the title and lobby screens: a cheap frame five times a second
       if (o.backdrop) { if (now - backdropAt < 200) return; backdropAt = now; if (lastL < 0) { lastL = level; st.setLevel(0); } }
       else if (lastL >= 0) { st.setLevel(lastL); lastL = -1; }
-      // the Base view keeps the land clear of the panels on the right as they open, close or fold (homeView: a narrower window),
+      // the Base view keeps the land clear of the panels at its sides as they open, close or fold (homeView: a narrower window),
       // but not as the enemy army list or the guide's tips change length, which would nudge the view in the middle of a fight
-      if (cam.home && !o.backdrop && now - panelAt > 500) { panelAt = now; const k = panelsR(['timers', 'guide']).map(q => q.l.toFixed(2)).join() + '|' + panelsR(['timers']).map(q => q.b.toFixed(2)); if (k !== panelKey) { panelKey = k; homeView(); } }
+      if (cam.home && !o.backdrop && now - panelAt > 500) { panelAt = now; const k = panelsR(['timers']).map(q => q.l.toFixed(2) + '|' + q.b.toFixed(2)).join() + (panelL() ? '|guide' : ''); if (k !== panelKey) { panelKey = k; homeView(); } }
       const dt = Math.min(0.1, o.dt || 0); clock += dt;
       o = Object.assign({}, o, { fxDt: fxTime(o.fxDt || 0, dt) }); // the effects' time, spread evenly over the frames
       resize();
       if (!o.backdrop) watchFrames(o.frameMs);
-      shakeV = o.reduceMotion ? 0 : fx.shake * 2;
       if (storm) storm.step(o.fxDt || 0, cam, { calm: !!o.reduceMotion, backdrop: !!o.backdrop }); // (before the camera is placed: it aims the light)
-      placeCam();
+      shakeCam(Math.min(dt, o.fxDt || 0), o.reduceMotion || o.backdrop);
       updateFog(g);
       for (const k in pools) pools[k].begin();
       if (mach) mach.pools.begin();

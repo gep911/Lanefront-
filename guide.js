@@ -2,7 +2,7 @@
 // warn them if they have inefficient energy and etc, it should not be too intrusive and should be able to be turned off and on
 // at any moment".
 // Guide.tips() reads the battle as one player's side knows it (fog included: only what that side sees or remembers of the enemy)
-// and returns advice, most urgent first. ui.js shows the top few in a small panel at the bottom right; the Guide button or the G
+// and returns advice, most urgent first. ui.js shows the top few in a small panel at the top left; the Guide button or the I
 // key turn it on and off. It only reads: no orders, nothing stored in the game, so online games stay in step.
 // Its yardsticks come from the computer opponent's own plan (sim.js aiAct): Material buildings first, a stream of units worth
 // about the side's income, supply ahead of demand, then the Age-up. tools/guide-check.js plays good and bad build orders
@@ -118,7 +118,7 @@ function tips(S, g, pl, k, mem) {
   if (oldSp.length) {
     const lo = Math.min(...oldSp.map(b => b.age)), c = S.refitCost(g, oldSp[0]);
     add('refit', 63, 'tip', `${oldSp.length} unit ${plural(oldSp.length, 'building')} still in Age ${lo}`,
-      `${oldSp.length === 1 ? 'It sends' : 'They send'} older, weaker units. Open one and press Upgrade to Age ${age} (from ${num(c)}), or point at it and press C.`, { open: oldSp[0].id });
+      `${oldSp.length === 1 ? 'It sends' : 'They send'} older, weaker units. Press Upgrade in the menu on the left (from ${num(c)}): each click takes one to Age ${age}. Or point at one and press C.`, { open: oldSp[0].id });
   }
   // ---- but keep the army coming: a stream of units worth about the income (units march as they spawn, so a thin stream is
   // eaten piece by piece), and never far below what the enemy spawners it has spotted turn out ----
