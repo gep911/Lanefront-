@@ -24,7 +24,7 @@ onmessage = ({ data: { id, buf } }) => {
   } catch (e) { postMessage({ id, err: String(e && e.message || e) }); }
 };
 postMessage({ up: 1 });`;
-const asked = new Map(); let worker = null, ids = 0, rest = 0; // worker: a promise of one, or of null where there can be none
+const asked = new Map(); let worker = null, ids = 0, rest = 0, using = 0; // worker: a promise of one, or of null where there can be none; using: packs on their way through unpack()
 function start() {
   return new Promise(ok => {
     let w; const no = () => { ok(null); for (const q of asked.values()) q({ err: 'the pack reader stopped' }); asked.clear(); };
@@ -36,11 +36,14 @@ function start() {
 // the response of a pack's fetch -> the pack
 export async function unpack(res) {
   if (typeof Worker === 'undefined') return res.json();
-  clearTimeout(rest);
-  const [w, buf] = await Promise.all([worker || (worker = start()), res.arrayBuffer()]);
-  if (!w) return JSON.parse(new TextDecoder().decode(buf));
-  const r = await new Promise(ok => { const id = ++ids; asked.set(id, ok); w.postMessage({ id, buf }, [buf]); });
-  clearTimeout(rest); rest = setTimeout(() => { if (!asked.size) { worker = null; w.terminate(); } }, 20000); // (it sits on the last pack's memory)
+  clearTimeout(rest); using++; let w = null, r;
+  try {
+    let buf; [w, buf] = await Promise.all([worker || (worker = start()), res.arrayBuffer()]);
+    if (!w) return JSON.parse(new TextDecoder().decode(buf));
+    r = await new Promise(ok => { const id = ++ids; asked.set(id, ok); w.postMessage({ id, buf }, [buf]); });
+  } finally { // the worker rests once no pack needs it (it sits on the last pack's memory). One still downloading does: on a slow line that takes longer than these 20 s
+    using--; clearTimeout(rest); if (w && !using) rest = setTimeout(() => { worker = null; w.terminate(); }, 20000);
+  }
   if (r.err) throw new Error(r.err);
   return r.P;
 }
