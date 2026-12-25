@@ -15,7 +15,7 @@
 import * as THREE from 'three/webgpu';
 import { rigMaterial, Pools, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
-import { bytes, unpack } from './unpack.js';
+import { bytes, fetchPack } from './unpack.js';
 import { machMouths, onModel, pick, wrap } from './mouths.js';
 import { WALKER, walkerStride, walkerDip } from './gait.js';
 
@@ -30,8 +30,7 @@ async function loadPack(age, url) {
   const pk = { age, ready: false, failed: false, mat: null };
   MACH.packs.set(age, pk);
   try {
-    const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await unpack(res);
+    const P = await fetchPack(url);
     // the atlas: one page, or (an Age whose sharper textures need more room) several, each model naming its near and far copy's page
     const mats = (await atlasPages(P)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, legs: true, solid: true, plates: true }));
     pk.mat = mats[0]; pk.mats = mats;

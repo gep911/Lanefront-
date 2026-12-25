@@ -11,7 +11,7 @@ import * as THREE from 'three/webgpu';
 import { Fn, attribute, positionLocal, normalLocal, positionWorld, vec3, vec4, float, int, ivec2, mix, dot, sin, cos, uv, texture, textureLoad, max, clamp, time } from 'three/tsl';
 import { seenAt, fogged, warmUp } from './rig.js';
 import { ANISO, toCard } from './atlas.js';
-import { bytes, pictureOf, slices, unpack } from './unpack.js';
+import { bytes, fetchPack, pictureOf, slices } from './unpack.js';
 import { plantGaits } from './gait.js';
 
 // The packs: one per Age (assets/next/skins.json = Age 1, skins-a2.json .. skins-a5.json = Ages 2-5), each self-contained: its
@@ -28,8 +28,7 @@ export const packState = (age) => (SKIN.packs[age] && SKIN.packs[age].state) || 
 export async function loadSkins(url, age = 1) {
   const pk = SKIN.packs[age] = { age, url, state: 'loading', models: new Map() };
   try {
-    const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await unpack(res);
+    const P = await fetchPack(url);
     if (P.age && P.age !== age) console.info('next view: ' + url + ' says Age ' + P.age + ', loaded as Age ' + age); // (the file name decides)
     // the walks made again: feet that stay where they are put, longer steps (it may add rows)
     const feet = await plantGaits(P, new Uint16Array(bytes(P.anim).buffer), P.seats ? new Int16Array(bytes(P.seats).buffer) : null, slices());

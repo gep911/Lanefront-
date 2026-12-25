@@ -12,7 +12,7 @@
 import * as THREE from 'three/webgpu';
 import { rigMaterial, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
-import { bytes, unpack } from './unpack.js';
+import { bytes, fetchPack } from './unpack.js';
 
 // models that lie stern first in their pack (guns, torpedo tubes and bridges pointing aft): turned round as they load
 const TURNED = new Set(['elf:psalterfrigate', 'elf:cmdcruiser', 'elf:arsenalship', 'elf:basilicacarrier', 'dwf:basilicacarrier', 'elf:bombketch', 'elf:catbarge', 'orc:huntersub']);
@@ -30,16 +30,14 @@ async function loadPack(age) {
   const P = { state: 'loading', models: new Map(), mat: null };
   packs.set(age, P);
   try {
-    const res = await fetch(new URL('../assets/next/ships-a' + age + '.json', import.meta.url).href);
-    if (!res.ok) throw new Error(res.status);
-    const J = await unpack(res);
+    const J = await fetchPack(new URL('../assets/next/ships-a' + age + '.json', import.meta.url).href);
     // one atlas, or (an Age whose sharper textures need more room) several pages, each model naming its page
     const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, plates: true }));
     P.mat = mats[0];
     for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: d.id || k, d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
     await warmUp(mats.map(mat => { const m = [...P.models.values()].find(m => m.mat === mat); return m && [shipGeometry(m, 20), mat]; }).filter(Boolean));
     P.state = 'ready';
-  } catch (e) { P.state = 'failed'; if (String(e.message) !== '404') console.warn('next view: ship models of Age ' + age + ' not loaded, keeping the low-poly ships', e); }
+  } catch (e) { P.state = 'failed'; if (!String(e.message).startsWith('404')) console.warn('next view: ship models of Age ' + age + ' not loaded, keeping the low-poly ships', e); }
 }
 
 // the model for a ship of this Age and race (race: hum, orc, elf, dwf; key: the sim's unit key), or null (draw the low-poly

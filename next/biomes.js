@@ -9,7 +9,7 @@
 import { rigMaterial } from './rig.js';
 import { atlasPages } from './atlas.js';
 import { bldGeometry } from './blds.js';
-import { unpack } from './unpack.js';
+import { fetchPack } from './unpack.js';
 
 export const BIO = { ready: false, models: new Map(), onReady: [], keys: [], packs: new Map() }; // packs: name -> its loading
 
@@ -22,8 +22,7 @@ export async function loadBio(base, races) {
 }
 async function loadPack(url) {
   try {
-    const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await unpack(res);
+    const P = await fetchPack(url);
     // a page: its material and its white square (blds.js puts a plinth's plain triangles there)
     const pages = (await atlasPages(P)).map(({ map, relief }, i) => ({ mat: rigMaterial({ map, relief, normals: true, solid: true, land: 'tint' }), white: P.white[i] }));
     for (const [k, d] of Object.entries(P.models)) { BIO.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pages[d.page], bio: true }); BIO.keys.push(k); }

@@ -15,7 +15,7 @@
 import * as THREE from 'three/webgpu';
 import { rigMaterial, warmUp } from './rig.js';
 import { atlasPage, atlasPages } from './atlas.js';
-import { bytes, unpack } from './unpack.js';
+import { bytes, fetchPack } from './unpack.js';
 import { dressOf } from './dress-table.js';
 
 export const BLD = { ready: false, failed: false, models: new Map(), mat: null, matSmooth: null, matLeaf: null, onReady: [], index: new Map(), packs: new Map(), url: null };
@@ -26,8 +26,7 @@ export async function loadBlds(url) {
   // the Ages 2-5 packs' index (none yet: those Ages keep their low-poly buildings)
   fetch(new URL('blds-index.json', url)).then(r => r.ok ? r.json() : null).then(I => { if (I) for (const [pk, keys] of Object.entries(I.packs)) for (const k of keys) BLD.index.set(k, pk); }).catch(() => {});
   try {
-    const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
-    const P = await unpack(res);
+    const P = await fetchPack(url);
     const painting = P.kit && atlasPages(P.kit); // (all the pages at once)
     const atlas = await atlasPage(P.atlas, { fixed: true }); // (its leaf cards count on the page's size)
     BLD.mat = rigMaterial({ map: atlas, grain: 0.2 });         // flat-coloured models: faceted, like the low-poly ones, with a faint mottle
@@ -58,10 +57,9 @@ function loadPack(name) {
   BLD.packs.set(name, pk = { name, ready: false, failed: false, mat: null, matFlat: null, white: [0, 0] });
   (async () => {
     try {
-      const res = await fetch(new URL('blds-' + name + '.json', BLD.url)); if (!res.ok) throw new Error(res.status + ' ' + name);
       // one atlas page, or (a pack whose sharper textures need more room) several, each model naming its page: a page = its two
       // materials (with the page's relief) and its white square
-      const P = await unpack(res), many = Array.isArray(P.atlas);
+      const P = await fetchPack(new URL('blds-' + name + '.json', BLD.url)), many = Array.isArray(P.atlas);
       const look = P.gain ? { gain: P.gain } : { painted: true, solid: true }; // (gain: plain colours under a painted page, like the kit's: works.py)
       const pages = (await atlasPages(P)).map(({ map, relief }, i) => ({ mat: rigMaterial({ map, relief, normals: true, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true }), white: (many ? P.white && P.white[i] : P.white) || [0, 0] }));
       Object.assign(pk, pages[0]); pk.pages = pages;
