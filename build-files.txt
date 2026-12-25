@@ -15,12 +15,17 @@ next/atlas.js
 next/biomes.js
 next/blds.js
 next/buildings.js
+next/counterfire.js
+next/dress-table.js
+next/dress.js
 next/fx.js
+next/gait.js
 next/gunlay.js
 next/kit.js
 next/machines.js
 next/mist.js
 next/mountains.js
+next/mouths.js
 next/naval.js
 next/rig.js
 next/scenery.js
@@ -44,8 +49,13 @@ vendor/peerjs.LICENSE
 vendor/peerjs.min.js
 vendor/three.LICENSE
 assets/next/blds-a1-dwf.json
+assets/next/blds-a1-dwf2.json
 assets/next/blds-a1-elf.json
+assets/next/blds-a1-elf2.json
 assets/next/blds-a1-hq.json
+assets/next/blds-a1-hum2.json
+assets/next/blds-a1-orc2.json
+assets/next/blds-a1-prop.json
 assets/next/blds-a1-sea.json
 assets/next/blds-a1-works.json
 assets/next/blds-a2-all.json
@@ -54,6 +64,7 @@ assets/next/blds-a2-elf.json
 assets/next/blds-a2-hq.json
 assets/next/blds-a2-hum.json
 assets/next/blds-a2-orc.json
+assets/next/blds-a2-prop.json
 assets/next/blds-a2-sea.json
 assets/next/blds-a2-works.json
 assets/next/blds-a3-all.json
@@ -70,6 +81,7 @@ assets/next/blds-a4-elf.json
 assets/next/blds-a4-hq.json
 assets/next/blds-a4-hum.json
 assets/next/blds-a4-orc.json
+assets/next/blds-a4-ram.json
 assets/next/blds-a4-sea.json
 assets/next/blds-a4-works.json
 assets/next/blds-a5-all.json
@@ -78,6 +90,7 @@ assets/next/blds-a5-elf.json
 assets/next/blds-a5-hq.json
 assets/next/blds-a5-hum.json
 assets/next/blds-a5-orc.json
+assets/next/blds-a5-ram.json
 assets/next/blds-a5-sea.json
 assets/next/blds-a5-works.json
 assets/next/blds-bio-all.json

@@ -383,6 +383,10 @@ function defense(k, s, d, key) {
       if (A === 5) { k.box(30, 14, 26, 0, 0, 0, P.dark); for (const [x, z] of [[-15, -13], [15, -13], [-15, 13], [15, 13]]) tower(k, s, 4, 24, x, z, { top: 'spire', square: true }); for (let i = 0; i < 6; i++) k.box(2.4, 2.2, 1.6, -12 + i * 4.8, 14, 13, P.darkL); gun(k, s, 2, 14, 0, 'beam', 1.2); hangBanner(k, 15.2, 12, 0, 9, 5); skull(k, 15.6, 6, -5, 1.4); skull(k, 15.6, 6, 5, 1.4); return; }
       k.tbox(32, 28, 28, 24, 9, 0, 0, 0, A === 4 ? P.concreteL : P.concrete); k.box(1, 1.2, 14, 15.8, 5, 0, '#1b1c1c'); gun(k, s, 2, 9, 0, A === 4 ? 'mg' : 'cannon', 1.1); if (A === 4) { gun(k, s, -8, 9, 8, 'missile', 0.7); antenna(k, -10, -8, 14, 9); } else sandbags(k, 18, 2, 0, 0, P.sandbag, 0.4); return;
     }
+    case 'cram': case 'skylantern': { // counter-artillery (until its pack is in): a fast gun, or a lens, on a drum
+      if (A === 5) { k.cyl(11, 13, 4, 0, 0, 0, P.darkD, 10); k.cyl(6, 7.5, 7, 0, 4, 0, P.dark, 10); gun(k, s, 0, 11, 0, 'beam', 1.05); return; }
+      hesco(k, 24, -12, 0); k.box(24, 0.5, 24, 0, 0, 0, P.concreteD); k.cyl(5, 6.5, 6, 0, 0.5, 0, P.concreteL, 10); gun(k, s, 0, 6.5, 0, 'aa', 1.15); dish(k, -9, 0, 9, 3, 2); return;
+    }
     case 'balloongun': case 'flak': case 'samsite': case 'abm': case 'warding': {
       if (key === 'warding') { tower(k, s, 5, 30, 0, 0, { top: 'flat', square: true }); gun(k, s, 0, 31, 0, 'beam', 0.9); return; }
       if (A === 4) { hesco(k, 24, -12, 0); hesco(k, 24, 12, 0); k.box(24, 0.5, 24, 0, 0, 0, P.concreteD); gun(k, s, 2, 0.5, 0, 'missile', key === 'abm' ? 1.3 : 1.1); if (key === 'abm') dish(k, -9, 0, -9, 4, 2); else dish(k, -9, 0, 9, 3.4, 2); return; }

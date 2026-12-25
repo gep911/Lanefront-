@@ -798,6 +798,7 @@ function derive(U, key, spec) {
   if (!base) throw new Error('races.js: ' + key + ' builds on unknown unit ' + spec.from);
   const d = clone(Object.assign({}, base, { kits: null }));
   delete d.kits;
+  if (base.size) { d.r = base.r / base.size; delete d.size; } delete d.shield; // the Cathedral colossus' double size and own veil are his alone (GEP 2026-12-25)
   const SKIP = { from: 1, w: 1, hp: 1, armor: 1, speed: 1, cost: 1, role: 1 };
   for (const k in spec) if (!SKIP[k]) d[k] = spec[k];
   d.from = spec.from; d.base = spec.from; d.look = spec.look || base.look;

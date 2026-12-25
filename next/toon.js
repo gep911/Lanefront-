@@ -157,7 +157,9 @@ export class Toon {
       a[k + 4] = p[j + N.r0] + (p[j + N.r1] - p[j + N.r0]) * t; a[k + 5] = p[j + N.g0] + (p[j + N.g1] - p[j + N.g0]) * t; a[k + 6] = p[j + N.b0] + (p[j + N.b1] - p[j + N.b0]) * t; a[k + 7] = p[j + N.a];
       let rot = p[j + N.rot], asp = p[j + N.asp] * cl.asp;
       if (p[j + N.dir]) { // turned to where it points as the camera sees it, and foreshortened
-        const x = p[j + 3], y = p[j + 4], z = p[j + 5], L = Math.hypot(x, y, z) || 1, sx = e[0] * x + e[4] * y + e[8] * z, sy = e[1] * x + e[5] * y + e[9] * z;
+        // (what flies toward the eye or away from it also slides out from or in to the middle of the picture: k)
+        const x = p[j + 3], y = p[j + 4], z = p[j + 5], L = Math.hypot(x, y, z) || 1, X = p[j], Y = p[j + 1], Z = p[j + 2], k = (e[2] * x + e[6] * y + e[10] * z) / Math.max(5, -(e[2] * X + e[6] * Y + e[10] * Z + e[14]));
+        const sx = e[0] * x + e[4] * y + e[8] * z + (e[0] * X + e[4] * Y + e[8] * Z + e[12]) * k, sy = e[1] * x + e[5] * y + e[9] * z + (e[1] * X + e[5] * Y + e[9] * Z + e[13]) * k;
         rot += Math.atan2(sy, sx); asp *= Math.max(0.35, Math.hypot(sx, sy) / L);
       }
       const h = p[j + N.hold], q = t <= h ? 0 : (t - h) / (1 - h);

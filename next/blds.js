@@ -16,6 +16,7 @@ import * as THREE from 'three/webgpu';
 import { rigMaterial, warmUp } from './rig.js';
 import { atlasPage, atlasPages } from './atlas.js';
 import { bytes, unpack } from './unpack.js';
+import { dressOf } from './dress-table.js';
 
 export const BLD = { ready: false, failed: false, models: new Map(), mat: null, matSmooth: null, matLeaf: null, onReady: [], index: new Map(), packs: new Map(), url: null };
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
@@ -87,8 +88,9 @@ const NAVY_HALL = { harborguild: 'wharf', admiralty: 'sloopyard', navaloffice: '
 export const STAND_IN = Object.assign({ warcouncil: 'drumhall', staffcollege: 'cabinet', generalstaff: 'intoffice', jointcommand: 'defcommand', warconclave: 'sermon' }, NAVY_HALL);
 export function bldModel(race, own, base, age) {
   if (!BLD.ready) return null;
+  const r = race || 'hum', D = own && dressOf(r, own, age);
+  if (D && D.use) { const m = byKey(D.use); if (m) return m; if (m === undefined) return null; } // (a building that stands in a model of its own choosing: dress-table.js)
   own = STAND_IN[own] || own;
-  const r = race || 'hum';
   if (age === 1) { // a TRELLIS model of its own (the Dwarves' buildings, four Elf halls: a1:dwf:axehall), else the free models'
     const t = byKey('a1:' + r + ':' + (own || 'hq')); if (t) return t;
     return BLD.models.get(r + ':' + (own || 'hq')) || (base && base !== own ? BLD.models.get(r + ':' + base) : null) || byKey('a1:all:' + own) || null; // (all: the moat, the stakes ...)
@@ -100,9 +102,11 @@ export function bldModel(race, own, base, age) {
   }
   return null;
 }
+// a prop (dress.js): undefined while its pack is on its way, null where there is none
+export const propModel = (name) => byKey('prop:' + name);
 // the mesh: int16 positions, then (if stored) int8 normals and uint16 uvs, rgba8 colours (sRGB, alpha = flags), indices.
 // A recolour (like) shares its model's positions and indices and brings only its own colours (and a squash, sy).
-function decode(mdl) {
+export function decode(mdl) {
   if (mdl.raw) return mdl.raw;
   const u8 = bytes(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), what = dv.getUint32(12, true), Q = mdl.posQ;
   let o = 16;
@@ -119,7 +123,8 @@ function decode(mdl) {
 function colours(u8, o, nv) { const vc = new Float32Array(nv * 4); for (let i = 0; i < nv; i++, o += 4) { for (let c = 0; c < 3; c++) vc[i * 4 + c] = lin[u8[o + c]]; vc[i * 4 + 3] = u8[o + 3]; } return vc; }
 // extra: more triangles to add (a Kit geometry: position, vcol, rig; non-indexed), e.g. the archer that turns on a tower
 // opt (not cached): a house in the world: part 'b' (the body) or 'r' (the roof) of a model baked with a roof split, and
-// scale [x, y, z] (stretched to the house's footprint; normals follow); a dock: at [x, y, z] (moved there), turn (half round)
+// scale [x, y, z] (stretched to the house's footprint; normals follow); a dock: at [x, y, z] (moved there), turn (half round);
+// rot: turned by so many degrees; tint [r, g, b]: its colours times that (dress-table.js)
 export function bldGeometry(mdl, extra = null, opt = null) {
   if (mdl.geo && !extra && !opt) return mdl.geo;
   const base = mdl.d.like ? BLD.models.get(mdl.d.like) : mdl, r = decode(base), sy = mdl.d.sy || 1;
@@ -131,6 +136,11 @@ export function bldGeometry(mdl, extra = null, opt = null) {
   }
   const at = (opt && opt.at) || null; // (a shore building stands up on its quay's deck)
   if (opt && opt.turn) { const half = (v, i) => i % 3 === 1 ? v : -v; pos = Float32Array.from(pos, half); nor = Float32Array.from(nor, half); }
+  if (opt && opt.rot) {
+    const c = Math.cos(opt.rot * Math.PI / 180), n = Math.sin(opt.rot * Math.PI / 180), rotate = (A) => { const o = new Float32Array(A.length); for (let i = 0; i < A.length; i += 3) { o[i] = A[i] * c + A[i + 2] * n; o[i + 1] = A[i + 1]; o[i + 2] = A[i + 2] * c - A[i] * n; } return o; };
+    pos = rotate(pos); nor = rotate(nor);
+  }
+  if (opt && opt.tint) vc = Float32Array.from(vc, (v, i) => i % 4 < 3 ? v * opt.tint[i % 4] : v);
   if (at) pos = Float32Array.from(pos, (v, i) => v + at[i % 3]);
   if (opt && opt.part && mdl.d.split != null) idx = opt.part === 'r' ? idx.slice(mdl.d.split) : idx.slice(0, mdl.d.split);
   let rig = new Float32Array(nv * 4); // every vertex still (no moving parts); trees sway (M.SWAY 8, more the higher up)

@@ -800,8 +800,9 @@ function recolor(k, pairs) {
 export function unitBob(def) { if (!def) return 0.35; if (def.fly || def.escort || def.sea) return 0; if (def.cls === 'cav') return 0.7; if (def.cls === 'arm' || def.cls === 'veh') return 0; return 0.35; }
 Object.assign(R, SHIPS); // ships and submarines (naval.js)
 export const UNIT_RECIPES = R;
-// the sim's def.scale grows a person or a rider; armour and walkers are built to their size already
-export function unitScale(def) { return def && def.cls !== 'arm' ? (def.scale || 1) : 1; }
+// the sim's def.scale grows a person or a rider; armour and walkers are built to their size already. def.size: a unit that stands
+// bigger than its model was built (the Cathedral colossus, twice)
+export function unitScale(def) { return def ? (def.cls !== 'arm' ? def.scale || 1 : 1) * (def.size || 1) : 1; }
 // an Elf Thorn-weaver's roots round a held unit's feet: thorny vines in a ring (drawn while u.rootT runs)
 export function rootsGeometry() {
   const k = new Kit(hash('roots'));

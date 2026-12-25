@@ -6,10 +6,16 @@
 // texels painted in the team colour (flag 8). Each model is scaled to the length of the game's own low-poly hull for that ship,
 // so a ship keeps its size on the map. A pack is fetched the first time a ship of its Age shows; until it has loaded, or for a
 // ship and race it has no model for, the view keeps the low-poly ship (naval.js).
+// Humanity's ships of Age 5 are built from code instead (tools/next-ships/hum_a5.py): armored steel with moving parts (d.parts,
+// d.part) and the points their shots leave from (d.muz: per weapon of the sim's unit the points that take turns, in the model's
+// metres, a 4th number the way a fixed gun faces in degrees, 90 to starboard; those of a turret turn with it).
 import * as THREE from 'three/webgpu';
 import { rigMaterial, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
 import { bytes, unpack } from './unpack.js';
+
+// models that lie stern first in their pack (guns, torpedo tubes and bridges pointing aft): turned round as they load
+const TURNED = new Set(['elf:psalterfrigate', 'elf:cmdcruiser', 'elf:arsenalship', 'elf:basilicacarrier', 'dwf:basilicacarrier', 'elf:bombketch', 'elf:catbarge', 'orc:huntersub']);
 
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 const packs = new Map(); // age -> { state: 'loading' | 'ready' | 'failed', models: Map(race:key -> model), mat }
@@ -46,16 +52,16 @@ export function shipModel(age, race, key) {
 }
 
 // the mesh, scaled to `len` (the low-poly hull's length): int16 positions, int8 normals, uint16 uvs, rgba8 colours (alpha =
-// flags), indices. Every vertex still (rig code 0). at: moved there (a ship moored at its yard's pier)
+// flags), indices. Every vertex still (rig code 0), but for a model with moving parts. at: moved there (a ship moored at its yard's pier)
 export function shipGeometry(mdl, len, at = null) {
   const k = Math.round(len * 100) / 100 + (at ? '@' + at : '');
   if (mdl.geo.has(k)) return mdl.geo.get(k);
   const u8 = bytes(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
-  const sc = len / Math.max(1e-3, mdl.d.size[0]);
+  const sc = len / Math.max(1e-3, mdl.d.size[0]), way = TURNED.has(mdl.key) ? [-1, 1, -1] : [1, 1, 1];
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), vc = new Float32Array(nv * 4);
-  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q * sc + (at ? at[c] : 0); o += 6; }
-  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) nor[i * 3 + c] = dv.getInt8(o + c) / 127; o += 3; }
+  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q * sc * way[c] + (at ? at[c] : 0); o += 6; }
+  for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) nor[i * 3 + c] = dv.getInt8(o + c) / 127 * way[c]; o += 3; }
   for (let i = 0; i < nv; i++) { uvs[i * 2] = dv.getUint16(o, true) / 65535; uvs[i * 2 + 1] = dv.getUint16(o + 2, true) / 65535; o += 4; }
   for (let i = 0; i < nv; i++, o += 4) { for (let c = 0; c < 3; c++) vc[i * 4 + c] = lin[u8[o + c]]; vc[i * 4 + 3] = u8[o + 3]; }
   const idx = big ? new Uint32Array(ni) : new Uint16Array(ni);
@@ -65,7 +71,12 @@ export function shipGeometry(mdl, len, at = null) {
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   g.setAttribute('vcol', new THREE.BufferAttribute(vc, 4));
-  g.setAttribute('rig', new THREE.BufferAttribute(new Float32Array(nv * 4), 4));
+  const rig = new Float32Array(nv * 4);
+  if (mdl.d.parts) { // a ship built from code: each vertex's moving part (its pivot and rig code: turret, barrel, flag, spinning halo)
+    const part = bytes(mdl.d.part);
+    for (let i = 0; i < nv; i++) { const p = mdl.d.parts[part[i]]; if (p[3]) { for (let c = 0; c < 3; c++) rig[i * 4 + c] = p[c] * sc + (at ? at[c] : 0); rig[i * 4 + 3] = p[3]; } }
+  }
+  g.setAttribute('rig', new THREE.BufferAttribute(rig, 4));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeBoundingBox();
   g.userData = { attrs: ['position', 'normal', 'uv', 'vcol', 'rig'], top: g.boundingBox.max.y, tris: ni / 3 };

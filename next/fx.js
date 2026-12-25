@@ -16,7 +16,7 @@ export { RAMP };
 const rnd = (a, b) => a + Math.random() * (b - a);
 // (colours are linear; smoke's is that of its lit side)
 const FIRE = [col('#ffd27a'), col('#ff7a2a')], SMOKE = [col('#8d8780'), col('#b5aea5')], SOOT = [[0.055, 0.05, 0.047], [0.17, 0.16, 0.15]], DUST = [col('#a8946f'), col('#c4b593')], FOAM = [[0.74, 0.83, 0.88], [0.62, 0.74, 0.8]];
-const GUNSMOKE = [[0.86, 0.84, 0.8], [0.74, 0.72, 0.7]], DIRT = [[0.15, 0.1, 0.062], [0.3, 0.235, 0.16]]; // (black powder's white smoke; earth thrown up)
+const SHELLSMOKE = [col('#d6d4d0'), col('#bdbdbb')], GUNSMOKE = [[0.86, 0.84, 0.8], [0.74, 0.72, 0.7]], DIRT = [[0.15, 0.1, 0.062], [0.3, 0.235, 0.16]]; // (black powder's white smoke; earth thrown up)
 const sc3 = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 // how each kind of blast looks: which drawn explosions, on which ramp of fire colours and how much hotter or cooler, its smoke
 // (fresh, thinned), the flash's core, the light it throws, how much dirt and how much fire
@@ -216,6 +216,14 @@ export function createFx(scene, mat, opt = {}) {
       if (Math.random() > Math.max(0.5, K)) return;
       puff(x, y, z, vx + rnd(-1.5, 1.5), vy + rnd(-1.5, 1.5), vz + rnd(-1.5, 1.5), rnd(0.9, 1.5) * last, 2.4 * sz, 6.5 * sz, 0.8, c || SMOKE[0], c || SMOKE[1], { heat: [0.62, 0.62 - 2 * last], ramp, drag: 1.2, hold: 0.25, shade: 0.55 });
     },
+    // one stretch of the smoke an artillery shell leaves along its arc (view.js shellTrail): a thin streak, len long, lying along
+    // (ux, uy, uz), that hangs in the air, swells a little and breaks up. Never thinned out by chance (that would
+    // tear holes in the line): the view lays fewer, longer ones instead (thin)
+    streak(x, y, z, ux, uy, uz, len, sz = 1) {
+      const s0 = rnd(1.7, 2.4) * sz, c = SHELLSMOKE, q = 0.6; // (turned over and mirrored by chance: the same lump again and again looks like a rope)
+      up.add({ sheet: Math.random() < 0.4 ? 'smoke' : 'puff', fps: 0, along: true, x: x + rnd(-0.3, 0.3) * sz, y: y + rnd(-0.3, 0.3) * sz, z: z + rnd(-0.3, 0.3) * sz, vx: ux * 6 + rnd(-q, q), vy: uy * 6 + rnd(-q, q), vz: uz * 6 + rnd(-q, q), life: rnd(0.7, 1.25), s0, s1: rnd(4.2, 6.2) * sz, asp: len * rnd(1.6, 2) / s0 * (Math.random() < 0.5 ? -1 : 1), rot: Math.random() < 0.5 ? Math.PI : 0, a: 0.85, c0: c[0], c1: c[1], cut: [0.26, 1.05], hold: 0.12, wind: 0.8, shade: 0.76, pull: 0 });
+    },
+    get thin() { return Math.max(0.5, K) * (up.n > up.cap * 0.55 ? 0.5 : 1); }, // the share of streaks to lay: fewer on the lower levels, and with the air full of smoke already
     stretchLast(k) { if (glow.last != null) glow.str[glow.last] = Math.max(1.01, k); },
     // one glow of its own (the Vesper cannon's charge, bolts and bursts, view.js): o = { x, y, z, vx, vy, vz, life, s0, s1, a0,
     // a1, c0, c1 (linear rgb), drag, grav, gy, str, spin, delay }; thin: thinned out on the lower levels like the rest

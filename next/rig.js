@@ -5,8 +5,9 @@
 // lift, tumble, aside). The vertex shader moves the model's parts (legs, arms, turret, rotors, banners, swaying leaves)
 // from those numbers, so hundreds of soldiers cost the CPU one small buffer upload a frame and the GPU a handful of draws.
 import { AIR, windAt } from './air.js';
+import { WALKER } from './gait.js';
 import * as THREE from 'three/webgpu';
-import { frontFacing, dFdx, dFdy, log2, sqrt, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, mx_noise_float, normalize, cross, cameraPosition, positionView, normalView } from 'three/tsl';
+import { frontFacing, dFdx, dFdy, log2, sqrt, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, acos, atan, mx_noise_float, normalize, cross, cameraPosition, positionView, normalView } from 'three/tsl';
 
 // ---------------------------------------------------------------- fog of war (shared by every material)
 // A small greyscale map of what this side sees (1 seen, 0 not), sampled by world x/z. fogXf maps world x/z to its uv.
@@ -40,6 +41,30 @@ const reliefNormal = Fn(([tex, lo, hi]) => {
 const rotY = (v, a) => vec3(v.x.mul(cos(a)).add(v.z.mul(sin(a))), v.y, v.z.mul(cos(a)).sub(v.x.mul(sin(a))));
 const rotZ = (v, a) => vec3(v.x.mul(cos(a)).sub(v.y.mul(sin(a))), v.x.mul(sin(a)).add(v.y.mul(cos(a))), v.z);
 const rotX = (v, a) => vec3(v.x, v.y.mul(cos(a)).sub(v.z.mul(sin(a))), v.y.mul(sin(a)).add(v.z.mul(cos(a))));
+
+// one leg of a big walking machine over its loop (gait.js WALKER). q: the vertex from the hip; piv: hip x, hip height, how far the toes
+// reach past the ankle; kn: knee x, knee height, ankle x, how much of the vertex is below the knee; a: the leg's own phase (rad); fwd: 1
+// for a knee that bends forward, -1 for a hock. The foot's place comes first and hip and knee follow it: on the ground it goes
+// back exactly as fast as the hull goes forward. Returns the vertex from the hip, and in w how far it turned
+const walkerLeg = Fn(([q, y, piv, kn, a, mv, fwd]) => {
+  const W = WALKER, h = piv.y, toe = piv.z, heel = toe.mul(0.5), ay = h.mul(W.ankle), L = h.mul(W.F + W.B);
+  const ph = fract(a.div(Math.PI * 2)), u = ph.div(W.s), t = clamp(ph.sub(W.s).div(1 - W.s), 0, 1), t2 = t.mul(t), t3 = t2.mul(t), air = ph.greaterThan(W.s);
+  // where the flat foot's ankle would be, and the foot's pitch about heel (-) or toes (+)
+  const m = (W.F + W.B) / W.s * (1 - W.s) * -0.6, ease = t2.mul(3).sub(t3.mul(2));
+  const x0 = air.select(h.mul(ease.mul(W.F + W.B).sub(W.B).add(t3.mul(2).sub(t2.mul(3)).add(t).mul(m))), h.mul(W.F).sub(L.mul(u)));
+  const k = air.select(mix(float(W.toe), float(-W.heel), ease), smoothstep(0.55, 1, u).mul(W.toe).sub(float(1).sub(smoothstep(0, 0.16, u)).mul(W.heel)));
+  const ck = cos(k), sk = sin(k), r = k.greaterThan(0).select(toe, heel.negate());
+  const T = vec2(x0.add(r).sub(r.mul(ck)).add(ay.mul(sk)), r.mul(sk).add(ay.mul(ck)).add(t2.mul(float(1).sub(t).pow(2)).mul(16 * W.lift).mul(h)));
+  const down = h.mul(cos(a.div(Math.PI * 2).sub(0.04).mul(Math.PI * 4)).mul(W.dip[1]).add(W.dip[0])); // (the hull's own dip: gait.js walkerDip)
+  const G = vec2(T.x, T.y.sub(h).add(down)); // from the hip
+  const K = vec2(kn.x.sub(piv.x), kn.y.sub(h)), N = vec2(kn.z.sub(kn.x), ay.sub(kn.y)), l1 = K.length(), l2 = N.length(), d = min(G.length(), l1.add(l2).mul(0.9995));
+  const bend = acos(clamp(l1.mul(l1).add(d.mul(d)).sub(l2.mul(l2)).div(l1.mul(d).mul(2)), -1, 1)), aim = atan(G.y, G.x), th = aim.add(bend.mul(fwd));
+  const kx = cos(th).mul(l1), ky = sin(th).mul(l1), dir = G.div(max(G.length(), 0.001)).mul(d);
+  const hip = th.sub(atan(K.y, K.x)).mul(mv), shin = atan(dir.y.sub(ky), dir.x.sub(kx)).sub(atan(N.y, N.x)).mul(mv), foot = k.negate().mul(mv);
+  const K3 = vec3(K, 0), N3 = vec3(N, 0), kn1 = rotZ(K3, hip), an1 = kn1.add(rotZ(N3, shin)), isFoot = smoothstep(ay.mul(0.75), ay.mul(1.45), y).oneMinus();
+  const p1 = mix(rotZ(q, hip), kn1.add(rotZ(q.sub(K3), shin)), kn.w), p2 = an1.add(rotZ(q.sub(K3).sub(N3), foot));
+  return vec4(mix(p1, p2, isFoot), mix(mix(hip, shin, kn.w), foot, isFoot));
+});
 
 // o.bob: how high a walker bobs per step (infantry, horses); o.fog: false for things drawn over the fog (none yet)
 // o.map: a texture atlas (models from blds.js: colour = vcol x texture; vertex flag 8 = the texture's cloth takes the team
@@ -130,17 +155,16 @@ export function rigMaterial(o = {}) {
           q.x.mulAssign(f); q.y.mulAssign(f.mul(0.4).add(0.6)); q.z.mulAssign(f.mul(0.4).add(0.6));
         });
       });
-    if (o.legs) chain.Else(() => { // walker legs: swing at the hip (pivot), bend at the knee (rig2.xyz), weight rig2.w
+    if (o.legs) chain.Else(() => { // walker legs: hip (pivot), knee and ankle (rig2, see machines.js geometry())
       // sub: leg (0-3: odd legs half a stride behind) + 4 x style (0 legs under the body swinging fore and aft, knees bending
       // back; 1 spider legs out to the sides sweeping round the hip and lifting; 2 as 0 with knees bending forward; 3 wings)
       const li = mod(sub, 4), st = floor(sub.div(4).add(0.01)), a = phase.add(mod(li, 2).mul(Math.PI));
-      If(st.lessThan(0.5).or(st.greaterThan(1.5)), () => {
-        const th = sin(a).mul(0.36).mul(mv), be = max(cos(a), 0).mul(0.75).mul(mv).mul(st.greaterThan(1.5).select(-1, 1));
-        const kq = rg2.xyz.sub(piv), w = rg2.w;
-        const thigh = rotZ(q, th), shin = rotZ(kq, th).add(rotZ(q.sub(kq), th.sub(be)));
-        q.assign(mix(thigh, shin, w)); if (o.normals) nq.assign(rotZ(nq, th.sub(be.mul(w))));
-      }).ElseIf(st.lessThan(1.5), () => {
-        const sg = sign(piv.z), yw = sin(a).mul(0.32).mul(mv).mul(sg), lf = max(cos(a), 0).mul(0.3).mul(mv).mul(sg).negate();
+      If(st.lessThan(0.5).or(st.greaterThan(1.5).and(st.lessThan(2.5))), () => {
+        const v = walkerLeg(q, positionGeometry.y, piv, rg2, a, mv, st.greaterThan(1.5).select(float(-1), float(1))).toVar();
+        q.assign(v.xyz); if (o.normals) nq.assign(rotZ(nq, v.w));
+      }).ElseIf(st.lessThan(1.5), () => { // (on the ground half the loop, sweeping back evenly)
+        const sg = sign(piv.z), u = fract(a.div(Math.PI * 2)).mul(2), w = u.sub(1), sw = u.lessThan(1).select(float(0.5).sub(u), smoothstep(0, 1, w).sub(0.5)).mul(2);
+        const yw = sw.mul(WALKER.spider).mul(mv).mul(sg), lf = sin(max(w, 0).mul(Math.PI)).mul(0.3).mul(mv).mul(sg).negate();
         q.assign(rotX(rotY(q, yw), lf)); if (o.normals) nq.assign(rotX(rotY(nq, yw), lf));
       }).Else(() => { // 3: wings beat up and down about the root (pivot) with a little sweep (machines.js runs the phase by time)
         const sg = sign(piv.z), fl = sin(a).mul(0.55).mul(mv).mul(sg), yw = cos(a).mul(0.12).mul(mv).mul(sg);

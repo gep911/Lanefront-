@@ -201,6 +201,11 @@ function tips(S, g, pl, k, mem) {
     add('air', 88, 'warn', 'Enemy aircraft: only anti-air hits them',
       aaKey ? `Rifles, guns and cannons cannot. Build ${an(name(aaKey))} (Defenses)${fKey ? ` or ${an(name(fKey))} (Units)` : ''}.` : `Nothing in Age ${age} can hit them: advance to Age 2 for anti-air.`,
       aaKey ? { build: aaKey } : { open: hq.id }, 10);
+  // enemy artillery outranges every defense: from Age 4 a building shoots its shells down (GEP 2026-12-24)
+  const ramKey = ofAge('defense', d => d.ram)[0], foeArty = seenFoes.filter(u => u.def.weapons[0] && S.shellOf(u.def.weapons[0])).reduce((a, u) => a + u.cost, 0);
+  if (ramKey && foeArty > 0.7 * B[ramKey].cost && !mine.some(b => b.def.ram))
+    add('arty', 74, 'warn', 'Enemy artillery in range of your base',
+      `It fires from farther than your defenses reach. ${An(name(ramKey))} (${num(B[ramKey].cost)}) stops many of its shells in the air.`, { build: ramKey }, 10);
   const kinds = new Set(foeStrikes.map(d => d.strike ? d.strike.kind : 'bombers'));
   for (const kind of kinds) {
     const [has, ctr, what] = kind === 'icbm' ? [mine.some(b => b.def.abm), ofAge('defense', d => d.abm)[0], 'ICBM silo']
@@ -263,6 +268,39 @@ function tips(S, g, pl, k, mem) {
   return out.filter(x => !(sn[x.id] > t)).sort((a, b) => b.pri - a.pri);
 }
 
-root.Guide = { tips, AGE_DUE, SNOOZE };
+// What my buildings offer me right now (GEP 2026-12-24: "buildings who have available options for the player, for example support
+// buildings or the HQ, will have a small ! over it to draw the attention, the guide will also tell them what buildings need
+// attention"). One entry per building of mine with a choice I can pay for: my HQ (an Age-up, perks, upgrades for a hero I have),
+// and finished support buildings (doctrines, a religion or tenet, a war doctrine or tactic, the refit to my Age, the next level).
+// Unit buildings, defenses and Material buildings are left out: they can nearly always gain a level, and a mark over the whole
+// base would say nothing. Returns [{ id, hq, name, items: ['2 perks', ...] }], the HQ first, then the oldest building first.
+function needs(S, g, pl) {
+  const P = g.players[pl], out = [];
+  if (!P || g.mode !== 'match') return out;
+  const mat = P.mat, can = c => c != null && mat >= c;
+  for (const b of g.buildings) {
+    if (!b.alive || b.cons != null || (b.pl != null ? b.pl : b.side) !== pl) continue;
+    const items = [];
+    if (b.hq) {
+      if (P.age < S.MAX_AGE && !P.research && can(S.ageUpCost(g, pl))) items.push(`Age ${P.age + 1} ready`);
+      const slots = S.perkSlots(g, pl), n = slots ? Math.min(slots, S.PERK_KEYS.filter(k => !S.canBuyPerk(g, pl, k)).length) : 0;
+      if (n) items.push(`${n} ${plural(n, 'perk')}`);
+      if (S.HERO_UP_KEYS.some(k => { const h = S.HERO_UPS[k].hero; return (S.heroOf(g, pl, h) || S.heroTraining(g, pl, h)) && !S.canHeroUp(g, pl, k); })) items.push('hero upgrades');
+    } else if (b.def.cat === 'support') {
+      const d = b.def, aging = b.up && b.up.k === 'age'; // (moving to a new Age: its doctrines wait until it is there)
+      if (d.family && !aging && can(S.specCost(b))) { const n = S.docRoom(g, b); if (n) items.push(`${n} ${plural(n, 'doctrine')}`); }
+      const f = d.faith && S.faithOffer(g, pl), w = d.war && S.warOffer(g, pl, b);
+      if (f && can(f.cost)) items.push(f.kind === 'pick' ? 'choose a religion' : `choose an Age ${f.age} tenet`);
+      if (w && can(w.cost)) items.push(w.kind === 'pick' ? 'choose a war doctrine' : `choose an Age ${w.age} tactic`);
+      const to = S.refitKey(g, b);
+      if (to && can(S.refitCost(g, b))) items.push(`Age ${S.BUILDINGS[to].age} upgrade`);
+      if (can(S.upgradeCost(b))) items.push(`level ${b.level + 1}`);
+    }
+    if (items.length) out.push({ id: b.id, hq: !!b.hq, name: b.hq ? 'Your HQ' : b.def.name, items });
+  }
+  return out.sort((a, b) => b.hq - a.hq || a.id - b.id);
+}
+
+root.Guide = { tips, needs, AGE_DUE, SNOOZE };
 if (typeof module !== 'undefined' && module.exports) module.exports = root.Guide;
 })(typeof window !== 'undefined' ? window : globalThis);

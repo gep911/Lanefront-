@@ -74,6 +74,12 @@ const ORDERS = {
     for (const id of (Array.isArray(a[0]) ? a[0] : [a[0]]).slice(0, 80)) { const e = S.setKit(s, c.pl, own(s, c.pl, int(id)), int(a[1])); if (e) err = e; else n++; }
     return n ? null : err || 'No building';
   },
+  // defensive artillery's rounds: [building ids, 'he' | 'ap'] for every listed emplacement of mine (GEP 2026-12-24)
+  shells: (s, c, a) => {
+    let err = null, n = 0;
+    for (const id of (Array.isArray(a[0]) ? a[0] : [a[0]]).slice(0, 80)) { const e = S.setShells(s, c.pl, own(s, c.pl, int(id)), str(a[1])); if (e) err = e; else n++; }
+    return n ? null : err || 'No building';
+  },
   // carriers' air wings: [ids of carrier yards or carriers of mine, 'fighter' | 'bomber' | 'heli']
   wing: (s, c, a) => {
     let err = null, n = 0;

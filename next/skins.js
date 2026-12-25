@@ -12,6 +12,7 @@ import { Fn, attribute, positionLocal, normalLocal, positionWorld, vec3, vec4, f
 import { seenAt, fogged, warmUp } from './rig.js';
 import { ANISO, toCard } from './atlas.js';
 import { bytes, pictureOf, slices, unpack } from './unpack.js';
+import { plantGaits } from './gait.js';
 
 // The packs: one per Age (assets/next/skins.json = Age 1, skins-a2.json .. skins-a5.json = Ages 2-5), each self-contained: its
 // own inverse binds, clip rows, clips, atlas and models. A model knows its pack (mat, clips, skels, fps, seats, riderSeat), so
@@ -30,10 +31,12 @@ export async function loadSkins(url, age = 1) {
     const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + url);
     const P = await unpack(res);
     if (P.age && P.age !== age) console.info('next view: ' + url + ' says Age ' + P.age + ', loaded as Age ' + age); // (the file name decides)
+    // the walks made again: feet that stay where they are put, longer steps (it may add rows)
+    const feet = await plantGaits(P, new Uint16Array(bytes(P.anim).buffer), P.seats ? new Int16Array(bytes(P.seats).buffer) : null, slices());
     const nB = P.nb || P.bones.length, W = nB * 3; // the widest rig's bones, 3 texels each
     // rows: one column, or (page) wrapped into columns of `page` rows side by side: row r at (r % page), column r / page
     const page = P.page || 0, cols = page ? Math.ceil(P.rows / page) : 1;
-    const anim = new Uint16Array(bytes(P.anim).buffer);
+    const anim = feet.u16;
     const animTex = new THREE.DataTexture(anim, W * cols, page || P.rows, THREE.RGBAFormat, THREE.HalfFloatType);
     animTex.magFilter = animTex.minFilter = THREE.NearestFilter; animTex.generateMipmaps = false; animTex.needsUpdate = true;
     const pic = pictureOf(P.atlas), blob = new Blob([pic.u8], { type: pic.type });
@@ -42,8 +45,8 @@ export async function loadSkins(url, age = 1) {
     atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
     await toCard(animTex, anim.byteLength / 1e6); await toCard(atlas, img.width * img.height * 4 * 4 / 3 / 1e6);
     const breath = slices();
-    Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W }), clips: P.clips, fps: P.fps, skels: P.skels, page, rows: P.rows,
-      seats: P.seats ? new Int16Array(bytes(P.seats).buffer) : null, riderSeat: P.riderSeat || [0, 0.6, 0] });
+    Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W }), clips: P.clips, fps: P.fps, skels: P.skels, page, rows: P.rows, anim, nb: nB, // (anim, nb: mouths.js follows a muzzle through the clips)
+      seats: feet.seats, riderSeat: P.riderSeat || [0, 0.6, 0] });
     for (const [k, d] of Object.entries(P.models)) {
       const geoOf = (b64, tris) => {
         const g = decode(bytes(b64), P.posQ), n = g.attributes.position.count;
@@ -177,29 +180,30 @@ export function seatAt(ro, pk = SKIN.packs[1]) {
 export const clipDur = (pk, name) => { const c = pk && pk.clips && pk.clips[name]; return c ? c[2] : 1; };
 // per-unit animation state: the clip it plays and when it started, cross-fading into the next one over FADE seconds
 const FADE = 0.18;
-// a walk or run plays by the distance moved, not by the clock: the clip's stride (metres per loop, measured by the bake from
-// its planted feet) at pxm sim px per metre, so a planted foot stays put on the ground at any speed. Soldiers pick the gait
-// whose own pace is nearest their speed (walk 1 m/s, two walk-jog blends at 2.1 and 3.6, jog 5.8: Age 1 infantry march at
-// about 2 m/s at 1x), with the weapon carried steady (style mv: walk_sw ...); mounts walk or gallop. A gait is kept until
-// another fits clearly better (no flicker between two).
+// a walk or run plays by the distance moved, not by the clock: the clip's stride (metres per loop, exact since gait.js made the
+// walk) at pxm sim px per metre, so a planted foot stays put on the ground at any speed. Soldiers pick the gait whose own pace
+// (clip[7], metres a second) is nearest their speed, with the weapon carried steady (style mv: walk_sw ...); mounts walk, trot
+// or gallop. A gait is kept until another fits clearly better (no flicker between two). All gaits share one phase (a.ph, loops):
+// a change of gait goes on with the same leg.
 const GAITS = ['walk', 'gait1', 'gait2', 'jog'];
-const pace = (pk, n) => { const c = pk.clips[n]; return c && c[5] ? c[5] / c[2] : 0; };
+const pace = (pk, n) => { const c = pk.clips[n]; return c && c[5] ? c[7] || c[5] / c[2] : 0; };
 function moveClip(pk, S, a, mps) {
   let list = null;
   const pre = S.pre || ''; // the dwarves' body plays its own rows of the same clips (D_walk ...)
   if (S.walk === pre + 'walk' || S.walk === pre + 'jog') list = GAITS.map(n => pre + (S.mv ? n + '_' + S.mv : n)).filter(n => pace(pk, n));
-  else if (/\.run$/.test(S.walk)) list = [S.walk.replace(/\.run$/, '.walk'), S.walk].filter(n => pace(pk, n));
+  else if (/\.run$/.test(S.walk)) list = ['.walk', '.trot', '.run'].map(n => S.walk.replace(/\.run$/, n)).filter(n => pace(pk, n));
   if (!list || list.length < 2) return S.walk;
   const v = Math.max(mps, 0.3), off = (n) => Math.abs(Math.log(v / pace(pk, n)));
   let best = list[0]; for (const n of list) if (off(n) < off(best)) best = n;
-  if (a.gait && list.includes(a.gait) && off(a.gait) < off(best) + 0.18) best = a.gait;
+  if (a.gait && list.includes(a.gait) && off(a.gait) < off(best) + 0.22) best = a.gait;
   return (a.gait = best);
 }
-// st: { moving, dead, dist (sim px moved, smoothed), spd (sim px per second, smoothed) }; pxm: sim px per metre of this model
+// st: { moving, walk (really going somewhere, not nudged by the crowd), dead, go (sim px it went forward since the last picture; backing
+// off: negative), spd (sim px per second, evened out) }; pxm: sim px per metre of this model along the way it faces
 // slot: the state's key on r ('sa' for the soldier, 'sm' for a rider's mount)
 export function animate(r, model, st, dt, clock, pxm, slot = 'sa') {
-  const pk = model.pk, C = pk.clips, S = model.style, a = r[slot] || (r[slot] = { clip: S.idle, t: Math.random() * 3, prev: null, fade: 0, atk: -1, gait: null });
-  if (slot === 'sa' && r.saAtk) { a.ac = pickBlow(pk, S, a, r.saAtk === 2); a.atk = strikeFrom(pk, a.ac); r.saAtk = false; }
+  const pk = model.pk, C = pk.clips, S = model.style, a = r[slot] || (r[slot] = { clip: S.idle, t: Math.random() * 3, prev: null, fade: 0, atk: -1, gait: null, ph: Math.random() });
+  if (slot === 'sa' && r.saAtk) { a.ac = pickBlow(pk, S, a, r.saAtk === 2); a.atk = strikeFrom(pk, a.ac, r.saAtk === 2); r.saAtk = false; }
   const AT = a.ac || S.attack; // this blow's clip (a style may have several)
   // a blow taken while standing (not striking, walking or riding) jolts the body: the library's flinch, at most once a second
   const pre = S.pre || '';
@@ -211,6 +215,8 @@ export function animate(r, model, st, dt, clock, pxm, slot = 'sa') {
   }
   const HIT = a.hc || hit1;
   a.since = (a.since != null ? a.since : 99) + dt; if (a.atk >= 0) a.since = 0;
+  // under way again: a blow already dealt, or a flinch, does not hold the legs still while the body goes on
+  if (st.walk) { if (a.atk >= 0 && a.atk > strikeFrom(pk, AT) + LEAD + 0.12) a.atk = -1; a.hit = -1; }
   let want = S.ready && a.since < 3.5 && C[S.ready] ? S.ready : S.idle; // fighting: the ready stance (an archer's bow held drawn)
   // a soldier falls one of three ways (crumpling to either side, or thrown back off the feet), picked once; a mount has its own
   if (st.dead) want = a.dc || (a.dc = pickDeath(pk, S, model, pre));
@@ -218,28 +224,33 @@ export function animate(r, model, st, dt, clock, pxm, slot = 'sa') {
   else if (a.hit >= 0 && a.hit < clipDur(pk, HIT)) want = HIT;
   else if (st.moving) want = moveClip(pk, S, a, pxm ? (st.spd || 0) / pxm : 0);
   if (a.hit >= 0) { a.hit += dt; if (a.hit > clipDur(pk, HIT) || want !== HIT) a.hit = -1; }
-  if (want !== a.clip || (a.again && want === AT)) { a.prev = clipRows(pk, a.clip, a.t); a.fade = want === AT || want === HIT ? FADE_STRIKE : FADE; a.fade0 = a.fade; a.clip = want; a.t = want === AT ? a.atk : 0; }
+  if (want !== a.clip || (a.again && want === AT)) { a.from = strides(model, C[a.clip]) ? a.clip : null; a.prev = clipRows(pk, a.clip, a.t); a.fade = want === AT || want === HIT ? FADE_STRIKE : FADE; a.fade0 = a.fade; a.clip = want; a.t = want === AT ? a.atk : 0; }
   a.again = false;
   if (a.atk >= 0) { a.atk += dt; if (a.atk > clipDur(pk, AT) + 0.05) a.atk = -1; }
-  const c = C[want], stride = !model.fly && c && c[5]; // (a flyer's wing beats keep the clock, whatever its air speed)
+  const c = C[want], stride = strides(model, c);
   if (want === AT) a.t = Math.max(0, a.atk); // a new blow mid-swing starts the swing again
   else if (want === HIT) a.t = Math.max(0, a.hit);
-  else if (stride && S.cap && st.spd != null && pxm) a.t += dt * Math.min(st.spd / (pxm * stride), S.cap) * c[2]; // a heavy beast's steps: in pace, but at most S.cap loops a second (faster, its feet slide)
-  else if (stride && st.dist != null && pxm) a.t = st.dist / (pxm * stride) * c[2]; // feet keep pace with the ground
+  else if (stride && st.go != null && pxm) { a.per = pxm * stride; a.ph = (a.ph + st.go / a.per + 1) % 1; a.t = a.ph * c[2]; } // feet keep pace with the ground (per: sim px a loop)
   else a.t += dt;
   const cur = clipRows(pk, a.clip, a.t);
-  if (a.fade > 0) { a.fade = Math.max(0, a.fade - dt); const k = a.fade / (a.fade0 || FADE); return [cur[0], a.prev[0], k]; }
+  if (a.fade > 0) {
+    if (a.from && stride) a.prev = clipRows(pk, a.from, a.ph * C[a.from][2]); // (one gait into another: both go on stepping)
+    a.fade = Math.max(0, a.fade - dt); const k = a.fade / (a.fade0 || FADE); return [cur[0], a.prev[0], k];
+  }
   return cur;
 }
+// the metres a loop of clip c covers, for one that walks (a flyer's wing beats keep the clock, whatever its air speed)
+const strides = (model, c) => !model.fly && c && c[5] || 0;
 // the sim deals a blow on the beat it sends the swing (and looses a shot when it sends the fire), so the clip starts just
 // before its own impact (the bake's clip[6]: the weapon hand at its fastest): the blade lands as the target flinches
-const LEAD = 0.1, FADE_STRIKE = 0.06;
+// (a shot: hardly before it, as its flash stands at the muzzle of the aimed gun: mouths.js)
+const LEAD = 0.1, SHOT_LEAD = 0.03, FADE_STRIKE = 0.06;
 function pickDeath(pk, S, model, pre) {
   const d = S.death || 'death'; if (model.key.startsWith('mnt_') || model.beast) return d;
   const r = Math.random(), d2 = pre + 'death2', d3 = pre + 'death3';
   return r < 0.35 && pk.clips[d2] ? d2 : r < 0.68 && pk.clips[d3] ? d3 : d;
 }
-function strikeFrom(pk, n) { const c = n && pk && pk.clips && pk.clips[n]; return c && c[6] ? Math.max(0, c[6] - LEAD) : 0; }
+function strikeFrom(pk, n, shot) { const c = n && pk && pk.clips && pk.clips[n]; return c && c[6] ? Math.max(0, c[6] - (shot ? SHOT_LEAD : LEAD)) : 0; }
 // a style's blows (attack, then alt): each strike picks one at random, never the same twice running when there is a choice,
 // so a melee line does not swing in step
 // (a shot: the style's shot clip where it has one, a dragoon's pistol fired from the saddle)
@@ -249,8 +260,11 @@ function pickBlow(pk, S, a, shot = false) {
   let i = Math.floor(Math.random() * list.length); if (list[i] === a.ac) i = (i + 1) % list.length;
   return list[i];
 }
-export function startAttack(r, shot = false) {
+// (clip, wi: a giant's weapon with an arm of its own is fired with that arm's clip, and his first weapon's breaks into the next one's)
+export function startAttack(r, shot = false, clip = null, wi = 0) {
   const a = r.sa; if (!a) { r.saAtk = shot ? 2 : 1; return; }
   const sk = r.skin, pk = sk && sk.pk, S = sk && sk.style, o = strikeFrom(pk, a.ac || (S && S.attack));
-  if (a.atk < 0 || a.atk > o + 0.35) { a.again = a.atk >= 0; a.ac = pickBlow(pk, S, a, shot); a.atk = strikeFrom(pk, a.ac); }
+  if (a.atk < 0 || a.atk > o + 0.35 || (clip && clip !== a.ac && wi < a.wi)) { a.again = a.atk >= 0; a.ac = clip || pickBlow(pk, S, a, shot); a.atk = strikeFrom(pk, a.ac, shot); a.wi = wi; }
 }
+// the beat of a clip: when its blow lands or its shot goes off (s)
+export const beatOf = (pk, name) => { const c = pk && pk.clips && pk.clips[name]; return (c && c[6]) || 0; };

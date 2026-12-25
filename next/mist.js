@@ -145,6 +145,8 @@ export function createLowFog(S) {
     // someone on the ground at (x, z), r wide, at this speed: whoever stands still only thins it round them; act: 1 as they strike
     // or fire, 0 a third of a second later
     unit(x, z, r, speed, dt, act = 0) { if (F && dt > 0) part(x, z, 5 + r + 2 * act, 0.4 + 0.72 * Math.min(1, speed / 14 + 0.6 * act), Math.min(1, dt * 9)); },
+    // a building's plot, r wide: half the fog, for as long as it stands (what stands round it would be lost in it)
+    plot(x, z, r, dt) { if (F && dt > 0) part(x, z, r, 0.66, Math.min(1, dt * 9)); },
     // one shove, r wide: a muzzle's breath, a blow, a shot striking (v: 0.4 thins it for a moment .. 1 clears it)
     shove(x, z, r, v) { if (F) part(x, z, r, v, 0.85); },
     // along the way of a shot or a beam, from h0 to h1 over the ground: only where that runs through the fog

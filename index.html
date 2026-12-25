@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build 45218c8, 2026-12-24. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build f94ebcc, 2026-12-25. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -67,21 +67,30 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 /* ---------- top bar ---------- */
 #topbar{position:fixed;top:0;left:0;right:0;z-index:4;display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:8px max(12px,env(safe-area-inset-right)) 18px max(12px,env(safe-area-inset-left));
   background:linear-gradient(rgba(6,8,7,.94),rgba(6,8,7,.72) 60%,rgba(6,8,7,0));pointer-events:none}
-#topbar > *{pointer-events:auto}
+.brand,#hudP > *,#hudE > *,#topbtns,.perkchip{pointer-events:auto} /* (the space between them belongs to the map) */
+/* Its rows: the brand with my side, then the enemy with the buttons. ui.js topFit picks one, two or three rows; what is written in the
+   bar never does, or a number growing by a pixel moves the bar and every panel under it (GEP 2026-12-25). "fit" is on only while it measures. */
+.trow{display:flex;gap:16px;align-items:center;flex:1 0 100%}
+#topbar.rows1{flex-wrap:nowrap}#topbar.rows1 .trow{flex:none}#topbar.rows1 .trow + .trow{flex:1 0 0}
+#topbar.rows3 .trow + .trow{flex-wrap:wrap}#topbar.rows3 .foe{flex:1 0 100%}
+#topbar.fit,#topbar.fit .trow,#topbar.fit .res,#topbar.fit .perkchips,#topbar.fit #topbtns{flex-wrap:nowrap}
+#topbar.fit .trow,#topbar.fit .trow > *,#topbar.fit .res > *{flex:none}
 .brand{font:700 18px/1 var(--f-head);letter-spacing:.04em;white-space:nowrap;background:linear-gradient(180deg,#f2deaa 0%,#c9a35a 50%,#6e5326 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 0 #000)}
-.res{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.stat{display:flex;flex-direction:column;gap:0;line-height:1.05}
+.res{display:flex;gap:14px;align-items:center;flex-wrap:wrap;flex:1 1 0}
+.stat{display:flex;flex-direction:column;gap:0;line-height:1.05;white-space:nowrap}
+.stat.mat{min-width:124px}.stat.pow{min-width:82px} /* (room for the usual numbers: what stands beside them stays put) */
 .stat .k{font:11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
-.stat b{font:700 19px var(--f-cond);color:var(--amber);letter-spacing:.02em}
+.stat b{font:700 19px var(--f-cond);font-variant-numeric:tabular-nums;color:var(--amber);letter-spacing:.02em}
 .stat b small{font-size:13px;color:var(--dim);font-weight:500;margin-left:4px}
 .stat b.warn{color:#ff8a6a}
-.agechip{font:700 13px var(--f-head);letter-spacing:.1em;color:#1b1407;background:linear-gradient(180deg,#e8c06a,#a8823e);padding:4px 10px;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%)}
+.agechip{flex:none;white-space:nowrap;font:700 13px var(--f-head);letter-spacing:.1em;color:#1b1407;background:linear-gradient(180deg,#e8c06a,#a8823e);padding:4px 10px;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%)}
 .bar{width:150px;height:9px;background:#000;border:1px solid var(--line2);overflow:hidden}
 .bar i{display:block;height:100%;transition:width .25s}
 .foe{display:flex;gap:10px;align-items:center;padding-left:14px;border-left:1px solid var(--line)}
 .foe .k{font:11px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
-.perkchips{display:flex;gap:4px;flex-wrap:wrap}
-.perkchip{font:11px var(--f-mono);letter-spacing:.06em;color:var(--term);border:1px solid var(--line2);padding:1px 6px;background:rgba(0,0,0,.4)}
+.perkchips{display:flex;gap:4px;flex-wrap:wrap;flex:1 1 0;min-width:min(100%,300px)} /* (they wrap beside the numbers, never push them onto another row) */
+#hudP .perkchips{pointer-events:none}
+.perkchip{white-space:nowrap;font:11px var(--f-mono);letter-spacing:.06em;color:var(--term);border:1px solid var(--line2);padding:1px 6px;background:rgba(0,0,0,.4)}
 #topbtns{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 #topbtns button,#topbtns select{padding:4px 9px;font-size:12px}
 #topbtns .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
@@ -107,6 +116,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .mi.age{border-color:#b9782a;box-shadow:inset 3px 0 0 #ffb04a}
 .mi.age .c{color:#ffb04a}
 .tag.old{color:#ffb04a;border-color:#b9782a}
+.lvs{letter-spacing:1px;white-space:nowrap}.lvs.t0{color:#d98a4a}.lvs.t1{color:#d3dbe5}.lvs.t2{color:#ffd23e}.lvs.t3{color:#7fdcff}
 .mi.max .c{color:var(--ok)}
 .mi.work{cursor:default;border-color:#8a7a3a;box-shadow:inset 3px 0 0 #ffd35c}.mi.work.age{border-color:#b9782a;box-shadow:inset 3px 0 0 #ffb04a} /* a level or Age refit under way */
 .mi .wbar{display:block;height:5px;margin:5px 0 1px;background:rgba(0,0,0,.55);border:1px solid #4a4430}.mi .wbar i{display:block;height:100%;background:linear-gradient(90deg,#d9a52e,#ffd35c)}
@@ -134,6 +144,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .brk b{color:var(--amber)}
 /* loadouts: a three-way toggle per spawner (as is, or one of two paid kits); hovering a choice shows what it does */
 .kits{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.kits.two{grid-template-columns:1fr 1fr}
 .kit{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:3px;min-height:48px;padding:5px 7px;text-align:left;text-transform:none;letter-spacing:.01em;clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px)}
 .kit b{font:600 13.5px/1.1 var(--f-cond);letter-spacing:.04em;text-transform:uppercase;color:#e6e0c8}
 .kit span{font:12px var(--f-mono);color:var(--amber);letter-spacing:.02em}
@@ -290,6 +301,14 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 #guide .gd-row:hover{color:var(--amber);background:rgba(224,176,82,.06)}
 #guide .gd-row i{width:7px;height:7px;flex:none;background:var(--gc);transform:rotate(45deg)}
 #guide .gd-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#guide .gd-need{border-top:1px solid #3a463c;padding:4px 0 5px;background:rgba(255,225,74,.045)}
+#guide .gd-nh{display:flex;gap:7px;align-items:baseline;padding:0 10px 1px 11px;font:11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+#guide .gd-nh i{font:800 14px/1 var(--f-cond);font-style:normal;color:#ffe14a}
+#guide .gd-need button{display:flex;gap:8px;align-items:baseline;width:100%;padding:2px 10px 2px 12px;border:0;background:transparent;clip-path:none;text-align:left;text-transform:none;letter-spacing:.02em;font:500 14px/1.25 var(--f-cond);color:#aeab96}
+#guide .gd-need button b{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#e6e0c8}
+#guide .gd-need button span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#guide .gd-need button:hover,#guide .gd-need button:hover b{color:var(--amber)}
+#guide .gd-need .gd-more{color:var(--dim)}
 #guide .gd-w{--gc:#ff7a5a}#guide .gd-t{--gc:var(--amber)}#guide .gd-g{--gc:#8fe08f}
 #guide .gd-w b{color:#ffc4b0}
 #guide.ping{animation:gdPing 1.4s ease-out}
@@ -395,7 +414,7 @@ ul.help li::marker{color:var(--brass)}
 #ageups .ar.none b,#ageups .ar.none .an{color:var(--dim)}
 @media (max-width:900px){#ageups{width:236px}#ageups .ar{column-gap:5px;grid-template-columns:18px minmax(0,1fr) auto 66px}}
 /* the test room (ui.js trRender): a small panel under the top bar, on the left */
-#testroom{position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
+#testroom{position:fixed;left:max(12px,env(safe-area-inset-left));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
 #testroom .hp-head{padding:3px 8px;font-size:11px;letter-spacing:.14em}
 #testroom .trb{display:flex;flex-direction:column;gap:5px;padding:6px 8px 7px}
 #testroom button{text-align:left;display:flex;align-items:center;gap:6px}
@@ -404,7 +423,7 @@ ul.help li::marker{color:var(--brass)}
 #testroom button.on{border-color:var(--brass);color:#ffe2a0}
 #testroom p{margin:2px 0 0;font-size:11.5px;line-height:1.35;color:#bdbaa4}
 /* timers and stats (ui.js tmRender): a small panel under the top bar, on the right */
-#timers{position:fixed;right:max(12px,env(safe-area-inset-right));top:56px;z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
+#timers{position:fixed;right:max(12px,env(safe-area-inset-right));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
 #timers .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:pointer}
 #timers .hp-head .tclk{font:12px var(--f-mono);color:var(--amber);letter-spacing:.04em}
 #timers .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
@@ -559,10 +578,8 @@ ul.help li::marker{color:var(--brass)}
   <canvas id="cv" width="1200" height="470"></canvas>
 </div>
 <div id="topbar">
-  <div class="brand">Empires Front</div>
-  <div class="res" id="hudP"></div>
-  <div class="foe" id="hudE"></div>
-  <div id="topbtns">
+  <div class="trow"><div class="brand">Empires Front</div><div class="res" id="hudP"></div></div>
+  <div class="trow"><div class="foe" id="hudE"></div><div id="topbtns">
     <span id="netchip" hidden title="Online room"></span>
     <button id="pause" aria-label="Pause" title="Pause (Space). Online the others vote on it; only the player who asked can end it, and it ends by itself after 5 minutes">Pause</button>
     <button data-sp="1" class="on">1x</button><button data-sp="2">2x</button><button data-sp="4">4x</button>
@@ -574,7 +591,7 @@ ul.help li::marker{color:var(--brass)}
     <span class="sep"></span>
     <button id="codexB" title="How to play, counter sandbox and the damage table">Codex</button>
     <button id="menuB" class="primary">Menu</button>
-  </div>
+  </div></div>
 </div>
 <div id="selpanel" class="slate" hidden><div id="menu"></div></div>
 <div id="buildbar" class="slate" hidden><div class="tabs" id="btabs"></div><div id="bbtns"></div></div>
@@ -595,12 +612,13 @@ ul.help li::marker{color:var(--brass)}
         <li>Click one of your buildings to upgrade it (up to level 10), adopt doctrines or sell it. Double-click selects every building of that kind. Click your HQ to advance an Age (a fixed price per Age), recruit infantry or call a commander. Advancing does not change your other buildings: each one stays in its Age, marked ▲ AGE over it, until you upgrade it to the new Age, paying the difference in value: from the <b>Upgrade to Age</b> menu on the left (each kind of building that can go now, with how many; every click on <b>Upgrade</b> takes one more, the cheapest first, and you can click as fast as you like), or from its own panel (or a selection at once). It keeps its level and doctrines. A level or an Age upgrade takes a few seconds (a gold bar over the building); the building keeps working meanwhile.</li>
         <li>The thin bar under each of your buildings shows what it is working towards: blue, the next squad (grey while your army is at its cap); orange, the next strike or bomber sortie; violet, the next satellite pass, spy report or scout; teal, missile defense reloading; pale blue, a veil or ward dome recharging; gold over the HQ, the Age research.</li>
         <li>Every unit building has a <b>Loadout</b> toggle: <b>As is</b> (free) or one of two paid loadouts, such as fire arrows, HE instead of armor-piercing shells, or heavier plate. A paid loadout costs Material for every unit sent out in it; short of Material, the unit goes out as is. Double-click or Shift-click to set many buildings at once. Diamonds beside a health bar show a loadout: one pale for the second choice, two gold for the third.</li>
-        <li>Strike buildings (bomber wing, ICBM silo, orbital lance array, Vesper plasma cannon) pick their own target until you aim them: click the building, press <b>Aim the strike</b> and click any spot on the map. Every strike from it then lands there, until you move the mark or press <b>Auto target</b>. Each weapon has its own fixed radius, shown by its ring. With several selected (double-click one), press and drag across the map instead: their marks spread out evenly along the path you draw, the one that launches next at its start.</li>
+        <li><b>Defensive artillery</b> (trebuchet, siege mortar, howitzer, artillery battery, Choir battery) fires one of two <b>rounds</b>, free to switch at any time in its panel, one gun or many at once. <b>HE rounds</b>, which it starts with, hit everyone in a wide blast: best against soldiers. <b>Armor-piercing rounds</b> go through the heaviest tanks, giants and ships of their Age, with a very small blast. They do little to soldiers, and no more than HE to buildings and veils. A pale diamond beside its health bar shows a gun loaded with armor-piercing rounds.</li>
+        <li>Strike buildings (bomber wing, ICBM silo, orbital lance array, Vesper plasma cannon) pick their own target until you aim them: click the building, press <b>Aim the strike</b> and click any spot on the map. Every strike from it then lands there, until you move the mark or press <b>Auto target</b>. Each weapon has its own fixed radius, shown by its ring. The marks show on the map while one of your strike buildings is selected. With several selected (double-click one), press and drag across the map instead: their marks spread out evenly along the path you draw, the one that launches next at its start.</li>
         <li>The <b>Specialists</b> tab has three buildings that send one specialist per cycle, all five Ages: healers (priests, barber-surgeons, medics, trauma medics, Anointers) mend the most wounded soldiers and later add a mass heal, barriers and a revive; banner bearers (drummers, colour sergeants, radio teams, drone operators, War-cantors) give every friendly unit inside their circle faster fire, then more damage, range and less damage taken; mages (storm mages, galvanists, coil and pulse troopers, Thunder anchorites) cast thunderbolts, then forked lightning, an EMP that sends aircraft home to rearm and stuns vehicles, and a ward over themselves and their neighbours. Upgrades make the heals, auras and spells stronger. A healer building keeps 3 alive at a time, a banner building 2.</li>
         <li>New units march out as soon as they are trained, straight from their building towards the enemy.</li>
         <li>Online, a pause needs the others: they get a message with 20 seconds to say yes or no, and half of the votes is enough (in a 1v1 your opponent has to agree). Only the player who asked can end the pause; after 5 minutes it ends by itself.</li>
         <li><b>Fighting for their home</b>: in the quarter of the field next to your base (up to the faint dashed line in your colour) and in the base itself, your units fight harder: Humanity +25% damage, Orcs +25% health, Elves +25% attack speed, Dwarves +50% armor (20% less damage taken). The enemy gets the same in its own quarter, so an army that is winning slows down once it pushes in. A warm ring under a unit shows it is fighting for its home.</li>
-        <li>The <b>Guide</b> at the top left tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
+        <li>The <b>Guide</b> at the top left tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. A small <b>!</b> stands over your HQ and your support buildings while they have something you can pay for now (an Age, perks, upgrades for a hero you have, doctrines, a religion, a war doctrine, a level): click it to open the building. The guide lists the same buildings. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
         <li>The <b>minimap</b> at the bottom right shows the whole battlefield: your side's units and buildings as dots, the enemy only where your side sees it now (enemy buildings seen before stay as outlines). Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
         <li>Your HQ opens three windows: the <b>Unit shop</b> (<span class="kbd">H</span>: the Age's recruits and anti-air guns at once, a commander and a champion trained at the HQ first, one of each in the field), the <b>Perk market</b> (<span class="kbd">P</span>) and <b>Hero upgrades</b> (<span class="kbd">U</span>: stats, aura buffs and talents for your commander and champion, one more rank each Age).</li>
         <li>Perks are for sale at your HQ: open its panel and press <b>Perk market</b> (or <span class="kbd">P</span>). Its 31 perks sit in five tabs: army, unit types, commanders (a stronger champion or warlord, cheaper commanders), defenses and economy. Buy up to two in each Age; each lasts the whole match, a slot you leave unused stays yours in the later Ages, and prices rise with each Age. Destroy the enemy HQ to win (on the 2v2 island, both of them). The enemy base is hidden until you scout it: scouts, recon planes, spies and satellites reveal it, and a cheap watch post keeps your own half in view all the time. Artillery only fires at what your side can see.</li>

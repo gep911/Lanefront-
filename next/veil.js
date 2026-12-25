@@ -9,19 +9,21 @@ import { attribute, vec3, vec4, float, uniform, uniformArray, positionLocal, pos
 
 const HITS = 8, LIFE = 1.1; // hits a dome shows at once; seconds each is seen
 const COL = { line: '#7cc8ff', tile: '#3f9dff', hot: '#d2efff', broke: '#ff5a34', brokeHot: '#ffd9a8' };
+const NEAR = [120, 380]; // how far from the eye the glass is gone, and whole (a wide dome: half its radius, and twice it; a small one that a unit carries: no further than its own size)
 const rnd = (a, b) => a + Math.random() * (b - a);
 
-// the dome (radius 1): detail = tiles along an edge of the icosahedron. Every triangle's corner carries which corner it is
-// (tB) and, on all three corners alike, the middles of its three tiles (tP, tQ, tR; w: the tile's own random number)
+// the dome (radius 1): detail = tiles along an edge of the icosahedron, low: how far under its middle it is cut (0: at the middle, a
+// half sphere). Every triangle's corner carries which corner it is (tB) and, on all three corners alike, the middles of its three
+// tiles (tP, tQ, tR; w: the tile's own random number)
 const geos = new Map();
-function domeGeometry(detail) {
-  let g = geos.get(detail); if (g) return g;
+function domeGeometry(detail, low = 0) {
+  const key = detail + ':' + low.toFixed(3); let g = geos.get(key); if (g) return g;
   const src = new THREE.IcosahedronGeometry(1, detail - 1), p = src.attributes.position, out = [], n = p.count / 3, seed = new Map();
   src.rotateZ(0.553574); // a tile's middle at the very top
   const own = v => { const k = v.map(c => Math.round(c * 500)).join(); if (!seed.has(k)) seed.set(k, Math.random()); return seed.get(k); };
   for (let t = 0; t < n; t++) {
     const c = [0, 1, 2].map(i => [p.getX(t * 3 + i), p.getY(t * 3 + i), p.getZ(t * 3 + i)]);
-    if (Math.max(c[0][1], c[1][1], c[2][1]) < -0.06) continue; // under the ground (a little of it stays, for ground that falls away)
+    if (Math.max(c[0][1], c[1][1], c[2][1]) < -low - 0.06) continue; // under the ground (a little of it stays, for ground that falls away)
     out.push(c);
   }
   const m = out.length * 3, pos = new Float32Array(m * 3), B = new Float32Array(m * 3), T = [0, 1, 2].map(() => new Float32Array(m * 4));
@@ -33,12 +35,12 @@ function domeGeometry(detail) {
   });
   g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(pos.slice(), 3));
   g.setAttribute('tB', new THREE.BufferAttribute(B, 3)); ['tP', 'tQ', 'tR'].forEach((k, i) => g.setAttribute(k, new THREE.BufferAttribute(T[i], 4)));
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.01); src.dispose(); geos.set(detail, g); return g;
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.01); src.dispose(); geos.set(key, g); return g;
 }
 
 function domeMaterial() {
   const u = {
-    charge: uniform(1), on: uniform(1), time: uniform(0), flare: uniform(0), broke: uniform(0), size: uniform(new THREE.Vector3(1, 1, 1)),
+    charge: uniform(1), on: uniform(1), time: uniform(0), flare: uniform(0), broke: uniform(0), size: uniform(new THREE.Vector3(1, 1, 1)), low: uniform(0), near: uniform(new THREE.Vector2(...NEAR)),
     hit: uniformArray(Array.from({ length: HITS }, () => new THREE.Vector4(0, 1, 0, 9)), 'vec4'), // where on the dome (its unit sphere), how long ago
     kick: uniformArray(Array.from({ length: HITS }, () => new THREE.Vector4(0, 0, 0, 0)), 'vec4') // how far its wave runs, how bright, red (0..1), -
   };
@@ -56,7 +58,7 @@ function domeMaterial() {
     const rim = float(1).sub(abs(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld))))), glass = pow(rim, 2.2);
     // a slow shimmer over the tiles, and one band of light that climbs the dome every few seconds
     const wave = sin(dot(tile.xyz, vec3(5.1, 3.7, 4.3)).add(tile.w.mul(3)).add(u.time.mul(1.3))).mul(0.5).add(0.5);
-    const climb = fract(u.time.mul(0.16)).mul(1.5).sub(0.2), band = float(1).sub(smoothstep(0, 0.07, abs(tile.y.sub(climb))));
+    const climb = fract(u.time.mul(0.16)).mul(u.low.add(1.5)).sub(u.low.add(0.2)), band = float(1).sub(smoothstep(0, 0.07, abs(tile.y.sub(climb))));
     // the hits: tiles near the spot flare, and a ring of lit tiles runs out from it
     let hot = float(0), red = float(0);
     for (let i = 0; i < HITS; i++) {
@@ -70,7 +72,9 @@ function domeMaterial() {
     const gap = perspectiveDepthToViewZ(viewportDepthTexture().x, cameraNear, cameraFar).negate().sub(positionView.z.negate());
     const foot = float(1).sub(smoothstep(0, 5, gap)).mul(u.on);
     const flare = u.flare.mul(tile.w.mul(0.6).add(0.4));
-    const a = lit.mul(line.mul(glass.mul(0.6).add(0.10)).add(inner.mul(wave.mul(0.05).add(0.02).add(glass.mul(0.30)))).add(band.mul(0.10)))
+    // glass right in front of the eye clears: zoomed in on a base under a wide veil, the eye is close to the dome or under it
+    const clear = smoothstep(u.near.x, u.near.y, length(cameraPosition.sub(positionWorld)));
+    const a = lit.mul(clear).mul(line.mul(glass.mul(0.6).add(0.10)).add(inner.mul(wave.mul(0.05).add(0.02).add(glass.mul(0.30)))).add(band.mul(0.10)))
       .add(hot.mul(line.mul(0.45).add(inner.mul(0.55)))).add(flare.mul(line.mul(0.5).add(0.4))).add(foot.mul(0.55));
     const base = mix(col('tile'), col('line'), line.max(glass)), c0 = mix(base, col('broke'), isRed), c1 = mix(col('hot'), col('brokeHot'), isRed);
     return vec4(mix(c0, c1, clamp(hot.mul(0.75).add(foot.mul(0.5)).add(flare.mul(0.35)), 0, 1)).mul(hot.mul(0.35).add(1)), clamp(a, 0, 0.84));
@@ -78,14 +82,14 @@ function domeMaterial() {
   m.userData = u; return m;
 }
 
-// parent: where the domes hang; height: how tall a dome is for its radius
+// parent: where the domes hang; height: how tall a dome is for its radius (one that a unit carries is a globe round its middle)
 export function createVeils(parent, height = 0.75) {
   const domes = new Map(), spare = [];
-  const make = (id, x, z, R) => {
-    const mat = spare.pop() || domeMaterial(), m = new THREE.Mesh(domeGeometry(R > 140 ? 12 : 8), mat); m.renderOrder = 8; m.frustumCulled = true;
-    m.position.set(x, 0, z); m.scale.set(R, R * height, R); m.rotation.y = 0; parent.add(m);
-    const u = mat.userData; u.size.value.set(R, R * height, R); for (const h of u.hit.array) h.w = 9; for (const k of u.kick.array) k.set(0, 0, 0, 0);
-    const d = { m, u, x, z, R, n: 0, down: 0, flare: 0, broke: 0, charge: -1, t: Math.random() * 20, seen: 0 }; domes.set(id, d); return d;
+  const make = (id, x, z, R, H, mid) => {
+    const mat = spare.pop() || domeMaterial(), m = new THREE.Mesh(domeGeometry(R > 300 ? 20 : R > 140 ? 12 : 8, mid / H), mat); m.renderOrder = 8; m.frustumCulled = true;
+    m.position.set(x, mid, z); m.scale.set(R, H, R); m.rotation.y = 0; parent.add(m);
+    const u = mat.userData; u.size.value.set(R, H, R); u.low.value = mid / H; u.near.value.set(...(mid ? [Math.min(NEAR[0], R), Math.min(NEAR[1], R * 2)] : [Math.max(NEAR[0], R / 2), Math.max(NEAR[1], R * 2)])); for (const h of u.hit.array) h.w = 9; for (const k of u.kick.array) k.set(0, 0, 0, 0);
+    const d = { m, u, x, z, R, H, mid, n: 0, down: 0, flare: 0, broke: 0, charge: -1, t: Math.random() * 20, seen: 0 }; domes.set(id, d); return d;
   };
   // the barriers round units: small bubbles of light, one draw for all of them
   const CAP = 240, bm = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }); bm.fog = false; bm.toneMapped = false;
@@ -106,11 +110,12 @@ export function createVeils(parent, height = 0.75) {
       if (nb >= CAP || !(k > 0)) return;
       const s = r * (0.8 + 0.2 * k); M4.makeScale(s, s, s).setPosition(x, y, z); bubbles.setMatrixAt(nb, M4); bubbles.setColorAt(nb++, CC.copy(gold ? GOLD : BLUE).multiplyScalar(0.45 + 0.55 * k));
     },
-    // a veil this frame: its middle on the ground, radius, charge 0..1
-    put(id, x, z, R, charge) {
-      const d = domes.get(id) || make(id, x, z, R); d.seen = frame; d.to = charge;
-      if (d.charge < 0) d.charge = charge;
-      if (d.m.position.x !== x || d.m.position.z !== z) d.m.position.set(x, 0, z);
+    // a veil this frame: its middle on the map, radius, charge 0..1; one that a unit carries: how high its middle is over the ground it
+    // walks on, and that ground
+    put(id, x, z, R, charge, mid = 0, y = 0) {
+      const d = domes.get(id) || make(id, x, z, R, mid ? R : R * height, mid); d.seen = frame;
+      if (d.charge < 0) d.charge = charge; else if (mid && charge - d.to > 0.2) { d.flare = Math.max(d.flare, 0.5); d.broke = 0; } // (whole again at once: it lights up, blue)
+      d.to = charge; y += mid; const p = d.m.position; if (p.x !== x || p.y !== y || p.z !== z) p.set(x, y, z);
     },
     end(dt) {
       for (const [id, d] of domes) {
@@ -128,7 +133,7 @@ export function createVeils(parent, height = 0.75) {
     // something ended on the dome at (x, y, z) in the world: power 0.2 (a bullet) .. 1 (a shell) .. 3 (a missile)
     hit(id, x, y, z, power = 1, red = false) {
       const d = domes.get(id); if (!d) return null;
-      const n = _v.set((x - d.m.position.x) / d.R, Math.max(0, y) / (d.R * height), (z - d.m.position.z) / d.R).normalize(), u = d.u;
+      const n = _v.set((x - d.m.position.x) / d.R, Math.max(-d.mid, y - d.m.position.y) / d.H, (z - d.m.position.z) / d.R).normalize(), u = d.u;
       // bullets give way to shells: a small hit takes the oldest place only when no old one is free
       let i = 0, best = -1; for (let j = 0; j < HITS; j++) { const h = u.hit.array[j], k = u.kick.array[j], v = h.w >= LIFE ? 9 : h.w / (0.2 + k.y); if (v > best) { best = v; i = j; } }
       if (best < 0.35 && power < 0.5) return n;
@@ -140,8 +145,8 @@ export function createVeils(parent, height = 0.75) {
     // a spot on the dome (world), for shards and sparks: random, or over (x, z)
     spot(id, x = null, z = null) {
       const d = domes.get(id); if (!d) return null;
-      if (x != null) { const q = ((x - d.m.position.x) ** 2 + (z - d.m.position.z) ** 2) / (d.R * d.R); return [x, d.R * height * Math.sqrt(Math.max(0, 1 - q)), z]; }
-      const a = rnd(0, 6.283), s = Math.random(), r = Math.sqrt(1 - s * s); return [d.m.position.x + Math.cos(a) * r * d.R, s * d.R * height, d.m.position.z + Math.sin(a) * r * d.R];
+      if (x != null) { const q = ((x - d.m.position.x) ** 2 + (z - d.m.position.z) ** 2) / (d.R * d.R); return [x, d.m.position.y + d.H * Math.sqrt(Math.max(0, 1 - q)), z]; }
+      const a = rnd(0, 6.283), s = rnd(-d.mid / d.H, 1), r = Math.sqrt(1 - s * s); return [d.m.position.x + Math.cos(a) * r * d.R, d.m.position.y + s * d.H, d.m.position.z + Math.sin(a) * r * d.R];
     },
     clear() { for (const [, d] of domes) { parent.remove(d.m); spare.push(d.m.material); } domes.clear(); bubbles.count = 0; bubbles.visible = false; }
   };

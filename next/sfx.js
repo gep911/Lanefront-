@@ -94,7 +94,20 @@ const B = {
   wallbreak:  { clips: ['wallbreak_'], gain: -9, rate: 4, max: 3, pitch: 0.08, pri: 3, dist: 1.1 },
   treefall:   { clips: ['treefall_'], gain: -10, rate: 2, max: 2, pitch: 0.08, pri: 2, dist: 1 },
   built:      { clips: ['built_'], gain: -14, rate: 2, max: 2, pitch: 0.06, pri: 1, dist: 0.8 },
+  howl:       { clips: [], made: warHorn, gain: -5, rate: 2, max: 2, pitch: 0.04, pri: 5, dist: 1.8 }, // (counter-artillery horns: no clip in the pack, made here)
 };
+// a giant war horn, 1.5 s: two low notes a fifth apart that slide up and growl, with breath in them. Made once from sines
+function warHorn(ctx) {
+  const sr = ctx.sampleRate, n = Math.round(sr * 1.5), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0); let a = 0, b = 0, air = 0, top = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, f = 74 + 26 * Math.min(1, t / 0.28) - 14 * Math.max(0, t - 0.95) + 1.6 * Math.sin(t * 34), env = Math.min(1, t / 0.07) * Math.min(1, (1.5 - t) / 0.55), open = 0.35 + 0.65 * Math.min(1, t / 0.3);
+    a += f / sr; b += f * 1.503 / sr; air += (Math.random() * 2 - 1 - air) * 0.12;
+    let v = 0; for (let h = 1; h <= 9; h++) { const k = Math.pow(open, h - 1) / Math.pow(h, 0.75); v += Math.sin(2 * Math.PI * a * h) * k + 0.45 * Math.sin(2 * Math.PI * b * h) * k; }
+    d[i] = Math.tanh((v * 0.55 + air * 0.8) * (1 + 0.3 * Math.sin(2 * Math.PI * 27 * t))) * env; top = Math.max(top, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] *= 0.85 / top;
+  return buf;
+}
 // loops: engines and the distant battle
 const LOOP = {
   tank: ['eng_tank', 'eng_tankfast'], prop: ['eng_prop', 'eng_prop2'], jet: ['eng_jet'], heli: ['eng_heli'], gothic: ['eng_gothic'], gallop: ['gallop'],
@@ -301,16 +314,16 @@ export function createSfx(S, opt = {}) {
   function play(q, b, s, lift, now) {
     let bank = q.bank, pl = q.pl;
     if (b.far && pl.d > FAR) { bank = b.far; b = B[bank]; s = clipsOf(bank); } // past FAR a blast is a dull roll
-    const list = s.list; if (!list || !list.length) return false;
-    let k = Math.floor(Math.random() * list.length); if (k === s.lastClip && list.length > 1) k = (k + 1) % list.length; s.lastClip = k;
-    const c = st.clips[list[k]], start = c[0] + st.off, dur = c[1];
+    const synth = b.made && (s.made || (s.made = b.made(ctx))), list = s.list; if (!synth && (!list || !list.length)) return false; // synth: a sound made here, not a clip
+    let k = synth ? 0 : Math.floor(Math.random() * list.length); if (!synth && k === s.lastClip && list.length > 1) k = (k + 1) % list.length; s.lastClip = k;
+    const c = synth ? [0, synth.duration] : st.clips[list[k]], start = synth ? 0 : c[0] + st.off, dur = c[1];
     const pri = b.pri * 10 + q.loud * 10;
     // voices: drop this one, or make room by stopping the weakest older voice
     const own = voices.filter(v => v.bank === bank);
     if (own.length >= b.max) { const w = own.reduce((m, v) => v.pri < m.pri ? v : m, own[0]); if (w.pri > pri) return false; stopVoice(w); }
     if (voices.length >= MAX_VOICES) { const w = voices.reduce((m, v) => v.pri < m.pri ? v : m, voices[0]); if (w.pri > pri) return false; stopVoice(w); }
     const t0 = ctx.currentTime + 0.005 + (q.delay || 0);
-    const src = ctx.createBufferSource(); src.buffer = st.buf;
+    const src = ctx.createBufferSource(); src.buffer = synth || st.buf;
     src.playbackRate.value = q.rate * (1 + (Math.random() * 2 - 1) * b.pitch);
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = pl.lp; f.Q.value = 0.5;
     const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null; if (p) p.pan.value = pl.pan;
@@ -479,6 +492,16 @@ export function createSfx(S, opt = {}) {
       case 'intercept': request('rocket', e.x, e.y, { rate: 1.15, gain: -3 }); if (e.hit) request('airburst', e.x, e.y, { delay: 0.6, h: 80 }); break;
       case 'veilhit': case 'domehit': case 'shield': request(e.broke ? 'shieldbreak' : 'shield', e.x, e.y, { h: e.h || 40 }); break;
       case 'domebreak': case 'wardbreak': request('shieldbreak', e.x, e.y); break;
+      case 'ram': { // counter-artillery: its gun, beam, light, thrown charge or howl
+        const a5 = ageOf(src) >= 5;
+        if (e.kind === 'horn') request('howl', e.x, e.y, { rate: a5 ? 0.86 : 1, h: 30 });
+        else if (e.kind === 'gun') request('autocannon', e.x, e.y, { rate: 1.35, h: 30 });
+        else if (e.kind === 'laser') request('beam', e.x, e.y, { rate: 1.2, h: 30 });
+        else if (e.kind === 'magic') request('eburst', e.x, e.y, { rate: a5 ? 1.15 : 1.35, h: 30 });
+        else request('mortar', e.x, e.y, { rate: 1.25, gain: 3, h: 30 });
+        break;
+      }
+      case 'shellkill': request(e.kind === 'magic' ? 'shield' : 'airburst', e.x, e.y, { h: 90, gain: 3 }); if (e.kind === 'horn') request('debris', e.x, e.y, { h: 60, delay: 0.15 }); break;
       case 'zap': request('zap', e.x, e.y); break;
       case 'fork': request('zap', e.x, e.y, { gain: -2 }); break;
       case 'emp': request('emp', e.x, e.y); break;

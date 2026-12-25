@@ -52,6 +52,7 @@ const SUBM = 6;
 SPEED.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
 const CRUSHER = [false, false, false, true, true, false, false];
 const CLEAR = [7, 9, 13, 18, 19, 14, 14];        // path clearance: the largest unit of each movement type fits
+const GROUND_R = 20; // ... and a bigger one (the Cathedral colossus, r 40) takes the same gaps: he steps past the edges, his feet stand no wider than this
 const SLOPE_K = [0.8, 0.6, 1.4, 1.0, 0.5, 0, 0]; // how much slopes slow each movement type
 const COVER = [1, 0.75, 0.6, 0.7, 1, 1, 0.8, 0.9, 1, 1, 1, 1, 1]; // share of ranged damage a soldier takes on this ground
 const HIDE = [[1, 0.6, 0.7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], [1, 0.7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]]; // spotting range against foot / horse here
@@ -1123,7 +1124,7 @@ function steer(s, u, tx, ty, march, tgt) {
   if (((u.x < lo && tx < lo) || (u.x > hi && tx > hi)) && (map.kind !== 'island' || (u.y < map.midY) === (ty < map.midY))) return null; // both ends inside a base: open ground (on the island, the same base: the sea runs between a side's two)
   const nav = u.nav;
   if (nav && s.t < nav.t && nav.march === march && Math.abs(nav.tx - tx) < 14 && Math.abs(nav.ty - ty) < 14 && Math.abs(nav.wp.x - u.x) + Math.abs(nav.wp.y - u.y) > 10 && nav.v === map.ver) return nav.wp;
-  const rad = Math.max(u.r * 0.95, Math.min(u.r + 1.5, CLEAR[m])), i0 = cellOf(map, u.x, u.y);
+  const R = Math.min(u.r, GROUND_R), rad = Math.max(R * 0.95, Math.min(R + 1.5, CLEAR[m])), i0 = cellOf(map, u.x, u.y);
   let wp = null;
   if (march) {
     const side = u.side ? 1 : 0, F = field(map, m, side, map.kind === 'island' && ty > map.midY ? 1 : 0); // (island: the enemy base it marches on)
@@ -1144,7 +1145,7 @@ function steer(s, u, tx, ty, march, tgt) {
   } else if (!clearSeg(map, m, u.x, u.y, tx, ty, rad, Math.max(1.4, map.cost[m][i0] < Infinity ? map.cost[m][i0] : 1))) {
     let it = cellOf(map, tx, ty);
     if (map.cost[m][it] === Infinity) { const j = nearestOpen(map, m, it); if (j >= 0) it = j; }
-    const r = astar(map, m, i0, it, 2600, u.r);
+    const r = astar(map, m, i0, it, 2600, R);
     if (r.path.length) {
       const k = pull(map, m, u, r.path.slice(0, 24), rad), p = r.path[k];
       wp = { x: cX(map, p), y: cY(map, p) };
@@ -1439,7 +1440,7 @@ function avoid(s, u, ex, ey, sp, dt) {
 function collide(s, u) {
   const map = s.map, m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
   if (m < 0 || (map.kind !== 'island' && (u.x < map.x0 - 80 || u.x > map.x1 + 80))) return; // (on the island the bases have a shore too)
-  const r = u.r * 0.92, q = sample(map, map.sdf[m], u.x, u.y);
+  const r = Math.min(u.r, GROUND_R) * 0.92, q = sample(map, map.sdf[m], u.x, u.y);
   if (q.v >= r) return;
   const g = hyp(q.gx, q.gy);
   if (g > 0.05) { const k = (r - q.v) / g; u.x += q.gx / g * Math.min(k, 6); u.y += q.gy / g * Math.min(k, 6); }
