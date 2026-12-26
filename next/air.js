@@ -3,36 +3,39 @@
 // and lightning lighting the mist from inside. Only numbers and shader nodes live here; storm.js moves them, stage.js uses them
 // for the light, rig.js, world.js, fx.js and toon.js read them. With `on` at 0 (the model boards) nothing here shows.
 import * as THREE from 'three/webgpu';
-import { Fn, If, abs, clamp, dot, exp, float, length, max, mix, select, sin, smoothstep, texture, time, uniform, vec2, vec3 } from 'three/tsl';
+import { Fn, If, abs, clamp, dot, exp, float, length, max, mix, renderGroup, select, sin, smoothstep, texture, time, uniform, vec2, vec3 } from 'three/tsl';
+import { slopes } from './sky.js';
 
 // the wind blows from the south-west, the way smoke has always leaned
 export const WIND = [0.894, -0.447];
 // at most this many gusts at a time
 const GUSTS = 4;
 
+// (one buffer for every material, written once a pass: with a copy in each object's own numbers the processor wrote hundreds a frame)
+const all = v => uniform(v).setGroup(renderGroup);
 export const AIR = {
-  on: uniform(0),                                   // 1: storm weather, 0: still, clear air
-  dir: uniform(new THREE.Vector2(...WIND)),         // where the wind blows to (world x, z)
-  calm: uniform(0.25),                              // the steady wind between gusts
-  blows: uniform(0),                                // how many gusts there are now (0: the shaders skip them all)
+  on: all(0),                                   // 1: storm weather, 0: still, clear air
+  dir: all(new THREE.Vector2(...WIND)),         // where the wind blows to (world x, z)
+  calm: all(0.25),                              // the steady wind between gusts
+  blows: all(0),                                // how many gusts there are now (0: the shaders skip them all)
   // each gust: the middle of its front (x, z) and which way it runs (x, z, one long); its strength, half width, length and a
   // number of its own (its shape)
-  gusts: Array.from({ length: GUSTS }, () => ({ at: uniform(new THREE.Vector4(-1e6, 0, ...WIND)), is: uniform(new THREE.Vector4(0, 100, 300, 0)) })),
-  drift: uniform(new THREE.Vector2()),              // how far the mist has blown (world px)
-  mist: uniform(new THREE.Color('#8493a4')),        // the mist's colour as it is lit now
-  focus: uniform(new THREE.Vector4(0, 0, 0, -1)),   // where the camera looks (x, z) and which way (x, z, one long)
-  reach: uniform(700),                              // how far off the mist starts to close in (goes with the zoom)
-  land: uniform(new THREE.Vector4(1376, 288, 0, 0)), // the map's half length, half depth, its middle (x, z)
-  bolt: uniform(new THREE.Vector4(0, 0, 0, 500)),   // lightning: where it lights the mist (x, z), how bright, how wide
-  lit: uniform(new THREE.Color(1, 1, 1))            // the light on what the lamps don't reach (smoke cards)
+  gusts: Array.from({ length: GUSTS }, () => ({ at: all(new THREE.Vector4(-1e6, 0, ...WIND)), is: all(new THREE.Vector4(0, 100, 300, 0)) })),
+  drift: all(new THREE.Vector2()),              // how far the mist has blown (world px)
+  mist: all(new THREE.Color('#8493a4')),        // the mist's colour as it is lit now
+  focus: all(new THREE.Vector4(0, 0, 0, -1)),   // where the camera looks (x, z) and which way (x, z, one long)
+  reach: all(700),                              // how far off the mist starts to close in (goes with the zoom)
+  land: all(new THREE.Vector4(1376, 288, 0, 0)), // the map's half length, half depth, its middle (x, z)
+  bolt: all(new THREE.Vector4(0, 0, 0, 500)),   // lightning: where it lights the mist (x, z), how bright, how wide
+  lit: all(new THREE.Color(1, 1, 1)),           // the light on what the lamps don't reach (smoke cards)
+  far: all(1)                                   // how thick the haze of the far sides is (stage.js: thinner in fair weather)
 };
 
 // a small tileable noise (R broad banks, G wisps)
 function noiseTex() {
   const n = 128, d = new Uint8Array(n * n * 4); let s = 4711; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const layer = c => { const g = Array.from({ length: c * c }, R), at = (i, j) => g[((j + c) % c) * c + (i + c) % c]; return (u, v) => { const x = u * c, y = v * c, i = Math.floor(x), j = Math.floor(y); let a = x - i, b = y - j; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b); return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; }; };
-  const a = layer(3), b = layer(6), c = layer(12), e = layer(24);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u = i / n, v = j / n, k = (j * n + i) * 4; d[k] = (a(u, v) * 0.55 + b(u, v) * 0.45) * 255; d[k + 1] = (b(u, v) * 0.4 + c(u, v) * 0.38 + e(u, v) * 0.22) * 255; d[k + 2] = 128; d[k + 3] = 255; }
+  const [a, b, c, e, x, y] = [3, 6, 12, 24, 5, 5].map(k => slopes(R, k));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u0 = i / n, v0 = j / n, u = u0 + x(u0, v0) * 0.06, v = v0 + y(u0, v0) * 0.06, k = (j * n + i) * 4; d[k] = (0.51 + a(u, v) * 0.5 + b(u, v) * 0.42) * 255; d[k + 1] = (0.51 + b(u, v) * 0.4 + c(u, v) * 0.4 + e(u, v) * 0.27) * 255; d[k + 2] = 128; d[k + 3] = 255; }
   const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
   return t;
 }

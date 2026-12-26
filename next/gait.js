@@ -101,11 +101,11 @@ function footPath(g, F, zF) {
   };
 }
 // make one walk again: rows start..start+n of `R` (edited in place), legs = [left, right] bone numbers { hip, knee, ank, ball, tip },
-// flat = { l: row, r: row } rows in which that foot stands flat. Returns the stride (metres a loop)
-function plantTwo(R, start, n, legs, flat, g0) {
+// flat = { l: row, r: row } rows in which that foot stands flat. Returns the stride (metres a loop) and the steps (see plantGaits)
+function plantTwo(R, start, n, legs, flat, g0, up = 0) {
   const row = (f) => R.get(start + ((f % n) + n) % n), r0 = row(0), one = legs[0];
   const l1 = len(sub(at(r0, one.knee), at(r0, one.hip))), l2 = len(sub(at(r0, one.ank), at(r0, one.knee))), leg = l1 + l2;
-  const F = legs.map((q, i) => { const a = at(flat[i], q.ank), b = at(flat[i], q.ball); return { ay: a[1], bz: b[2] - a[2], by: b[1], hz: 0.32 * (b[2] - a[2]) }; });
+  const F = legs.map((q, i) => { const a = at(flat[i], q.ank), b = at(flat[i], q.ball); return { ay: a[1] + up, bz: b[2] - a[2], by: b[1] + up, hz: 0.32 * (b[2] - a[2]) }; });
   const g = { ...g0, L: g0.L * leg + 0.6 * (F[0].bz + F[1].bz) / 2, lift: g0.lift * leg, bob: g0.bob * leg };
   // the loop's clock: the clip's own left foot furthest ahead = its heel about to come down
   let f0 = 0, best = -9; for (let f = 0; f < n; f++) { const z = at(row(f), one.ank)[2] - at(row(f), one.hip)[2]; if (z > best) { best = z; f0 = f; } }
@@ -119,7 +119,7 @@ function plantTwo(R, start, n, legs, flat, g0) {
   const side = legs.map((q, i) => mean(r => at(r, q.ank)[0]));
   // the hips: a rise and fall twice a loop, lowest as a foot comes down (a walk) or in mid stance (a run), as high as the legs reach
   const low = run ? g.s * 0.5 : 0.02, wave = (f) => -Math.cos((phase(f, 0) - low) * 2 * TAU) * g.bob, reach = leg * (g0.most || STRETCH);
-  let H = hipY; // (never above the clip's own)
+  let H = hipY + up; // (never above the clip's own)
   for (let f = 0; f < n; f++) for (let i = 0; i < 2; i++) {
     const p = paths[i](phase(f, i)), h = at(row(f), legs[i].hip), dx = side[i] - h[0], dz = hipZ + p.z - h[2], q = reach * reach - dx * dx - dz * dz;
     const own = h[1] - (at(row(f), legs[0].hip)[1] + at(row(f), legs[1].hip)[1]) / 2; // (the hips' own tilt)
@@ -139,31 +139,34 @@ function plantTwo(R, start, n, legs, flat, g0) {
       if (q.tip != null) placeAs(r, q.tip, fr, Rt, add(b, mul3(Rt, sub(at(fr, q.tip), at(fr, q.ball)))));
     });
   }
-  return { stride: g.L / g.s, v: g.v * leg };
+  return { stride: g.L / g.s, v: g.v * leg, steps: { s: g.s, L: g.L, ph: legs.map((q, i) => mod1(phase(0, i))), x: side, z: legs.map(() => hipZ + g.L * (run ? 0.42 : 0.48)), y: F.map(o => o.ay) } };
 }
 
 // ---------------------------------------------------------------- beasts: two to five legs, their own clips
 // Each leg's joints by bone number, from hip or shoulder to the foot (the packs don't carry a beast's bone names; from the models'
 // files, tools/next-skins recipes MOUNTS). foll: bones that ride on the foot; up: how much higher the foot has to stand than in its
-// clip, where the clip sinks it into the ground.
+// clip, where the clip sinks it into the ground; off, land: how soon a foot in the air leaves its level turn and is back in it (4 and 5:
+// in the first quarter and the last fifth of its way; less: sooner, for feet with long claws, whose tips would go into the ground)
 export const LEGS = {
   horse: [{ j: [35, 36, 37, 38], foll: [39, 40] }, { j: [41, 42, 43, 44], foll: [45, 46] }, { j: [50, 51, 52, 53], foll: [54, 55] }, { j: [56, 57, 58, 59], foll: [60, 61] }],
   boar: [{ j: [11, 12, 13] }, { j: [14, 15, 16] }, { j: [1, 2, 3] }, { j: [4, 5, 6] }],
-  wolf: [{ j: [30, 31, 32, 33], up: 0.03 }, { j: [35, 36, 37, 38] }, { j: [43, 44, 45, 46], up: -0.04 }, { j: [47, 48, 49, 50], up: 0.13 }],
+  wolf: [[30, 31, 32, 33], [35, 36, 37, 38], [43, 44, 45, 46], [47, 48, 49, 50]].map(j => ({ j, off: 1.5, land: 1.9 })),
   elk: [{ j: [14, 15, 16, 17] }, { j: [31, 32, 33, 34] }, { j: [2, 3, 4, 5] }, { j: [6, 7, 8, 9] }],
   golem: [{ j: [11, 12, 15] }, { j: [13, 14, 17], foll: [16] }],
   treant: [{ j: [35, 36], up: 0.12 }, { j: [43, 44], up: 0.11 }, { j: [39, 40], up: 0.11 }, { j: [41, 42], up: 0.04 }, { j: [37, 38] }],
 };
 LEGS.ram = LEGS.elk;
 // the elephants (all from one donor, whose unused bones each bake drops): the front legs' numbers differ
-for (const [k, l, r, up] of [['behemoth', 32, 28, [-0.08, -0.04, -0.1, -0.1]], ['mammoth3', 34, 30, [-0.04, -0.03, -0.07, -0.06]], ['siegemammoth', 34, 30, [-0.07, -0.03, -0.05, -0.07]], ['steelmammoth', 30, 26], ['rampager', 28, 24],
-  ['rhino', 28, 24, [-0.06, 0, -0.03, 0]], ['behemoth5', 31, 27, [-0.08, -0.08, -0.08, -0.05]], ['gorethrone', 28, 25, [-0.06, -0.02, -0.08, -0.08]]])
-  LEGS[k] = [l, r, 10, 7].map((a, i) => ({ j: [a, a + 1, a + 2], up: up ? up[i] : 0 }));
-// L, s, lift, bob, v as for the soldiers (v: metres a second for a leg of one metre); ph: when each leg comes down (else as in its
-// clip); most: how far a leg may stretch (an elephant's short thick ones hide it, and its belly stays off the ground)
+for (const [k, l, r] of [['behemoth', 32, 28], ['mammoth3', 34, 30], ['siegemammoth', 34, 30], ['steelmammoth', 30, 26], ['rampager', 28, 24], ['rhino', 28, 24], ['behemoth5', 31, 27], ['gorethrone', 28, 25]])
+  LEGS[k] = [l, r, 10, 7].map(a => ({ j: [a, a + 1, a + 2], land: 1.9 }));
+// The orcs' beasts (their own packs, race-packs.js) are sculpted as they stand in the first picture of their idle clip, with their soles on
+// the ground: on the ground, a foot in their walks stands just so too, as high and as level
+const STAND = new Set(['boar', 'wolf', 'behemoth', 'mammoth3', 'siegemammoth', 'steelmammoth', 'rampager', 'rhino', 'behemoth5', 'gorethrone']);
+// L, s, lift, bob, v as for the soldiers (v: metres a second for a leg of one metre); ph: when each leg comes down, the first one as in
+// the clip (else all as there; the walks: hind foot, the fore foot of that side, then the other two, four even beats); most: how far a leg may stretch (an elephant's short thick ones hide it, and its belly stays off the ground)
 const BEAST = {
-  walk: { L: 0.95, s: 0.6, lift: 0.14, bob: 0.015, v: 1.3 }, trot: { L: 0.95, s: 0.42, lift: 0.2, bob: 0.03, v: 2.7, ph: [0, 0.5, 0.5, 0] }, run: { L: 1.1, s: 0.27, lift: 0, bob: 0, v: 5.5 },
-  heavy: { L: 0.95, s: 0.64, lift: 0.13, bob: 0.012, v: 1.2, most: 1.13 }, golem: { L: 1.25, s: 0.56, lift: 0.2, bob: 0.05, v: 1.2 }, treant: { L: 2.3, s: 0.55, lift: 0.4, bob: 0.06, v: 1.2, most: 1.2, ph: [0, 0.04, 0.02, 0.5, 0.54] },
+  walk: { L: 0.95, s: 0.6, lift: 0.14, bob: 0.015, v: 1.3, ph: [0.25, 0.75, 0, 0.5] }, trot: { L: 0.95, s: 0.42, lift: 0.2, bob: 0.03, v: 2.7, ph: [0, 0.5, 0.5, 0] }, run: { L: 1.1, s: 0.27, lift: 0, bob: 0, v: 5.5 },
+  heavy: { L: 0.95, s: 0.64, lift: 0.13, bob: 0.012, v: 1.2, most: 1.13, ph: [0.24, 0.74, 0, 0.5] }, golem: { L: 1.25, s: 0.56, lift: 0.2, bob: 0.05, v: 1.2 }, treant: { L: 2.3, s: 0.55, lift: 0.4, bob: 0.06, v: 1.2, most: 1.2, ph: [0, 0.04, 0.02, 0.5, 0.54] },
 };
 // a row between rows of a loop (Catmull-Rom on the matrices, set square again: a gallop of five pictures has no more to give)
 function between(get, n, x, W) {
@@ -194,7 +197,7 @@ function reachFor(p, T, most) {
 // one beast's walk made again into N rows. Each leg takes its poses from the clip (its own time in the step, wherever the new gait puts
 // it), then its foot is led along the new path. Returns { rows, dy: how far the body went down in each row, stride } or null if the legs
 // are not where they should be (another model under the same name)
-async function plantMany(R, start, n, legs, g0, N, breath) {
+async function plantMany(R, start, n, legs, g0, N, breath, stand) { // stand: the row in which its feet stand as they should, or null
   const get = (f) => R.get(start + f), W = R.W, M = 96, src = []; for (let i = 0; i < M; i++) { src.push(between(get, n, i / M * n, W)); if (i % 8 === 7) await breath(); }
   const sample = (x) => { const y = mod1(x) * M, i = Math.floor(y + 0.5) % M; return src[i]; };
   const J = legs.map(q => (r) => q.j.map(b => at(r, b)));
@@ -207,7 +210,7 @@ async function plantMany(R, start, n, legs, g0, N, breath) {
     for (let k = 0; k < M; k++) { const back = E[(k + M - 1) % M][2] - E[(k + 1) % M][2], w = Math.max(0, lo + span * 0.35 - ys[k]) * Math.max(0, back); c += w * Math.cos(k / M * TAU); s += w * Math.sin(k / M * TAU); if (w > 0) down++; }
     const mid = mod1(Math.atan2(s, c) / TAU), s0 = clamp(down / M, 0.18, 0.7), m = Math.round(mid * M) % M;
     const mean = (f) => { let a = 0; for (let k = 0; k < M; k++) a += f(k); return a / M; };
-    return { mid, s0, y: ys[m] + (q.up || 0), x: mean(k => E[k][0]), hipZ: mean(k => hip[k][2]), z: mean(k => E[k][2] - hip[k][2]), leg: lens[i], own: (() => { const f = src[m], b = q.j[q.j.length - 1]; return f.slice(b * 12, b * 12 + 12); })(), hi: hi - lo };
+    return { mid, s0, y: stand ? at(stand, q.j[q.j.length - 1])[1] : ys[m] + (q.up || 0), x: mean(k => E[k][0]), hipZ: mean(k => hip[k][2]), z: mean(k => E[k][2] - hip[k][2]), leg: lens[i], own: (() => { const f = stand || src[m], b = q.j[q.j.length - 1]; return f.slice(b * 12, b * 12 + 12); })(), hi: hi - lo };
   });
   if (info.some(o => !o)) return null;
   const leg = lens.reduce((a, b) => a + b, 0) / lens.length, height = info.reduce((a, o, i) => a + src.reduce((s, r) => s + at(r, legs[i].j[0])[1], 0) / M - o.y, 0) / info.length;
@@ -218,7 +221,7 @@ async function plantMany(R, start, n, legs, g0, N, breath) {
     return { z: (2 * t3 - 3 * t2 + 1) * (zF - L) + (t3 - 2 * t2 + t) * m + (3 * t2 - 2 * t3) * zF + (t3 - t2) * m, y: Math.max(g0.lift * height, Math.min(o.hi * 0.8, height * 0.4)) * Math.sin(Math.PI * t) }; // (up at once: a foot that is low is one that stands)
   };
   const legBones = new Set(legs.flatMap(q => [...q.j, ...(q.foll || [])])), nb = W / 12, rows = [], dys = [];
-  const phase = (f, i) => mod1(g0.ph ? f / N - g0.ph[i] + info[0].mid + g0.s / 2 : f / N - info[i].mid + g0.s / 2);
+  const phase = (f, i) => mod1(g0.ph ? f / N - g0.ph[i] + g0.ph[0] - info[0].mid + g0.s / 2 : f / N - info[i].mid + g0.s / 2);
   // how far down the body must go for every foot on the ground to be reached: the whole loop alike, with its rise and fall
   const wave = (f) => -Math.cos((phase(f, 0) - (g0.s < 0.5 ? g0.s / 2 : 0.02)) * 2 * TAU) * bob;
   let D = 0; const most = g0.most || STRETCH;
@@ -236,7 +239,7 @@ async function plantMany(R, start, n, legs, g0, N, breath) {
         const b = q.j[k], bo = b * 12; for (let m = 0; m < 12; m++) r[bo + m] = from[bo + m];
         if (k < last) place(r, b, swing(sub(p0[k + 1], p0[k]), sub(p1[k + 1], p1[k])), p1[k]);
         else { // the foot: as it stands in mid step while it is down, its clip's own turn in the air
-          const kGround = ph < g0.s ? 1 : Math.max(1 - (ph - g0.s) / w * 4, (ph - g0.s) / w * 5 - 4, 0), e = smooth(kGround);
+          const kGround = ph < g0.s ? 1 : Math.max(1 - (ph - g0.s) / w * (q.off || 4), 1 - (1 - (ph - g0.s) / w) * (q.land || 5), 0), e = smooth(kGround);
           const x0 = [0, 1, 2].map(m => from[bo + m * 4] * (1 - e) + o.own[m * 4] * e), y0 = [0, 1, 2].map(m => from[bo + m * 4 + 1] * (1 - e) + o.own[m * 4 + 1] * e), lx = len([o.own[0], o.own[4], o.own[8]]), ly = len([o.own[1], o.own[5], o.own[9]]), lz = len([o.own[2], o.own[6], o.own[10]]);
           const X = unit(x0), Y = unit(add(y0, X, -dot(X, y0))), Z = cross(X, Y);
           const old = [0, 1, 2].map(c => [0, 1, 2].map(m => from[bo + m * 4 + c]));
@@ -250,37 +253,41 @@ async function plantMany(R, start, n, legs, g0, N, breath) {
     });
     rows.push(r); dys.push(dy); if (f % 4 === 3) await breath();
   }
-  return { rows, dys, stride, v: g0.v * Math.sqrt(height) };
+  return { rows, dys, stride, v: g0.v * Math.sqrt(height), steps: { s: g0.s, L, ph: legs.map((q, i) => mod1(phase(0, i))), x: info.map(o => o.x), z: info.map(o => o.hipZ + clamp(o.z, -0.12 * height, 0.12 * height) + L / 2), y: info.map(o => o.y) } };
 }
 
 // ---------------------------------------------------------------- a pack
 export const DWF = [{ hip: 2, knee: 3, ank: 4, ball: 5 }, { hip: 6, knee: 7, ank: 8, ball: 9 }]; // the dwarves' own body (GEP's model): its bones by number
 // P: the pack as unpacked, u16: its matrices (half floats), seats: where a rider sits in each row (Int16, mm; may be null). Returns
 // { u16, seats, n: rows made again }: new, longer arrays where a beast got more rows than it had. breath: awaited every few rows
-// (unpack.js slices(): the game draws a frame). A clip made again has its stride (metres a loop) at [5] and the pace it is for
-// (metres a second) at [7].
+// (unpack.js slices(): the game draws a frame). A clip made again has its stride (metres a loop) at [5], the pace it is for (metres
+// a second) at [7] and its steps at [8]: { s: the share of the loop a foot is down, L: how far the body goes meanwhile, and for each leg
+// ph: its phase as the loop begins (0: it comes down), x, z: where it comes down, y: its ankle's height as it stands }; on the ground
+// its spot goes back from z to z - L, straight and evenly (steps.js holds it to the spot of the field it was put on).
 export async function plantGaits(P, u16, seats, breath = () => null) {
   const R = readRows(P, u16), B = P.bones, S = P.skels, done = [], extra = [];
   const bone = (n) => { const i = B.indexOf(n); return i < 0 ? null : i; }, man = ['l', 'r'].map(s => ({ hip: bone('thigh_' + s), knee: bone('calf_' + s), ank: bone('foot_' + s), ball: bone('ball_' + s), tip: bone('ball_leaf_' + s) }));
   for (const [pre, legs, G] of [['', man, MAN], ['D_', DWF, DWARF]]) {
     const w = P.clips[pre + 'walk']; if (!w || legs.some(q => q.hip == null || q.ball == null)) continue;
-    // where each foot stands flat: the walk's frame with ankle and ball at their lowest
-    const flat = legs.map(q => { let best = 1e9, r = null; for (let f = 0; f < w[1]; f++) { const x = R.get(S + w[0] + f), y = at(x, q.ank)[1] + at(x, q.ball)[1]; if (y < best) { best = y; r = x; } } return Float32Array.from(r); });
+    // where each foot stands flat: the walk's frame with ankle and ball at their lowest. The dwarves walk on their toes in theirs, heels up and boots in the
+    // ground: their feet are laid as they stand in idleCast, and as much higher (metres) as their boots' soles are thick
+    const cast = pre && P.clips.D_idleCast, up = cast ? 0.03 : 0;
+    const flat = legs.map(q => { if (cast) return Float32Array.from(R.get(S + cast[0])); let best = 1e9, r = null; for (let f = 0; f < w[1]; f++) { const x = R.get(S + w[0] + f), y = at(x, q.ank)[1] + at(x, q.ball)[1]; if (y < best) { best = y; r = x; } } return Float32Array.from(r); });
     for (const [name, c] of Object.entries(P.clips)) {
       const m = /^(D_)?(walk|gait1|gait2|jog|push)(_.*)?$/.exec(name); if (!m || (m[1] || '') !== pre || !c[5]) continue;
-      const o = plantTwo(R, S + c[0], c[1], legs, flat, G[m[2]]); await breath();
-      c[5] = o.stride; c[6] = c[6] || 0; c[7] = o.v; for (let f = 0; f < c[1]; f++) done.push(S + c[0] + f);
+      const o = plantTwo(R, S + c[0], c[1], legs, flat, G[m[2]], up); await breath();
+      c[5] = o.stride; c[6] = c[6] || 0; c[7] = o.v; c[8] = o.steps; for (let f = 0; f < c[1]; f++) done.push(S + c[0] + f);
     }
   }
   // the beasts: their walk and run, and a trot between the two for those that run; new rows at the end of the pack
   const nb = P.nb || B.length, W = nb * 12, page = P.page || 0, room = page ? Infinity : 4096 - P.rows, put = [];
   for (const [mk, legs] of Object.entries(LEGS)) {
-    const walk = P.clips[mk + '.walk'], run = P.clips[mk + '.run'], jobs = [];
+    const walk = P.clips[mk + '.walk'], run = P.clips[mk + '.run'], idle = P.clips[mk + '.idle'], jobs = [];
     if (walk && walk[5]) { jobs.push(['walk', walk, BEAST[mk] || (run ? BEAST.walk : BEAST.heavy)]); if (run) jobs.push(['trot', walk, BEAST.trot]); }
     if (run && run[5]) jobs.push(['run', run, BEAST.run]);
     for (const [role, c, g] of jobs) {
       const N = Math.max(c[1], 24), more = N > c[1] || role === 'trot'; if (more && extra.length + N > room) continue;
-      const o = await plantMany(R, S + c[0], c[1], legs, g, N, breath); if (!o) { console.info('next view: ' + mk + '.' + role + ' kept as baked (its legs are not the ones gait.js knows)'); continue; }
+      const o = await plantMany(R, S + c[0], c[1], legs, g, N, breath, STAND.has(mk) && idle ? Float32Array.from(R.get(S + idle[0])) : null); if (!o) { console.info('next view: ' + mk + '.' + role + ' kept as baked (its legs are not the ones gait.js knows)'); continue; }
       const seat = (f) => { const x = f / N * c[1], i = Math.floor(x), t = x - i, a = (S + c[0] + i) * 3, b = (S + c[0] + (i + 1) % c[1]) * 3; return [0, 1, 2].map(k => Math.round(seats[a + k] + (seats[b + k] - seats[a + k]) * t + (k === 1 ? o.dys[f] * 1000 : 0))); };
       const at0 = more ? P.rows + extra.length : S + c[0], sv = seats ? o.rows.map((_, f) => seat(f)) : null;
       if (more) o.rows.forEach((r, f) => extra.push([r, sv && sv[f]]));
@@ -289,7 +296,7 @@ export async function plantGaits(P, u16, seats, breath = () => null) {
   }
   for (const [role, mk, c, o, at0, N, more, sv] of put) {
     if (!more) o.rows.forEach((r, f) => { R.get(at0 + f).set(r); done.push(at0 + f); if (sv) seats.set(sv[f], (at0 + f) * 3); });
-    P.clips[mk + '.' + role] = [at0 - S, N, c[2], 1, N / c[2], o.stride, 0, o.v];
+    P.clips[mk + '.' + role] = [at0 - S, N, c[2], 1, N / c[2], o.stride, 0, o.v, o.steps];
   }
   // back into the pack's matrices
   const total = P.rows + extra.length, cols = page ? Math.ceil(total / page) : 1, was = page ? Math.ceil(P.rows / page) : 1;

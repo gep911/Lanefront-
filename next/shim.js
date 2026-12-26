@@ -26,6 +26,7 @@ const shim = {
   drawn(o) { return ready() && real.drawn ? real.drawn(o) : o; },
   pick(sx, sy, h) { return ready() ? real.pick(sx, sy, h) : null; },
   height(o) { return ready() ? real.height(o) : 0; },
+  barLift(o) { return ready() && real.barLift ? real.barLift(o) : 1; },
   top(o) { return ready() && real.top ? real.top(o) : null; },
   covers(list) { state.covers = list || []; if (ready()) real.covers(list); },
   zoom(f, sx, sy) { if (ready()) real.zoom(f, sx, sy); },

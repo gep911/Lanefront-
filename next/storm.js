@@ -11,7 +11,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cameraProjectionMatrix, cameraViewMatrix, exp, float, max, normalize, uniform, varying, vec2, vec3, vec4, Fn } from 'three/tsl';
 import { AIR, WIND } from './air.js';
-import { STORM } from './stage.js';
+import { SUN } from './sky.js';
 import { createWindLines, past, rocksOf } from './wind.js';
 import { Pool } from './rig.js';
 import { Kit, F, col } from './kit.js';
@@ -25,11 +25,11 @@ const LEAF = { human: ['#7d7a35', '#8a6a2c', '#5f6b2f'], elf: ['#b08a35', '#9a7a
 // ---------------------------------------------------------------- the stroke: one ribbon per branch, always turned to the camera
 const MAXP = 420;
 function createStroke(scene) {
-  const g = new THREE.BufferGeometry(), A = (n) => { const a = new THREE.BufferAttribute(new Float32Array(MAXP * 2 * n), n); a.setUsage(THREE.DynamicDrawUsage); return a; };
+  const g = new THREE.BufferGeometry(), A = (n) => { const a = new THREE.BufferAttribute(new Float32Array(MAXP * 2 * n), n); a.setUsage(THREE.StreamDrawUsage); return a; };
   const pos = A(3), tan = A(3), side = A(2), idx = new Uint16Array(MAXP * 6);
-  g.setAttribute('position', pos); g.setAttribute('sTan', tan); g.setAttribute('sSide', side); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.index.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('position', pos); g.setAttribute('sTan', tan); g.setAttribute('sSide', side); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.index.setUsage(THREE.StreamDrawUsage);
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
-  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }); m.fog = false;
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }); m.fog = false; m.forceSinglePass = true;
   const k = uniform(0), sd = attribute('sSide', 'vec2'), across = varying(sd.x, 'vStroke');
   m.vertexNode = Fn(() => {
     const p = cameraViewMatrix.mul(vec4(attribute('position', 'vec3'), 1)), t = cameraViewMatrix.mul(vec4(attribute('sTan', 'vec3'), 0)).xy;
@@ -75,7 +75,7 @@ function createStroke(scene) {
 export function createStorm(st, c) {
   const { S, scene, camera, fx, world } = c, stroke = createStroke(scene);
   const lk = new Kit(3); lk.box(2.3, 0.14, 1.4, 0, -0.07, 0, '#ffffff', F.TEAM); const leafPool = new Pool(scene, lk.geometry(), c.mat, { cap: 96, shadow: false });
-  const leaves = [], base = { sun: st.sun.color.clone() };
+  const leaves = [];
   let gustIn = rnd(2, 6), boltIn = rnd(6, 12), flash = null, thunder = [], wash = 0;
   const gusts = AIR.gusts.map(g => ({ on: false, at: g.at.value, is: g.is.value })), blowing = () => gusts.filter(g => g.on);
   fx.wind[0] *= 1.5; fx.wind[1] *= 1.5; AIR.calm.value = CALM_WIND; still();
@@ -135,18 +135,13 @@ export function createStorm(st, c) {
   function strike(cam, bolt = Math.random() < 0.55) {
     const at = bolt ? spot(cam) : null, a = rnd(0, 6.283), D = Math.min(1500, cam.dist * 0.9 + 300);
     const x = at ? at.x : cam.tx + Math.cos(a) * D, z = at ? at.z : cam.tz + Math.sin(a) * D, far = Math.hypot(x - cam.tx, z - cam.tz) + cam.dist * 0.4;
-    flash = { t: 0, k: at ? 1 : rnd(0.3, 0.5), bolt: !!at, dir: new THREE.Vector3(x - cam.tx, 0, z - cam.tz).normalize().multiplyScalar(Math.sqrt(1 - st.SUN_DIR.y * st.SUN_DIR.y)).setY(st.SUN_DIR.y) };
+    flash = { t: 0, k: at ? 1 : rnd(0.3, 0.5), bolt: !!at, dir: new THREE.Vector3(x - cam.tx, 0, z - cam.tz).normalize().multiplyScalar(0.8).setY(0.6) };
     AIR.bolt.value.set(x, z, 0, at ? 420 : 760);
     if (at) { const y = gy(x, z); stroke.make(x, y, z, clamp(cam.dist / 900, 0.55, 1.5)); fx.light(x, y + 40, z, '#cfdcff', 5, 260, 0.35); fx.groundGlow(x, y, z, 60, '#a9c4ff', 0.4, 0.5); fx.spark(x, y + 2, z, 10, 60, '#dfe9ff'); }
     thunder.push({ in: clamp(far / 1500, 0.12, 2.2) + (at ? 0 : rnd(0.6, 1.6)), k: at ? clamp(1.15 - far / 4200, 0.45, 1) : 0.4, x: x + S.W / 2, y: z + S.MID, near: !!at && far < 1500 });
   }
-  function light(k, calm) { // k: how bright the lightning is this instant
-    const by = flash && flash.bolt && !calm && k > 0.22; // (the stroke's own light and shadows while it is the brighter)
-    st.lightDir.copy(by ? flash.dir : st.SUN_DIR);
-    st.sun.color.copy(base.sun).lerp(STORM.bolt, clamp(k * 1.5, 0, 1)); st.sun.intensity = STORM.sunK + k * 2.3;
-    st.hemi.intensity = STORM.hemiK * (1 + k * 0.75); AIR.bolt.value.z = k * 0.85;
-    const L = AIR.lit.value; L.copy(STORM.lit); L.r += k * 0.32; L.g += k * 0.36; L.b += k * 0.42;
-  }
+  // k: how bright the lightning is this instant (stage.js has set the sun and the sky for this frame already)
+  function light(k, calm) { st.strike(k, flash && flash.bolt && !calm && k > 0.22 ? flash.dir : null); }
   function blow(dt, cam) { // the gusts move on; what flies with them. Returns how hard it blows round the middle of the view
     const R = viewR(cam), size = clamp(cam.dist / 520, 0.7, 2.6), low = c.level() <= 1 ? 0.5 : 1; let here = 0;
     for (const g of blowing()) {
@@ -188,10 +183,11 @@ export function createStorm(st, c) {
   return {
     // dt: the effects' time (0 while paused); o: { calm: reduced motion, backdrop: behind the menus }
     step(dt, cam, o) {
+      const rage = clamp((st.sky.storm - 0.3) / 0.45, 0, 1);
       if (!o.backdrop && !o.calm && (gustIn -= dt) <= 0) { gust(cam); gustIn = Math.random() < 0.3 ? rnd(0.3, 1.6) : rnd(2.5, 10); } // (now and then a few in a row)
       if (!o.backdrop && !o.calm && (lineIn -= dt) <= 0) { lineIn = rnd(0.12, 0.34); breeze(cam); } // (between gusts too)
       const here = blow(dt, cam); AIR.drift.value.x += WIND[0] * (16 + here * 40) * dt; AIR.drift.value.y += WIND[1] * (16 + here * 40) * dt;
-      if (!o.backdrop && (boltIn -= dt) <= 0) { boltIn = rnd(9, 20); strike(cam, o.calm ? false : undefined); }
+      if (!o.backdrop && (boltIn -= dt * rage) <= 0) { boltIn = rnd(9, 20); strike(cam, o.calm ? false : undefined); } // (only with a storm overhead, or near)
       let k = 0;
       if (flash) {
         flash.t += dt; const t = flash.t;
@@ -206,6 +202,6 @@ export function createStorm(st, c) {
     },
     reset() { leaves.length = 0; thunder.length = 0; flash = null; stroke.k = 0; still(); lines.clear(); due.length = near.length = 0; gustIn = rnd(2, 6); lineIn = rnd(0.5, 2); boltIn = rnd(6, 12); },
     // tests: start one now (cam: view.js's camera)
-    gust, strike, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, lines: near.length, strands: lines.live, sun: st.sun.intensity, wind: fx.wind.slice() }; }
+    gust, strike, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, lines: near.length, strands: lines.live, sun: +SUN.col.value.length().toFixed(3), hour: +st.sky.hour.toFixed(2), storm: +st.sky.storm.toFixed(2), wind: fx.wind.slice() }; }
   };
 }

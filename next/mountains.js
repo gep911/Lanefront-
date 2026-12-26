@@ -8,6 +8,7 @@
 // of the map (view only).
 import * as THREE from 'three/webgpu';
 import { texture, attribute, vec2, float, mix, positionWorld, normalWorld, smoothstep, uv } from 'three/tsl';
+import { LitMaterial } from './light.js';
 import { seenAt, fogged } from './rig.js';
 import { rng } from './kit.js';
 
@@ -125,7 +126,7 @@ export function createMountains(grp, ctx) { // ctx: { noise, detail (textures), 
   let mat = null, cliff = null, meshes = [];
   function material() {
     if (mat) return mat;
-    const m = mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0 }), wp = positionWorld, q = uv(), up = smoothstep(0.45, 0.8, normalWorld.y);
+    const m = mat = new LitMaterial({ roughness: 0.97, metalness: 0 }), wp = positionWorld, q = uv(), up = smoothstep(0.45, 0.8, normalWorld.y);
     // on the cliffs the chiselled face of the rock with a few long streaks down it, on what faces up the ground's own grain
     const face = texture(cliff || (cliff = cliffTexture()), q), s0 = texture(ctx.noise, vec2(q.x.mul(1.7), q.y.mul(0.22))), g0 = texture(ctx.detail, wp.xz.mul(1 / 17)), g1 = texture(ctx.noise, wp.xz.mul(1 / 34));
     const wall = face.r.mul(0.95).add(0.52).mul(face.g.mul(0.5).add(0.5)).mul(s0.g.mul(0.3).add(0.85)).mul(face.b.mul(0.16).add(0.92)), flat = g0.r.mul(0.3).add(g0.g.mul(0.14)).add(g1.g.mul(0.24)).add(0.68);
