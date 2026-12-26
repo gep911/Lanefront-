@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build 22db5c8, 2026-12-25. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build a5620f2, 2026-12-26. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -417,10 +417,14 @@ ul.help li::marker{color:var(--brass)}
 #testroom{position:fixed;left:max(12px,env(safe-area-inset-left));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
 #testroom .hp-head{padding:3px 8px;font-size:11px;letter-spacing:.14em}
 #testroom .trb{display:flex;flex-direction:column;gap:5px;padding:6px 8px 7px}
-#testroom button{text-align:left;display:flex;align-items:center;gap:6px}
-#testroom button small{color:var(--amber);margin-left:auto}
+#testroom button{text-align:left;display:flex;align-items:center;gap:6px;padding:6px 9px;font-size:13px;letter-spacing:.05em;white-space:nowrap}
+#testroom button small{color:var(--amber);margin-left:auto;letter-spacing:0}
 #testroom button .kbd{font-size:11px;padding:0 4px}
-#testroom button.on{border-color:var(--brass);color:#ffe2a0}
+#testroom .tra>span{display:block;margin-bottom:3px;font-size:12.5px;line-height:15px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#testroom .tra em{font-style:normal;color:var(--amber)}
+#testroom .tra>div{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+#testroom .tra button{justify-content:center;padding:4px 0;letter-spacing:0}
+#testroom .tra button.ask{border-color:#c0484d;color:#ffc8b8}
 #testroom p{margin:2px 0 0;font-size:11.5px;line-height:1.35;color:#bdbaa4}
 /* timers and stats (ui.js tmRender): a small panel under the top bar, on the right */
 #timers{position:fixed;right:max(12px,env(safe-area-inset-right));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
@@ -634,7 +638,8 @@ ul.help li::marker{color:var(--brass)}
     <section><h3>Damage type vs armor class</h3><p class="mute" style="margin:4px 0 8px">Applied after the penetration check. A hit that fails to penetrate deals 5% × (pen / armor)² of this, which is why arrows bounce off plate and tanks. Armor bonuses from doctrines, perks and faiths make a unit tougher (+25% armor: 11% less damage taken) but never lift it past what its counters pierce. Hits between units land ×1.3 harder in Age 4 and ×1.5 in Age 5. Only anti-air weapons hit aircraft and airships: balloon guns, gun skiffs, fighters, flak, SAM sites, CIWS and warding spires. Muskets, rifles, machine guns and cannons cannot.</p><div class="scroll"><table id="mx"></table></div></section>
   </div>
 </div>
-<div id="over" class="overlay" hidden><div class="slate" style="width:min(520px,100%);text-align:center;align-items:center"><div class="eyebrow">Engagement over</div><div class="title" id="overT" style="font-size:64px"></div><p id="overP"></p><div class="menuopts"><button id="overB" class="primary">New match</button><button id="overM">Main menu</button></div></div></div>
+<!-- the end of a match (next/juice.js stages and styles it) -->
+<div id="over" class="overlay" style="flex-direction:column;align-items:center" hidden><div class="ov-head"><div class="ov-rays"></div><div class="eyebrow">Engagement over</div><div class="title" id="overT"></div></div><div class="slate" style="width:min(620px,100%);text-align:center;align-items:center"><p id="overP"></p><div class="ov-stats" id="overS"></div><div class="menuopts"><button id="overB" class="primary">New match</button><button id="overM">Main menu</button></div></div></div>
 <div id="online" class="overlay" hidden></div>
 <div id="screen" class="overlay" style="z-index:12;background:radial-gradient(ellipse at 50% 30%,rgba(18,26,21,.9),rgba(4,6,5,.98))">
   <div class="slate" style="width:min(760px,100%)">
@@ -650,8 +655,9 @@ ul.help li::marker{color:var(--brass)}
       <button id="resumeB" hidden>Resume</button>
       <button id="onlineB" title="Play with friends on their own computers, or set up teams against AIs">Play online</button>
       <button id="sandB">Counter sandbox</button>
-      <button id="testB" title="Test your army on the Coast map: the red side only defends, counters what you send with defenses (no artillery) and sea defenses, rebuilds at once, and its HQ cannot fall. A wall that cannot fall stands across the middle, on land and sea; drop it to attack the base. The panel can switch to the inland map">Test room</button>
+      <button id="testB" title="Test your army on the Coast map: the red side only defends, counters what you send with defenses (no artillery) and sea defenses, rebuilds at once, and its HQ cannot fall. A wall that cannot fall stands across the middle, on land and sea; drop it to attack the base. The panel sets the Age you test and can switch to the inland map">Test room</button>
       <button data-gfx title="Graphics quality. Auto starts high and settles on what this computer runs smoothly; it remembers that for next time">Gfx: Auto</button>
+      <button data-shake title="Whether explosions and the hardest hits shake the camera a little. It is off as well while your computer asks for less motion">Shake: On</button>
     </div>
     <p id="gfxNote" class="mono" style="color:var(--amber)" hidden></p>
   </div>
@@ -666,6 +672,7 @@ ul.help li::marker{color:var(--brass)}
 <script src="next/shim.js"></script>
 <script src="ui.js"></script>
 <script src="next/audio.js"></script>
+<script src="next/juice.js"></script>
 <script src="next/music.js"></script>
 <script src="net.js"></script>
 </body>

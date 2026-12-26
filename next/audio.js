@@ -11,6 +11,8 @@
      onPause(fn)        fn(paused) on each change
      volume(bus[, v])   read or set 'master' | 'music' | 'sfx' (0..1, saved); mute([on]), muted, toggleMute()
      onChange(fn)       fn(settings) after any volume or mute change
+     duck(v, hold, back) the music steps back under a great moment (next/juice.js: a new Age): to v of its loudness for `hold`
+                        seconds, then up again over `back`
      nowPlaying(info)   music.js names the playing track here ({title, by, license, url} or null) for the Sound panel
      setSkip(fn)        music.js gives the panel a "Next track" action
      credits(list)      [{title, by, license, url, use}]: the panel's "Music credits" list (CC BY asks for credit in the game)
@@ -54,6 +56,9 @@ const A = {
   get muted() { return set.muted; },
   mute(on) { set.muted = on == null ? true : !!on; changed(); return set.muted; },
   toggleMute() { return A.mute(!set.muted); },
+  duck(v, hold, back) { // (from wherever a dip before it left the music)
+    if (!A.dip) return; const p = A.dip.gain, t = A.ctx.currentTime; p.cancelScheduledValues(t); p.setValueAtTime(p.value, t); p.linearRampToValueAtTime(v, t + 0.25); p.setValueAtTime(v, t + 0.25 + hold); p.linearRampToValueAtTime(1, t + 0.25 + hold + back);
+  },
   nowPlaying(info) { playing = info || null; panelNow(); },
   setSkip(fn) { skip = typeof fn === 'function' ? fn : null; panelNow(); },
   credits(list) { credits = Array.isArray(list) ? list : []; panelCredits(); }
@@ -83,10 +88,10 @@ function unlock(e) {
     const lim = ctx.createDynamicsCompressor(); // a safety limiter: music and a big battle together never clip
     lim.threshold.value = -3; lim.knee.value = 2; lim.ratio.value = 16; lim.attack.value = 0.003; lim.release.value = 0.2;
     lim.connect(ctx.destination);
-    const master = ctx.createGain(), music = ctx.createGain(), sfx = ctx.createGain();
-    master.connect(lim); music.connect(master); sfx.connect(master);
+    const master = ctx.createGain(), music = ctx.createGain(), sfx = ctx.createGain(), dip = ctx.createGain();
+    master.connect(lim); music.connect(dip); dip.connect(master); sfx.connect(master);
     master.gain.value = gainOf('master'); music.gain.value = gainOf('music'); sfx.gain.value = gainOf('sfx');
-    Object.assign(A, { ctx, master, music, sfx });
+    Object.assign(A, { ctx, master, music, sfx }); A.dip = dip;
     while (readyFns.length) call(readyFns.shift(), ctx);
   }
   if (A.ctx.state === 'suspended' && !document.hidden) A.ctx.resume().catch(() => { /* needs another gesture */ });

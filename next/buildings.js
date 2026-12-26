@@ -511,7 +511,6 @@ export function scaffoldGeometry() {
   k.beam([-16, 0, 15], [16, 24, 15], 0.5, P.plankL); k.beam([16, 0, -15], [-16, 24, -15], 0.5, P.plankL);
   return k.geometry();
 }
-// rubble left where a building fell: a heap of its Age's stone and beams
 // team banners on a building model that has no team colour of its own (a quarry yard, the Elves' spring and grove): [x, z, h]
 // a castle's ballista on a building model's top (the low-poly castle's swivel gun is too small up there): a big crossbow on a
 // turntable, the whole of it the TURRET part so it turns to its target; at = the model's top, in sim units
@@ -540,13 +539,6 @@ export function navyGeometry(age) { const k = new Kit(12); mast(k, age, -15, 0, 
 export function warGeometry(age) { const k = new Kit(13); warTable(k, age, 15, 0, 14); standards(k, age, -16, 14, 34); return k.geometry(); }
 // what stands beside a borrowed hall (null: a building with a model of its own)
 export const yardOf = (own, age) => NAVY_KEYS.has(own) ? navyGeometry(age) : WAR_KEYS.has(own) ? warGeometry(age) : null;
-export function rubbleGeometry(age, big) {
-  const s = AGE_STYLE[age] || AGE_STYLE[1], k = new Kit(hash('rubble' + age + big)), n = big ? 40 : 18, R = big ? 26 : 15;
-  k.cyl(R, R * 0.7, 2.2, 0, 0, 0, shade(s.stoneD, 0.8), 9);
-  for (let i = 0; i < n; i++) { const a = k.r(0, PI * 2), r = k.r(0, R * 0.9), sz = k.r(1.5, 4.5); k.box(sz, sz * k.r(0.5, 1), sz * k.r(0.6, 1.2), Math.cos(a) * r, k.r(0, 2.6), Math.sin(a) * r, i % 4 ? s.stone : s.wall, 0, { ry: k.r(0, 3), rx: k.r(-0.4, 0.4), rz: k.r(-0.4, 0.4) }); }
-  for (let i = 0; i < n / 4; i++) { const a = k.r(0, PI * 2), r = k.r(0, R * 0.7); k.box(k.r(6, 12), 0.8, 0.8, Math.cos(a) * r, k.r(1, 3), Math.sin(a) * r, age >= 3 ? P.ironD : P.timberD, 0, { ry: k.r(0, 3), rz: k.r(-0.5, 0.5) }); }
-  return k.geometry(4);
-}
 
 // ---------------------------------------------------------------- build
 const cache = new Map();

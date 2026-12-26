@@ -9,16 +9,19 @@
 // Humanity's ships of Age 5 are built from code instead (tools/next-ships/hum_a5.py): armored steel with moving parts (d.parts,
 // d.part) and the points their shots leave from (d.muz: per weapon of the sim's unit the points that take turns, in the model's
 // metres, a 4th number the way a fixed gun faces in degrees, 90 to starboard; those of a turret turn with it).
+// A race may have an Age's ships to itself (race-packs.js ships: assets/next/ships-a<age>-<race>.json, the same layout and keys,
+// 'elf:galley'): what that pack holds is drawn from there, the rest from the Age's shared one.
 import * as THREE from 'three/webgpu';
 import { rigMaterial, warmUp } from './rig.js';
 import { atlasPages } from './atlas.js';
 import { bytes, fetchPack } from './unpack.js';
+import { racePack } from './race-packs.js';
 
-// models that lie stern first in their pack (guns, torpedo tubes and bridges pointing aft): turned round as they load
+// models that lie stern first in their Age's shared pack (guns, torpedo tubes and bridges pointing aft): turned round as they load
 const TURNED = new Set(['elf:psalterfrigate', 'elf:cmdcruiser', 'elf:arsenalship', 'elf:basilicacarrier', 'dwf:basilicacarrier', 'elf:bombketch', 'elf:catbarge', 'orc:huntersub']);
 
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
-const packs = new Map(); // age -> { state: 'loading' | 'ready' | 'failed', models: Map(race:key -> model), mat }
+const packs = new Map(); // age, or '<age>-<race>' -> { state: 'loading' | 'ready' | 'failed', models: Map(race:key -> model), mat }
 // the Ages whose pack is in the game: GEP sees every model before it goes in, so a pack's Age is added here once it is approved.
 // localStorage lf.ships = 'all' fetches any Age's pack (to look at a new bake in the game), 'low' keeps the low-poly ships.
 const AGES = new Set([1, 2, 3, 4, 5]); // GEP 2026-12-21 01:40 UTC: all five Ages in
@@ -26,24 +29,29 @@ let mode = '';
 try { mode = (typeof localStorage !== 'undefined' && localStorage.getItem('lf.ships')) || ''; } catch (e) { /* no storage */ }
 const off = mode === 'low', any = mode === 'all';
 
-async function loadPack(age) {
-  const P = { state: 'loading', models: new Map(), mat: null };
-  packs.set(age, P);
+async function loadPack(age, race = null) {
+  const id = race ? age + '-' + race : age, P = { state: 'loading', models: new Map(), mat: null };
+  packs.set(id, P);
   try {
-    const J = await fetchPack(new URL('../assets/next/ships-a' + age + '.json', import.meta.url).href);
+    const J = await fetchPack(new URL('../assets/next/ships-a' + id + '.json', import.meta.url).href);
     // one atlas, or (an Age whose sharper textures need more room) several pages, each model naming its page
-    const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, plates: true }));
+    const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, thin: !!J.thin, plates: !J.gem, painted: !!J.gem, gem: !!J.gem, glass: J.glass || 0, tall: 20 }));
     P.mat = mats[0];
-    for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: d.id || k, d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
+    for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: (race ? id + ':' : '') + (d.id || k), turned: !race && TURNED.has(k), d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
     await warmUp(mats.map(mat => { const m = [...P.models.values()].find(m => m.mat === mat); return m && [shipGeometry(m, 20), mat]; }).filter(Boolean));
     P.state = 'ready';
-  } catch (e) { P.state = 'failed'; if (!String(e.message).startsWith('404')) console.warn('next view: ship models of Age ' + age + ' not loaded, keeping the low-poly ships', e); }
+  } catch (e) { P.state = 'failed'; if (!String(e.message).startsWith('404')) console.warn('next view: ship models of Age ' + id + ' not loaded, keeping ' + (race ? 'the shared ones' : 'the low-poly ships'), e); }
 }
 
 // the model for a ship of this Age and race (race: hum, orc, elf, dwf; key: the sim's unit key), or null (draw the low-poly
 // one). The first call for an Age starts fetching its pack.
 export function shipModel(age, race, key) {
   if (off || !(any || AGES.has(age))) return null;
+  if (racePack('ships', age, race)) { // its race's own pack first; the Age's only for what that one lacks
+    const own = packs.get(age + '-' + race); if (!own) { loadPack(age, race); return null; }
+    if (own.state === 'loading') return null;
+    const m = own.state === 'ready' && own.models.get(race + ':' + key); if (m) return m;
+  }
   const P = packs.get(age);
   if (!P) { loadPack(age); return null; }
   return P.state === 'ready' ? P.models.get((race || 'hum') + ':' + key) || null : null;
@@ -55,7 +63,7 @@ export function shipGeometry(mdl, len, at = null) {
   const k = Math.round(len * 100) / 100 + (at ? '@' + at : '');
   if (mdl.geo.has(k)) return mdl.geo.get(k);
   const u8 = bytes(mdl.d.b64), dv = new DataView(u8.buffer), nv = dv.getUint32(0, true), ni = dv.getUint32(4, true), big = dv.getUint32(8, true), Q = mdl.posQ;
-  const sc = len / Math.max(1e-3, mdl.d.size[0]), way = TURNED.has(mdl.key) ? [-1, 1, -1] : [1, 1, 1];
+  const sc = len / Math.max(1e-3, mdl.d.size[0]), way = mdl.turned ? [-1, 1, -1] : [1, 1, 1];
   let o = 16;
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2), vc = new Float32Array(nv * 4);
   for (let i = 0; i < nv; i++) { for (let c = 0; c < 3; c++) pos[i * 3 + c] = dv.getInt16(o + c * 2, true) / Q * sc * way[c] + (at ? at[c] : 0); o += 6; }

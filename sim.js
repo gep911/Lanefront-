@@ -85,7 +85,8 @@ function unitCap(s, pl, k) {
   if (s.cmdrs) for (const c of s.cmdrs) if (c.pl === pl && c.k === k && c.cap) return c.cap;
   return s.cap || MAX_UNITS;
 }
-function armyOf(s, pl, k) { k = k || 0; let n = 0; for (const u of s.units) if (u.alive && u.pl === pl && (u.k || 0) === k) n++; return n; }
+// Fishing boats take no unit spots (GEP 2026-12-25: "It also shouldnt take Unit spots"): every count against a cap skips them (def.fish).
+function armyOf(s, pl, k) { k = k || 0; let n = 0; for (const u of s.units) if (u.alive && !u.def.fish && u.pl === pl && (u.k || 0) === k) n++; return n; }
 const WALL_GAP = 32, SPEED_K = 0.6, HP_K = 3, DMG_K = 3, CD_K = 2, HQ_CELLS = [35, 43, 51]; // HQ fills column 3, rows 4-6 (the middle of 11)
 
 // ---------- deterministic math (online play) ----------
@@ -821,7 +822,7 @@ const SUPPORT = {
       { names: ['Deck crews', 'Gun drill', 'Rangekeepers', 'Combat data systems', 'Broadside litanies'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], rof: 0.15, range: 0.1 }, text: 'Ships and submarines: +15% fire rate, +10% range (artillery ships: +8%)' },
       { minAge: 5, names: [null, null, null, null, 'Tide engines'], tag: 'Fleet', fx: { cls: ['ship', 'sub'], speed: 0.2 }, text: 'Ships and submarines: +20% speed' },
       { minAge: 3, names: [null, null, 'Emergency shipbuilding', 'Modular shipyards', 'Keel-forge rites'], tag: 'Logistics', fx: { seaRate: 0.25 }, text: 'Sea buildings put out their ships 25% faster' },
-      { names: ['Fishmongers\' guild', 'Salting houses', 'Cannery fleets', 'Fish-finding sonar', 'Brine tithes'], tag: 'Economy', fx: { fish: 0.3 }, text: 'Fishing boats bring in 30% more Material' },
+      { names: ['Fishmongers\' guild', 'Salting houses', 'Cannery fleets', 'Fish-finding sonar', 'Brine tithes'], tag: 'Economy', fx: { fish: 0.3 }, text: 'Fishing buildings bring in 30% more Material' },
       { minAge: 4, names: [null, null, null, 'Automated damage control', 'Mending psalms'], tag: 'Fleet', fx: { shipRegen: 0.01 }, text: 'Ships and submarines mend 1% of their HP per second' },
       { minAge: 5, names: [null, null, null, null, 'Choir of the deep'], tag: 'Fleet', fx: { fleet: 0.3 }, text: 'Support ships: their repairs, wards and spur on nearby ships are 30% stronger' },
       { minAge: 2, names: [null, 'Shore batteries', 'Coastal artillery corps', 'Coastal radar net', 'Tide wardens'], tag: 'Defense', fx: { seaDef: 0.3 }, text: 'Sea defenses: +30% damage' },
@@ -885,24 +886,24 @@ if (RC) for (const k in RC.RAW) UNITS[k] = JSON.parse(JSON.stringify(RC.RAW[k]))
 // of every base that has a coast (the Coast map's strait, the island map's sea arms), anywhere their quay meets the water
 // (GEP 2026-12-21: "water buildings have to be adjacent/partially on the water"; spotErr). Six lines
 // run through the five Ages, all shared by the four races:
-//   fishing (econ):   boats that fish your half of the sea and earn Material while they are out (a Material building; raiders sink them)
+//   fishing (econ):   a Material building, the equal of the land one of its Age, with one boat that fishes your half of the sea (wharfStep)
 //   underwater:       swimmers, then submarines: hidden below the surface, torpedoes for hulls; only lookouts and sonar find them
 //   fighter ship:     wins against other ships and carries anti-air (from the Gunpowder Age; depth charges from World War)
 //   artillery ship:   long-range guns, the one ship that shells the land: soldiers, tanks and buildings along the coast
 //   support ship:     repairs and spurs the ships near it, finds submarines with its lookouts or sonar, and still fights hard
-//   sea defense:      a harbor tower, sea fort, coastal fortress, missile battery or tide bastion on the shore: shoots ships and the
-//                     land around it, and hunts submarines
+//   sea defense:      a harbor tower, sea fort, coastal fortress, missile battery or tide bastion on the shore: hits everything that
+//                     floats or dives, artillery ships and submarines too, and nothing on land
 // Who can hit what (damage): a surface ship (cls 'ship') only takes hits from weapons with `sea` (naval guns, torpedoes, the
 // bombs, rockets and guns of aircraft); a submarine (cls 'sub') only from `asw` weapons (depth charges, harpoons, torpedoes).
 // `seaOnly` naval weapons cannot reach the land, apart from the sea buildings on the shore. Soldiers, tanks and land defenses
 // cannot shoot at ships at all.
 const NAVAL_UNITS = {
   // Age 1 (Medieval)
-  fishboat: { name: 'Fishing boat', age: 1, cls: 'ship', sea: true, fish: 1.8, hp: 70, armor: 1, speed: 32, r: 8, cost: 40, cycle: 20, look: 'fishboat', weapons: [],
-    blurb: 'A sailing smack with nets. It fishes your half of the sea and brings in Material while it is out; it runs home from enemy ships. Does not fight.' },
+  fishboat: { name: 'Fishing boat', age: 1, cls: 'ship', sea: true, fish: true, hp: 70, armor: 1, speed: 32, r: 8, cost: 40, cycle: 20, look: 'fishboat', weapons: [],
+    blurb: 'A sailing smack with nets. It fishes your half of the sea and runs home from enemy ships. Takes no unit spot. Does not fight.' },
   borer: { name: 'Hull-borer', age: 1, cls: 'sub', sea: true, sub: true, swim: true, hp: 40, armor: 0, speed: 36, r: 5, cost: 55, cycle: 8, look: 'borer',
     weapons: [{ name: 'Auger and knife', type: 'torp', dmg: 28, pen: 8, range: 12, cd: 2, melee: true, sea: true, asw: true, seaOnly: true }],
-    blurb: 'Swimmers who slip under the water and bore holes in enemy hulls. Hidden below the surface: only lookouts close by (a chaplain\'s cog, a harbor tower) or its own attack give it away, and only other swimmers and a chaplain\'s cog can hurt it.' },
+    blurb: 'Swimmers who slip under the water and bore holes in enemy hulls. Hidden below the surface: only lookouts close by (a chaplain\'s cog, a harbor tower) or its own attack give it away, and only other swimmers, a chaplain\'s cog and a harbor tower\'s harpoons can hurt it.' },
   galley: { name: 'War galley', age: 1, cls: 'ship', sea: true, hp: 380, armor: 4, speed: 34, r: 14, cost: 220, cycle: 16, look: 'galley',
     weapons: [{ name: 'Deck ballista', type: 'pierce', dmg: 44, pen: 9, range: 170, cd: 2.6, proj: 'bolt', sea: true, seaOnly: true },
               { name: 'Bronze ram', type: 'pen', dmg: 80, pen: 10, range: 16, cd: 4, melee: true, sea: true, seaOnly: true }],
@@ -916,11 +917,11 @@ const NAVAL_UNITS = {
               { name: 'Boathooks and nets', type: 'blade', dmg: 45, pen: 6, range: 60, cd: 1.6, asw: true, seaOnly: true }],
     blurb: 'A tall cog with a chaplain and carpenters aboard: patches up the most damaged ship near it, blesses a ship under fire with a ward, and ships near it shoot 15% faster. Its lookouts spot swimmers and its crew hooks them out of the water. Crossbowmen line its rails.' },
   // Age 2 (Gunpowder)
-  whaler: { name: 'Whaler', age: 2, cls: 'ship', sea: true, fish: 2.6, hp: 110, armor: 3, speed: 32, r: 9, cost: 60, cycle: 20, look: 'whaler', weapons: [],
-    blurb: 'A whaling brig with its boats and try-works. It hunts your half of the sea and brings in Material while it is out; it runs home from enemy ships. Does not fight.' },
+  whaler: { name: 'Whaler', age: 2, cls: 'ship', sea: true, fish: true, hp: 110, armor: 3, speed: 32, r: 9, cost: 60, cycle: 20, look: 'whaler', weapons: [],
+    blurb: 'A whaling brig with its boats and try-works. It hunts your half of the sea and runs home from enemy ships. Takes no unit spot. Does not fight.' },
   divingboat: { name: 'Diving boat', age: 2, cls: 'sub', sea: true, sub: true, hp: 170, armor: 10, speed: 24, r: 8, cost: 170, cycle: 13, look: 'divingboat',
     weapons: [{ name: 'Spar torpedo', type: 'torp', dmg: 150, pen: 24, range: 30, cd: 6, proj: 'torpedo', sea: true, asw: true, seaOnly: true }],
-    blurb: 'A hand-cranked iron boat that runs under the water and rams a charge on a pole into a hull. Hidden until it strikes; lookouts and sea forts find it, and only other boats under the water and surgeon sloops can sink it.' },
+    blurb: 'A hand-cranked iron boat that runs under the water and rams a charge on a pole into a hull. Hidden until it strikes; lookouts and sea forts find it, and only other boats under the water, surgeon sloops and sea forts can sink it.' },
   frigate: { name: 'Frigate', age: 2, cls: 'ship', sea: true, hp: 950, armor: 14, speed: 36, r: 16, cost: 420, cycle: 18, look: 'frigate',
     weapons: [{ name: 'Broadside', type: 'pen', dmg: 68, pen: 30, range: 210, cd: 3, proj: 'shell', sea: true, seaOnly: true },
               { name: 'Swivel guns', type: 'aa', dmg: 13, pen: 10, range: 130, cd: 1, proj: 'bullet', air: true, airOnly: true }],
@@ -934,11 +935,11 @@ const NAVAL_UNITS = {
               { name: 'Sounding grenades', type: 'blast', dmg: 40, pen: 18, range: 100, cd: 3, splash: 18, proj: 'shell', asw: true, seaOnly: true }],
     blurb: 'A sloop with a surgeon and a carpenters\' crew: repairs the two most damaged ships near it, hangs mantlets on a ship under fire, and ships near it shoot 15% faster for 10% more damage. Its boats fend off spar torpedoes, its lookouts spot diving boats and its grenades sink them; carronades hit hard.' },
   // Age 3 (World War)
-  trawler: { name: 'Steam trawler', age: 3, cls: 'ship', sea: true, fish: 3.6, hp: 240, armor: 8, speed: 32, r: 10, cost: 90, cycle: 20, look: 'trawler', weapons: [],
-    blurb: 'A steam trawler that drags its nets through your half of the sea and brings in Material while it is out; it runs home from enemy ships. Does not fight.' },
+  trawler: { name: 'Steam trawler', age: 3, cls: 'ship', sea: true, fish: true, hp: 240, armor: 8, speed: 32, r: 10, cost: 90, cycle: 20, look: 'trawler', weapons: [],
+    blurb: 'A steam trawler that drags its nets through your half of the sea and runs home from enemy ships. Takes no unit spot. Does not fight.' },
   patrolsub: { name: 'Patrol submarine', age: 3, cls: 'sub', sea: true, sub: true, hp: 620, armor: 40, speed: 26, r: 11, cost: 440, cycle: 18, look: 'patrolsub',
     weapons: [{ name: 'Torpedoes', type: 'torp', dmg: 400, pen: 120, range: 230, cd: 7, proj: 'torpedo', sea: true, asw: true, seaOnly: true }],
-    blurb: 'A diesel boat that hunts below the surface with torpedoes: heavy ships and trawlers are its prey. Hidden until it fires; sonar on destroyers, corvettes and coastal forts finds it, and only other submarines, escort corvettes and strikes can sink it.' },
+    blurb: 'A diesel boat that hunts below the surface with torpedoes: heavy ships and trawlers are its prey. Hidden until it fires; sonar on destroyers, corvettes and coastal forts finds it, and only other submarines, escort corvettes, coastal fortresses and strikes can sink it.' },
   destroyer: { name: 'Destroyer', age: 3, cls: 'ship', sea: true, hp: 1700, armor: 70, speed: 42, r: 16, cost: 640, cycle: 20, look: 'destroyer', sonar: 110,
     weapons: [{ name: '5-inch guns', type: 'pen', dmg: 130, pen: 95, range: 270, cd: 2.6, proj: 'shell', sea: true, seaOnly: true },
               { name: 'AA guns', type: 'aa', dmg: 9, pen: 16, range: 230, cd: 0.25, proj: 'bullet', air: true, airOnly: true }],
@@ -954,11 +955,11 @@ const NAVAL_UNITS = {
               { name: 'Pom-pom', type: 'aa', dmg: 8, pen: 14, range: 200, cd: 0.3, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'An escort with a repair crew and long-range sonar: mends the two most damaged ships near it, lays a smoke screen round a ship under fire, spurs their gunners (+15% fire rate and damage), shoots down torpedoes running at the fleet, finds submarines far off and throws hedgehog bombs on them.' },
   // Age 4 (Modern)
-  factorytrawler: { name: 'Factory trawler', age: 4, cls: 'ship', sea: true, fish: 5.2, hp: 700, armor: 30, speed: 32, r: 12, cost: 160, cycle: 20, look: 'factorytrawler', weapons: [],
-    blurb: 'A stern trawler with a fish factory below decks. It works your half of the sea and brings in Material while it is out; it runs home from enemy ships. Does not fight.' },
+  factorytrawler: { name: 'Factory trawler', age: 4, cls: 'ship', sea: true, fish: true, hp: 700, armor: 30, speed: 32, r: 12, cost: 160, cycle: 20, look: 'factorytrawler', weapons: [],
+    blurb: 'A stern trawler with a fish factory below decks. It works your half of the sea and runs home from enemy ships. Takes no unit spot. Does not fight.' },
   huntersub: { name: 'Hunter-killer sub', age: 4, cls: 'sub', sea: true, sub: true, hp: 2100, armor: 420, speed: 32, r: 12, cost: 1400, cycle: 22, look: 'huntersub', sonar: 160,
     weapons: [{ name: 'Heavy torpedoes', type: 'torp', dmg: 1700, pen: 700, range: 360, cd: 7, proj: 'torpedo', sea: true, asw: true, seaOnly: true }],
-    blurb: 'A nuclear attack submarine: wire-guided heavy torpedoes break any hull, and it hunts other submarines with its own sonar. Hidden until it fires; frigates, cruisers and coastal batteries find it, and only other submarines, command cruisers and strikes (an ICBM) can sink it.' },
+    blurb: 'A nuclear attack submarine: wire-guided heavy torpedoes break any hull, and it hunts other submarines with its own sonar. Hidden until it fires; frigates, cruisers and coastal batteries find it, and only other submarines, command cruisers, coastal batteries and strikes (an ICBM) can sink it.' },
   missilefrigate: { name: 'Missile frigate', age: 4, cls: 'ship', sea: true, hp: 3800, armor: 480, speed: 42, r: 16, cost: 1700, cycle: 22, look: 'missilefrigate', sonar: 140,
     weapons: [{ name: 'Anti-ship missiles', type: 'pen', dmg: 1300, pen: 720, range: 440, cd: 5, proj: 'rocket', sea: true, seaOnly: true },
               { name: 'Ship SAMs', type: 'aa', dmg: 420, pen: 280, range: 440, cd: 3.5, proj: 'rocket', air: true, airOnly: true },
@@ -975,11 +976,11 @@ const NAVAL_UNITS = {
               { name: 'Point defense', type: 'aa', dmg: 25, pen: 60, range: 220, cd: 0.2, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'A fleet flagship with damage-control teams and a towed sonar: repairs the two most damaged ships near it, and ships in its data link shoot 15% faster, hit 15% harder and reach 10% further (artillery ships 8%). It jams the guidance of a ship under fire, shoots down torpedoes running at the fleet, finds submarines far off and rockets torpedoes onto them.' },
   // Age 5 (Techgothic)
-  tithetrawler: { name: 'Tithe trawler', age: 5, cls: 'ship', sea: true, fish: 8, hp: 1800, armor: 80, speed: 32, r: 13, cost: 300, cycle: 20, look: 'tithetrawler', weapons: [],
-    blurb: 'An iron trawler blessed to harvest the deep. It works your half of the sea and brings in Material while it is out; it runs home from enemy ships. Does not fight.' },
+  tithetrawler: { name: 'Tithe trawler', age: 5, cls: 'ship', sea: true, fish: true, hp: 1800, armor: 80, speed: 32, r: 13, cost: 300, cycle: 20, look: 'tithetrawler', weapons: [],
+    blurb: 'An iron trawler blessed to harvest the deep. It works your half of the sea and runs home from enemy ships. Takes no unit spot. Does not fight.' },
   leviathan: { name: 'Leviathan reliquary', age: 5, cls: 'sub', sea: true, sub: true, hp: 6400, armor: 1100, speed: 30, r: 14, cost: 3200, cycle: 26, look: 'leviathan', sonar: 200,
     weapons: [{ name: 'Grief torpedoes', type: 'torp', dmg: 4600, pen: 1500, range: 400, cd: 7, proj: 'torpedo', sea: true, asw: true, seaOnly: true }],
-    blurb: 'A drowned reliquary that swims the abyss and looses grief torpedoes that split the heaviest hulls. Hidden until it strikes; Psalter frigates, Sanctum barques and tide bastions hear it, and only other leviathans, Sanctum barques and strikes can sink it.' },
+    blurb: 'A drowned reliquary that swims the abyss and looses grief torpedoes that split the heaviest hulls. Hidden until it strikes; Psalter frigates, Sanctum barques and tide bastions hear it, and only other leviathans, Sanctum barques, tide bastions and strikes can sink it.' },
   psalterfrigate: { name: 'Psalter frigate', age: 5, cls: 'ship', sea: true, hp: 9500, armor: 1150, speed: 40, r: 17, cost: 3600, cycle: 24, look: 'psalterfrigate', sonar: 160,
     weapons: [{ name: 'Lance batteries', type: 'energy', dmg: 1500, pen: 1450, range: 440, cd: 3.6, proj: 'beam', sea: true, seaOnly: true },
               { name: 'Halo flak', type: 'aa', dmg: 650, pen: 480, range: 440, cd: 3, proj: 'beam', air: true, airOnly: true }],
@@ -1042,15 +1043,17 @@ if (RC) {
   Object.assign(BUILDINGS, RB);
 }
 // The six sea lines (see NAVAL_UNITS): each stands on the shore, and an Age-up refits it to the next one like any
-// building. Shared by every race. fishing: a Material building (counts toward the limit) whose boats bring in the Material;
-// keep: how many of its own a building keeps afloat (fishing boats, support ships), a lost one replaced.
+// building. Shared by every race. fishing: a Material building, the equal of the land one of its Age (GEP 2026-12-25: "Make sure
+// the sea material gathering building is equal that of the land"): price, draw and income are copied from it below, so the two
+// never part. It has one boat out (GEP the same day: "1 ship per building"; wharfStep).
+// keep: how many of its own a building keeps afloat (support ships, carriers), a lost one replaced.
 const NAVAL_BUILDINGS = {
   // fishing
-  wharf:        { name: 'Fishing wharf', age: 1, cat: 'econ', sea: true, fishing: true, unit: 'fishboat', keep: 2, cost: 160, next: 'whalestation' },
-  whalestation: { name: 'Whaling station', age: 2, cat: 'econ', sea: true, fishing: true, unit: 'whaler', keep: 2, cost: 230, next: 'trawlerport' },
-  trawlerport:  { name: 'Trawler port', age: 3, cat: 'econ', sea: true, fishing: true, unit: 'trawler', keep: 2, cost: 320, next: 'factorydock' },
-  factorydock:  { name: 'Factory-ship dock', age: 4, cat: 'econ', sea: true, fishing: true, unit: 'factorytrawler', keep: 2, cost: 600, next: 'tithequay' },
-  tithequay:    { name: 'Tithe quay', age: 5, cat: 'econ', sea: true, fishing: true, unit: 'tithetrawler', keep: 2, cost: 1000 },
+  wharf:        { name: 'Fishing wharf', age: 1, cat: 'econ', sea: true, fishing: true, unit: 'fishboat', next: 'whalestation' },
+  whalestation: { name: 'Whaling station', age: 2, cat: 'econ', sea: true, fishing: true, unit: 'whaler', next: 'trawlerport' },
+  trawlerport:  { name: 'Trawler port', age: 3, cat: 'econ', sea: true, fishing: true, unit: 'trawler', next: 'factorydock' },
+  factorydock:  { name: 'Factory-ship dock', age: 4, cat: 'econ', sea: true, fishing: true, unit: 'factorytrawler', next: 'tithequay' },
+  tithequay:    { name: 'Tithe quay', age: 5, cat: 'econ', sea: true, fishing: true, unit: 'tithetrawler' },
   // underwater
   divecove:     { name: 'Divers\' cove', age: 1, cat: 'spawner', sea: true, unit: 'borer', cost: 200, draw: 2, next: 'subworks' },
   subworks:     { name: 'Submersible works', age: 2, cat: 'spawner', sea: true, unit: 'divingboat', cost: 300, draw: 3, next: 'subpen' },
@@ -1079,21 +1082,33 @@ const NAVAL_BUILDINGS = {
   carrieryard:  { name: 'Carrier yard', age: 3, cat: 'spawner', sea: true, unit: 'fleetcarrier', keep: 1, cost: 1500, draw: 6, next: 'carrierdock' },
   carrierdock:  { name: 'Supercarrier dock', age: 4, cat: 'spawner', sea: true, unit: 'supercarrier', keep: 1, cost: 3200, draw: 8, next: 'basilicabasin' },
   basilicabasin:{ name: 'Basilica basin', age: 5, cat: 'spawner', sea: true, unit: 'basilicacarrier', keep: 1, cost: 6200, draw: 11 },
-  // sea defenses: they guard the shore, shoot ships and whatever comes near them on land, and their lookouts or sonar find
-  // submarines (only submarines, support ships and strikes can hurt one: GEP 2026-12-19)
+  // sea defenses (GEP 2026-12-25: "should be able to hit all sea units of its age, including submarines and artillery ships, but it
+  // cant attack land units"): every gun is for the water alone (seaOnly). The first one is the main battery against ships; the long
+  // gun reaches a little further than the artillery ship of its Age (400, 460, 560, 760, 960), so none of them can shell it from out
+  // of its reach; and one weapon hunts submarines (asw), a little beyond their torpedoes and within its own sonar. It spots ships on
+  // the open water, and the submarines its sonar finds, out to its longest gun (updateVision).
   harbortower:  { name: 'Harbor tower', age: 1, cat: 'defense', sea: true, cost: 240, hp: 900, sonar: 140, next: 'seafort',
-                  weapons: [{ name: 'Harbor ballistas', type: 'pierce', dmg: 50, pen: 9, range: 220, cd: 2.6, proj: 'bolt', sea: true },
-                            { name: 'Harpoons', type: 'pierce', dmg: 22, pen: 6, range: 110, cd: 1.4, proj: 'bolt', sea: true }] },
+                  weapons: [{ name: 'Harbor ballistas', type: 'pierce', dmg: 50, pen: 9, range: 220, cd: 2.6, proj: 'bolt', sea: true, seaOnly: true },
+                            { name: 'Harpoons', type: 'pierce', dmg: 22, pen: 6, range: 110, cd: 1.4, proj: 'bolt', sea: true, asw: true, seaOnly: true },
+                            { name: 'Stone thrower', type: 'blast', dmg: 36, pen: 10, range: 430, cd: 6, splash: 18, proj: 'shell', sea: true, seaOnly: true }] },
   seafort:      { name: 'Sea fort', age: 2, cat: 'defense', sea: true, cost: 420, hp: 1500, sonar: 170, next: 'coastfort',
-                  weapons: [{ name: 'Sea battery', type: 'pen', dmg: 110, pen: 40, range: 260, cd: 3.2, proj: 'shell', sea: true },
-                            { name: 'Grenade gallery', type: 'blast', dmg: 50, pen: 20, range: 130, cd: 2.6, splash: 18, proj: 'shell', sea: true }] },
+                  weapons: [{ name: 'Sea battery', type: 'pen', dmg: 110, pen: 40, range: 260, cd: 3.2, proj: 'shell', sea: true, seaOnly: true },
+                            { name: 'Grenade gallery', type: 'blast', dmg: 50, pen: 20, range: 130, cd: 2.6, splash: 18, proj: 'shell', sea: true, asw: true, seaOnly: true },
+                            { name: 'Long culverins', type: 'pen', dmg: 64, pen: 30, range: 490, cd: 7, proj: 'shell', sea: true, seaOnly: true }] },
   coastfort:    { name: 'Coastal fortress', age: 3, cat: 'defense', sea: true, cost: 950, hp: 3200, sonar: 270, next: 'coastmissile',
-                  weapons: [{ name: 'Coastal guns', type: 'pen', dmg: 260, pen: 130, range: 360, cd: 3.6, proj: 'shell', sea: true }] },
+                  weapons: [{ name: 'Coastal guns', type: 'pen', dmg: 260, pen: 130, range: 360, cd: 3.6, proj: 'shell', sea: true, seaOnly: true },
+                            { name: 'Depth charge throwers', type: 'blast', dmg: 115, pen: 80, range: 260, cd: 5, splash: 26, proj: 'shell', asw: true, seaOnly: true },
+                            { name: 'Long rifles', type: 'pen', dmg: 260, pen: 130, range: 600, cd: 8, proj: 'shell', sea: true, seaOnly: true }] },
   coastmissile: { name: 'Coastal missile battery', age: 4, cat: 'defense', sea: true, cost: 2200, hp: 5600, sonar: 400, next: 'tidebastion',
-                  weapons: [{ name: 'Anti-ship missiles', type: 'pen', dmg: 1600, pen: 760, range: 500, cd: 5, proj: 'rocket', sea: true }] },
+                  weapons: [{ name: 'Anti-ship missiles', type: 'pen', dmg: 1600, pen: 760, range: 500, cd: 5, proj: 'rocket', sea: true, seaOnly: true },
+                            { name: 'Anti-submarine rockets', type: 'torp', dmg: 500, pen: 600, range: 390, cd: 5.5, proj: 'rocket', asw: true, seaOnly: true },
+                            { name: 'Cruise missiles', type: 'pen', dmg: 660, pen: 720, range: 820, cd: 10, proj: 'rocket', sea: true, seaOnly: true }] },
   tidebastion:  { name: 'Tide bastion', age: 5, cat: 'defense', sea: true, cost: 4400, hp: 9000, sonar: 450,
-                  weapons: [{ name: 'Tide lances', type: 'energy', dmg: 2600, pen: 1550, range: 500, cd: 3.6, proj: 'beam', sea: true }] }
+                  weapons: [{ name: 'Tide lances', type: 'energy', dmg: 2600, pen: 1550, range: 500, cd: 3.6, proj: 'beam', sea: true, seaOnly: true },
+                            { name: 'Abyssal charges', type: 'torp', dmg: 1750, pen: 1400, range: 440, cd: 7, proj: 'shell', asw: true, seaOnly: true },
+                            { name: 'Horizon lance', type: 'energy', dmg: 1800, pen: 1500, range: 1030, cd: 9, proj: 'beam', sea: true, seaOnly: true }] }
 };
+for (const d of Object.values(NAVAL_BUILDINGS)) if (d.fishing) { const L = Object.values(BUILDINGS).find(x => x.income && x.age === d.age); d.cost = L.cost; d.draw = L.draw; d.income = L.income; }
 Object.assign(BUILDINGS, NAVAL_BUILDINGS);
 for (const b of Object.values(BUILDINGS)) { if (b.hp) b.hp *= HP_K; if (b.weapons) b.weapons.forEach(scaleW); }
 Object.values(HQ_GUN).forEach(scaleW);
@@ -1156,7 +1171,8 @@ for (const d of Object.values(NAVAL_BUILDINGS)) {
   else if (!U.sub && !U.fleet) U.warship = true;
 }
 // Submarines (GEP 2026-12-19 19:21): "Subs can only be hurt by other subs, enemy support ships, and Strike building attacks (an
-// ICBM should destroy a sub)". The anti-submarine weapons (asw) are on the submarines and the support ships alone; a strategic
+// ICBM should destroy a sub)". Since 2026-12-25 the sea defenses hurt them too (GEP). So the anti-submarine weapons (asw) are on the
+// submarines, the support ships and the sea defenses; a strategic
 // strike (ICBM, orbital lance, plasma bolt: w.strike) or a strategic bomber's stick (deep) also reaches what is on and under
 // the sea, and its blast sinks every ship and submarine it catches (explode; GEP 2026-12-19 21:09).
 for (const u of Object.values(UNITS)) if (u.raid) for (const w of u.weapons) { w.deep = true; w.sea = true; }
@@ -1593,7 +1609,7 @@ function createGame(opts) {
   const s = {
     t: 0, mode: opts.mode || 'match', mapKind, difficulty: diff, rs: (opts.seed || 7) >>> 0, rand: null, fog: opts.mode !== 'sandbox',
     units: [], buildings: [], mines: [], projs: [], strikes: [], texts: [], fx: [], events: [], nextId: 1, winner: null, result: null,
-    players: [...Array(np).keys()].map(id => ({ id, side: id & 1, base: id >> 1, race: 'human', age: 1, mat: 400, research: 0, mods: emptyMods(), supply: STRUCT[1].supply, demand: 0, ratio: 1, rate: 1, income: 5, kills: 0, lost: 0, perks: [], perkBuys: [0, 0, 0, 0, 0, 0] })),
+    players: [...Array(np).keys()].map(id => ({ id, side: id & 1, base: id >> 1, race: 'human', age: 1, mat: 400, research: 0, mods: emptyMods(), supply: STRUCT[1].supply, demand: 0, ratio: 1, rate: 1, income: 5, seaInc: 0, kills: 0, lost: 0, perks: [], perkBuys: [0, 0, 0, 0, 0, 0] })),
     vis: [new Set(), new Set()], seen: [new Map(), new Map()], visT: 0, reveal: [{ all: 0, blds: 0 }, { all: 0, blds: 0 }],
     ai: { next: 3, ageAt: AGE_AT[diff] || AGE_AT.normal }
   };
@@ -1620,7 +1636,11 @@ function createGame(opts) {
     hq.x = P.side === 0 ? HQ_X : W - HQ_X; hq.y = LANE_MID + P.base * BASE_DY;
   }
   if (s.mode === 'match') for (const P of s.players) recalc(s, P.id); // race traits (the Dwarves' income) count from the first second
-  if (s.test) { hqOf(s, 1).immortal = true; testMidWall(s, 1); s.ai.next = TEST_GAP; } // the test room: its HQ cannot fall, the middle wall from the start
+  if (s.test) { // the test room: its HQ cannot fall, the middle wall from the start; it can open in any Age, with Material in hand
+    if (opts.test.age > 1) { testAges(s, opts.test.age); s.texts = []; }
+    if (opts.test.mat > 0) s.players[0].mat = Math.min(TEST_MAT, Math.floor(opts.test.mat));
+    hqOf(s, 1).immortal = true; testMidWall(s, 1); s.ai.next = TEST_GAP;
+  }
   return s;
 }
 // ---------- teams (online and custom matches): every commander has a base of their own ----------
@@ -1656,6 +1676,37 @@ function asCmd(s, pl, k, fn) { return fn(); }
 function peek(s, pl, k, fn) { return fn(); }
 function purseOf(s, pl) { return s.players[pl].mat; }
 function gainAll(P, v) { P.mat += v; }
+// ---------- records ----------
+// To the JavaScript engine a record is of the kind its fields make, in the order they came. Units got theirs one by one as the battle
+// went, so a match had thousands of kinds, and every loop over units and buildings ran at less than half its speed. So a record has
+// every field from the start, in one order, those that come later still unset: a step of a battle of 540 units took 35 ms before and
+// 16 after, and the battle goes exactly as it did. A new field belongs in this list too (without it: slower again, nothing else).
+const unitRecord = () => ({ id: 0, kind: 'unit', side: 0, pl: 0, key: '', def: null, x: 0.5, y: 0.5, r: 0.5, age: 1, cls: '', armor: 0.5, tough: 0.5, rangeMult: 0.5, lvl: 0.5, spd: 0.5, rof: 0.5, fly: false, arty: false, hp: 0.5, maxHp: 0.5,
+    alive: true, incoming: 0.5, weapons: null, ws: null, charged: false, ammo: undefined, cost: 0.5, homeX: undefined, homeY: undefined, face: 1, moving: true, plane: false, alt: 0.5,
+    locks: undefined, stallX: undefined, stallY: undefined, stallT: undefined, mob: undefined, nav: undefined, avA: undefined, avS: undefined, hx: undefined, hy: undefined, ox: undefined, oy: undefined, terr: undefined,
+    cover: undefined, hide: undefined, highK: undefined, terrK: undefined, crater: undefined, home: undefined, homeDmg: undefined, vx: undefined, vy: undefined, homeHp: undefined, from: undefined, blv: undefined,
+    ab: undefined, bf: undefined, aim: undefined, killType: undefined, killProj: undefined, hurtT: undefined, shotT: undefined, queue: undefined, blockedBy: undefined, side_step: undefined, sideT: undefined,
+    bump: undefined, lastText: undefined, avoid: undefined, hold: undefined, crewOf: undefined, crewK: undefined, inPost: undefined, lineFx: undefined, vk: undefined, blind: undefined, losSpot: undefined,
+    auraFx: undefined, terror: undefined, siegeK: undefined, thorns: undefined, leech: undefined, stand: undefined, unstop: undefined, aura: undefined, auraT: undefined, layT: undefined, run: undefined, runAt: undefined,
+    runI: undefined, lock: undefined, ext: undefined, runX: undefined, runY: undefined, runEnd: undefined, passT: undefined, rallyT: undefined, rearmAt: undefined, recall: undefined, wg: undefined, wc: undefined,
+    wq: undefined, wo: undefined, wn: undefined, digX: undefined, digY: undefined, wdig: undefined, wD: undefined, wF: undefined, wG: undefined, wS: undefined, wT: undefined, wH: undefined, supK: undefined,
+    supT: undefined, head: undefined, px: undefined, py: undefined, lockUntil: undefined, hxHp: undefined, extT: undefined, ward: undefined, wardT: undefined, wardMax: undefined, wardK: undefined, homeTough: undefined,
+    homeRof: undefined, wm: undefined, wx: undefined, by: undefined, wk: undefined, sea: undefined, laneY: undefined, gunA: undefined, fishing: undefined, atGoal: undefined, dread: undefined, dreadT: undefined,
+    xg: undefined, xt: undefined, xe: undefined, goal: undefined, wM: undefined, acc: undefined, fishX: undefined, fishY: undefined, fleeT: undefined, friedT: undefined, k: undefined, revived: undefined,
+    rootT: undefined, sh: undefined, shMax: undefined, shT: undefined, stunImm: undefined, stunT: undefined, sub: undefined, det: undefined, dome: undefined, domeT: undefined, gone: undefined, noShot: undefined,
+    patK: undefined, pinned: undefined, repT: undefined, screenT: undefined, staked: undefined, stock: undefined, undying: undefined, waitT: undefined, wardCd: undefined, wA: undefined, wing: undefined, risen: undefined,
+    sabK: undefined, sabT: undefined, warHitT: undefined,
+});
+const bldRecord = () => ({ id: 0, kind: 'building', side: 0, pl: 0, base: 0, key: null, def: null, x: 0.5, y: 0.5, r: 0.5, wall: false, age: 1, cls: 'str', armor: 0.5, hp: 0.5, maxHp: 0.5, alive: true, incoming: 0.5, prog: 0.5,
+    cost: 0.5, paid: 0.5, ws: null, hq: false, level: 1, picks: null, timer: 0.5, abmCd: 0.5, extra: 0.5,
+    weapons: undefined, upK: undefined, rangeMult: undefined, rof: undefined, locks: undefined, cons: undefined, consT: undefined, dk: undefined, doneT: undefined, up: undefined, hqHpM: undefined, defHpM: undefined,
+    pk: undefined, tough: undefined, kit: undefined, kitAi: undefined, kitPaid: undefined, crewKey: undefined, crewFull: undefined, crewT: undefined, war: undefined, shotT: undefined, aim: undefined, blind: undefined,
+    stK: undefined, by: undefined, killType: undefined, killProj: undefined, ramN: undefined, ramCd: undefined, ramT: undefined, abmK: undefined, lx: undefined, ly: undefined, wing: undefined, wingAi: undefined,
+    sh: undefined, shMax: undefined, shT: undefined, aiAim: undefined, aimR: undefined, boat: undefined, broken: undefined, burstT: undefined, charges: undefined, crushT: undefined, kitShort: undefined, runs: undefined,
+    shK: undefined, shells: undefined, shellsAi: undefined, sold: undefined, vgK: undefined, vrK: undefined, wC: undefined, wD: undefined, wF: undefined, wG: undefined, wT: undefined,
+});
+// an empty one for a battle that comes from a snapshot (lockstep.js): every field unset
+function blankRecord(kind) { const o = kind === 'unit' ? unitRecord() : kind === 'building' ? bldRecord() : {}; for (const k in o) o[k] = undefined; return o; }
 function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; on the lane, the side); at: its spot { x, y }
   const st = STRUCT[age], O = s.players[pl], side = O ? O.side : pl & 1, base = O ? O.base : 0;
   const R = RACES[raceOf(O)], def = key ? BUILDINGS[key] : { name: (R.hq && R.hq[age]) || st.hqName, cat: 'hq', cost: 1000 };
@@ -1664,8 +1715,8 @@ function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; 
   const wall = def.cat === 'wall' && !def.line; // line works sit on the wall lines too, but do not block
   if (s.mode === 'match' && (def.cat === 'defense' || def.cat === 'wall')) hp *= 1 + perkSum(s.players[pl], 'defHp');
   const p = at || { x: 0, y: MID };
-  const b = { id: s.nextId++, kind: 'building', side, pl, base, key, def, x: p.x, y: p.y, r: wall ? 8 : def.line ? 12 : key ? BLD_R[cellsOf(def)] : 30, wall, age, cls: 'str', armor: def.armor || st.armor,
-    hp, maxHp: hp, alive: true, incoming: 0, prog: 0, cost: def.cost, paid: def.cost, ws: [], hq: !key, level: 1, picks: [], timer: 0, abmCd: 0, extra: 0 };
+  const b = Object.assign(bldRecord(), { id: s.nextId++, kind: 'building', side, pl, base, key, def, x: p.x, y: p.y, r: wall ? 8 : def.line ? 12 : key ? BLD_R[cellsOf(def)] : 30, wall, age, cls: 'str', armor: def.armor || st.armor,
+    hp, maxHp: hp, alive: true, incoming: 0, prog: 0, cost: def.cost, paid: def.cost, ws: [], hq: !key, level: 1, picks: [], timer: 0, abmCd: 0, extra: 0 });
   const pk = priceK(O, def); if (pk !== 1) { b.pk = pk; b.cost = b.paid = priceOf(O, def); } // Orc defenses and walls cost less
   if (def.family && R.docK) b.dk = R.docK; // Humanity's doctrines cost less
   if (def.shield) { b.sh = b.shMax = def.shield.hp; b.shT = -99; }
@@ -1681,7 +1732,7 @@ function addBuilding(s, pl, key, at) {
 }
 
 // ---------- building actions ----------
-function incomeCount(s, pl) { return s.buildings.filter(b => b.alive && b.pl === pl && (b.def.income || b.def.fishing)).length; } // fishing wharves count too
+function incomeCount(s, pl) { return s.buildings.filter(b => b.alive && b.pl === pl && b.def.income).length; } // fishing wharves are Material buildings too
 // Rows from the middle out (5, 4, 6, 3, 7...): the AI's base grows around its HQ and only spreads to the outer rows when it
 // needs them (aiSpots).
 const midFirst = n => [...Array(n).keys()].sort((a, b) => Math.abs(a - (n - 1) / 2) - Math.abs(b - (n - 1) / 2) || a - b), ROW_ORDER = midFirst(ROWS), WALL_ORDER = midFirst(WALLS);
@@ -1748,7 +1799,7 @@ function buildRule(s, side, key) { // side: the player (see plOf)
   if (d.one && s.buildings.some(b => b.alive && b.pl === side && b.key === key)) return 'Only one ' + d.name;
   if (P.mat < priceOf(P, d)) return 'Not enough Material';
   if (d.cat === 'mine') return s.mines.filter(m => m.alive && m.pl === side).length >= MAX_MINES ? 'Mine limit reached' : null;
-  if ((d.income || d.fishing) && incomeCount(s, side) >= incomeCap(P)) return `Limit: ${incomeCap(P)} Material buildings`;
+  if (d.income && incomeCount(s, side) >= incomeCap(P)) return `Limit: ${incomeCap(P)} Material buildings`;
   return null;
 }
 // at: the spot { x, y } a player picked on their land; none: wherever the AI's layout finds room (autoSpot).
@@ -1997,12 +2048,14 @@ const RACE_MODS = ['income', 'build', 'upCost', 'defRange', 'defHp', 'defRof', '
 function groveK(s, b, g) { return g.from + (g.to - g.from) * Math.min(1, Math.max(0, s.t - (b.doneT || 0)) / g.secs); }
 function recalc(s, side) { // side: the player
   const P = s.players[side], st = STRUCT[P.age];
-  let supply = st.supply, demand = 0, income = s.players.length > 2 && s.mode === 'match' && !hqOf(s, side) ? 0 : st.base; // a fallen base earns nothing
+  let supply = st.supply, demand = 0, sea = 0, income = s.players.length > 2 && s.mode === 'match' && !hqOf(s, side) ? 0 : st.base; // a fallen base earns nothing
   const mods = emptyMods(), kinds = {}, RR = RACES[raceOf(P)] || {}; // per support kind (family): best bonus per stat, summed penalties
   for (const b of s.buildings) {
     if (!b.alive || b.pl !== side || b.hq || b.cons != null) continue;
     const d = b.def, lv = 1 + 0.5 * (b.level - 1);
-    supply += (d.supply || 0) * lv; demand += d.draw || 0; income += (d.income || 0) * lv * (d.income && RR.grove ? groveK(s, b, RR.grove) : 1);
+    supply += (d.supply || 0) * lv; demand += d.draw || 0;
+    const inc = d.fishing && b.boat === 0 ? 0 : (d.income || 0) * lv * (d.income && RR.grove ? groveK(s, b, RR.grove) : 1); // boat 0: its fishing boat was sunk (wharfStep)
+    income += inc; if (d.fishing) sea += inc;
     if (d.trade) mods.trade += d.trade * lv; // the Dwarf trade hall: Material/s per Age, like the trade doctrines
     if (SUPPORT[d.family]) { const k = kinds[d.family] || (kinds[d.family] = { pos: {}, neg: {} }); mergeBest(mods, supportFx(b), k.pos, k.neg); }
   }
@@ -2017,10 +2070,10 @@ function recalc(s, side) { // side: the player
   mods.raceRange = RR.defRange || 0; // the part of defRange that is no upgrade (defRangeK)
   faithMods(s, side, mods); // the side's religion, while its temple stands
   warMods(s, side, mods); // the player's war doctrine, while its building stands
-  supply *= 1 + perkSum(P, 'supply') + mods.supply; income = income * (1 + perkSum(P, 'income') + mods.income) + mods.trade * AGE_K[P.age];
+  supply *= 1 + perkSum(P, 'supply') + mods.supply; income = income * (1 + perkSum(P, 'income') + mods.income) + sea * mods.fish + mods.trade * AGE_K[P.age]; // fish: the navy's fishing doctrine, on what the boats bring in
   P.watch = s.buildings.some(b => b.alive && b.pl === side && b.def.watch && b.cons == null) ? W / 2 : 0; // watch posts: vision out to the middle (for the player's whole side)
   const ratio = demand > supply ? supply / demand : 1;
-  Object.assign(P, { supply, demand, income, mods, ratio, rate: ratio * (1 + mods.rate) });
+  Object.assign(P, { supply, demand, income, seaInc: sea, mods, ratio, rate: ratio * (1 + mods.rate) });
   // the navy's spotters (shipAcc) reach the artillery ships already at sea as well as new ones (hitChance)
   if (s.units) for (const u of s.units) if (u.alive && u.pl === side && u.sea && u.arty) { if (mods.shipAcc) u.acc = mods.shipAcc; else delete u.acc; }
   // defense HP doctrines apply to standing defenses and walls too (and come off again if the building is lost)
@@ -4236,10 +4289,10 @@ function spawnUnit(s, pl, key, x, y, lvl, kit) { // pl: the owner (the side, on 
   const m = s.mode === 'match' ? modsFor(P, d.cls, isArty(d), d.commander === 'champion', isMelee(d)) : modsFor({ mods: emptyMods() }, d.cls);
   const lv = 1 + SPAWN_LV * ((lvl || 1) - 1);
   const hp = d.hp * m.hp * lv * (d.raid && s.mode === 'match' && P ? 1 + P.mods.strikeEvade : 1); // strategic bombers: the strike doctrine
-  const u = { id: s.nextId++, kind: 'unit', side, pl, key, def: d, x: x != null ? x : (side === 0 ? BASE_W : W - BASE_W),
+  const u = Object.assign(unitRecord(), { id: s.nextId++, kind: 'unit', side, pl, key, def: d, x: x != null ? x : (side === 0 ? BASE_W : W - BASE_W),
     y: y != null ? y : MID - 135 + s.rand() * 270, r: d.r, age: d.age, cls: d.cls, armor: d.armor, tough: toughOf(m.armor), rangeMult: m.range, lvl: lv, spd: d.speed * m.speed, rof: m.rof, // no y given (sandbox, tests): the middle 270 of the lane, the old 7-row band, so duels stay as close
     fly: !!d.fly, arty: isArty(d), hp, maxHp: hp, alive: true, incoming: 0, weapons: d.weapons, ws: d.weapons.map(() => ({ cd: s.rand() * 0.5, target: null, retarget: 0 })),
-    charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 };
+    charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 });
   // island map: every unit marches on one of the two enemy bases, in turn, so each player's army splits in half (goalHQ)
   if (P && s.players.length > 2) { const foes = teamOf(s, 1 - side), n = P.sent = (P.sent || 0) + 1; u.goal = foes[n % foes.length].id; }
   if (d.commander && s.mode === 'match' && P) fitCommander(s, u);
@@ -4248,6 +4301,11 @@ function spawnUnit(s, pl, key, x, y, lvl, kit) { // pl: the owner (the side, on 
   s.units.push(u);
   return u;
 }
+// How far out a sea defense spots ships on the open water, and the submarines its sonar has found: to the end of its longest gun
+// (GEP 2026-12-25). Until then it saw no further than any building, 190, less than most ships' guns reach: it stood silent under
+// fire from ships it could have hit.
+const seaPost = b => b.kind === 'building' && b.def.sea && b.def.cat === 'defense' && !!b.weapons && b.cons == null;
+function seaWatch(b) { let r = 0; for (const w of b.weapons) r = Math.max(r, rangeOf(b, w)); return r + b.r; }
 function sightOf(o) {
   if (o.def.sight) return o.def.sight;
   if (o.kind === 'building') return o.hq ? 260 : 190;
@@ -4590,7 +4648,7 @@ function applyHit(s, side, att, w, t, src) {
   if (w.melee && t.thorns && src && src.alive && src.kind === 'unit') { src.killType = 'blade'; hurt(s, src, dmg * t.thorns, t.side, true, plOf(t)); } // Spiked hull
   // Orcs (Blood price): a melee blow heals the striker by a share of the damage it did
   if (src && src.alive && w.melee && src.def.leech && t.kind === 'unit' && src.hp < src.maxHp) { const h = Math.min(src.maxHp - src.hp, Math.min(dmg, Math.max(0, hp0)) * src.def.leech); src.hp += h; s.leeched = (s.leeched || 0) + h; }
-  ev(s, { k: 'hit', id: t.id, x: t.x, y: t.y, sx: src ? src.x : null, sy: src ? src.y : null, a: altOf(t), deflect: r.P < 0.1, type: w.type, proj: w.proj, melee: !!w.melee, cls: t.cls, dmg }); // (id, sx/sy: the views shove the unit hit away from the shooter)
+  ev(s, { k: 'hit', id: t.id, x: t.x, y: t.y, sx: src ? src.x : null, sy: src ? src.y : null, a: altOf(t), deflect: r.P < 0.1, type: w.type, proj: w.proj, melee: !!w.melee, cls: t.cls, dmg, pl, ag: att ? att.age : 1 }); // (id, sx/sy: the views shove the unit hit away from the shooter; pl, ag: whose shot and of which Age, for its look)
   if (!t.lastText || s.t - t.lastText > 0.7) {
     if (r.P < 0.1) { text(s, t.x, t.y - 14 - (t.fly ? ALT : 0), 'DEFLECTED', '#c9c9c9', 0.9); t.lastText = s.t; }
     else if (r.mult >= 1.4) { text(s, t.x, t.y - 14 - (t.fly ? ALT : 0), 'x' + r.mult.toFixed(1), '#ffb020', 0.8, 12); t.lastText = s.t; }
@@ -4677,7 +4735,7 @@ function explode(s, side, att, w, x, y, airToo) {
   if (w.strike || w.proj === 'bomb') { const left = shieldAbsorb(s, 1 - side, x, y, w.dmg); if (left <= 0) return; if (left < w.dmg) { share = left / w.dmg; w = Object.assign({}, w, { dmg: left }); } }
   if (att && att.blast) w = Object.assign({}, w, { splash: w.splash * (1 + att.blast) }); // a war doctrine's wider blasts
   s.fx.push({ kind: 'boom', x, y, a: 0, r: w.splash, life: 0.45, max: 0.45 });
-  ev(s, { k: 'boom', x, y, r: w.splash, dmg: w.dmg, type: w.type, proj: w.proj, burn: !!w.burn, side });
+  ev(s, { k: 'boom', x, y, r: w.splash, dmg: w.dmg, type: w.type, proj: w.proj, burn: !!w.burn, side, pl, ag: att ? att.age : 1 });
   if (s.map) TR.blast(s, x, y, w.splash, w.dmg, w.type, w.burn, w.strike); // houses crumble, big blasts fell trees, breach walls, crack boulders, boil ponds
   const foes = [...s.units.filter(u => u.alive && u.side !== side), ...s.buildings.filter(b => b.alive && b.side !== side)];
   for (const e of foes) {
@@ -5322,6 +5380,7 @@ function updateVision(s) {
     for (const o of src) { const sr = sightOf(o) * (o.highK > 1 ? 1 + (o.highK - 1) * 1.25 : 1); if (sr === sr && o.x === o.x) { eyes.push({ x: o.x, y: o.y, sr }); if (sr > maxSr) maxSr = sr; } }
     eyes.sort((a, b) => a.x - b.x);
     const crews = HAS_SEA ? src.filter(o => o.fly && bombs(o)) : []; // bomber crews: they spot ships from far off (SEA_SEEK)
+    const posts = HAS_SEA ? src.filter(seaPost).map(o => ({ x: o.x, y: o.y, r: seaWatch(o) })) : []; // sea defenses: every ship in reach of their guns (seaWatch)
     for (const e of foes) {
       const wx = watchOf(s, side);
       let v = R.all > 0 || (R.blds > 0 && e.kind === 'building') || (wx > 0 && (side === 0 ? e.x <= wx : e.x >= W - wx));
@@ -5332,6 +5391,7 @@ function updateVision(s) {
         for (let k = a; k < eyes.length; k++) { const o = eyes[k]; if (o.x > hi) break; const sr = o.sr * hid + e.r; if (Math.abs(o.x - e.x) < sr && hyp(o.x - e.x, o.y - e.y) < sr) { v = true; break; } }
       }
       if (!v && e.cls === 'ship') v = crews.some(o => hyp(o.x - e.x, o.y - e.y) < SEA_SEEK + e.r);
+      if (!v && e.sea) v = posts.some(o => hyp(o.x - e.x, o.y - e.y) < o.r + e.r);
       if (e.sub && !e.det) v = false; // below the surface: only sonar finds it (sonarTick)
       if (v) { vis.add(e.id); if (e.kind === 'building') seen.set(e.id, { x: e.x, y: e.y, key: e.key, def: e.def, age: e.age, hq: e.hq, hp: e.hp, maxHp: e.maxHp, level: e.level, side: e.side, r: e.r }); }
     }
@@ -5472,7 +5532,7 @@ function landOnCover(s, p) {
   const t = p.target, w = p.w, src = p.src, b = p.block;
   const dmg = w.dmg * (p.att && p.att.dmgMult || 1);
   TR.shotCover(s, b, dmg, w.type, w.burn);
-  ev(s, { k: 'hit', x: b.x, y: b.y, a: Math.max(0, b.z - b.g) * 0.93, type: w.type, proj: w.proj, cls: b.what === 'house' || b.what === 'rock' || b.what === 'wall' ? 'str' : 'ground', dmg, block: b.what });
+  ev(s, { k: 'hit', x: b.x, y: b.y, a: Math.max(0, b.z - b.g) * 0.93, type: w.type, proj: w.proj, cls: b.what === 'house' || b.what === 'rock' || b.what === 'wall' ? 'str' : 'ground', dmg, block: b.what, pl: p.att && p.att.pl, ag: p.att ? p.att.age : 1 });
   const wi = src && src.weapons ? src.weapons.indexOf(w) : -1, st = wi >= 0 ? src.ws[wi] : null;
   if (st && src.alive) {
     st.losT = 0; // look again before the next shot
@@ -5486,7 +5546,7 @@ function landOnCover(s, p) {
 // Sea buildings stand on the shore of a map with a sea (the coast, the island) and put their ships out at the
 // nearest water deep and wide enough for a hull (terrain.js seaLaunch). Warships of the fighter, artillery and underwater lines
 // sail for the enemy's end of the sea (terrain.js seaField) and fight whatever they meet on the way; fishing boats work their
-// own half of the sea and bring in Material while they fish, and run home from enemy warships; support ships keep behind the
+// own half of the sea and run home from enemy warships; support ships keep behind the
 // leading warship of their side, repair the most damaged ships near them and spur the gunners of ships around them.
 // Submarines are hidden below the surface: only a sonar or lookouts (def.sonar on support ships, destroyers, frigates, hunter
 // submarines and every sea defense), an enemy hull passing right over one, or its own shots (shotT) give it away.
@@ -5541,9 +5601,27 @@ function fishSpot(s, u) {
   }
   u.fishX = u.homeX + (far ? 0 : u.side === 0 ? 140 : -140); u.fishY = u.homeY + sgn * 40;
 }
-function fishRate(s, u) {
-  const P = s.players[u.pl]; if (!P || s.mode !== 'match') return 0;
-  return u.def.fish * (1 + 0.5 * ((u.blv || 1) - 1)) * (1 + perkSum(P, 'income') + P.mods.income + P.mods.fish); // levels count as for a quarry; fish: the navy's fishing doctrine
+// A fishing building's turn. It earns what the land Material building of its Age earns (recalc: levels, doctrines, perks and race
+// alike) for as long as its one boat is afloat, sailing out, fishing or running home alike. The boat puts out the moment the
+// building is finished; sunk, it takes a full training time to replace, and until then the building earns nothing (b.boat 0).
+// A level or an Age refit passes to the boat where it lies. It takes no unit spot, so no cap holds it back.
+function boatOf(s, b) { for (const u of s.units) if (u.alive && u.from === b.id && u.def.fish) return u; return null; }
+function wharfStep(s, b, P, dt) {
+  const u = boatOf(s, b);
+  if (u) { b.prog = 0; if (u.key !== b.def.unit || u.lvl !== 1 + SPAWN_LV * (b.level - 1)) renewBoat(s, b, u); return; }
+  if (b.boat) { b.boat = 0; b.prog = 0; recalc(s, b.pl); }
+  else if (b.boat == null) b.prog = 1;
+  b.prog += dt * spawnRate(P, b.def) / UNITS[b.def.unit].cycle;
+  if (b.prog < 1) return;
+  const lost = b.boat === 0;
+  launchShips(s, b, 1, b.by || 0); b.prog = 0; b.boat = 1;
+  if (lost) recalc(s, b.pl);
+}
+function renewBoat(s, b, u) {
+  const n = spawnUnit(s, b.pl, b.def.unit, u.x, u.y, b.level, 0);
+  n.hp = n.maxHp * u.hp / u.maxHp;
+  for (const k of ['from', 'k', 'homeX', 'homeY', 'laneY', 'fishX', 'fishY', 'fleeT', 'hx', 'hy', 'face']) if (u[k] !== undefined) n[k] = u[k];
+  n.blv = b.level; u.alive = false; u.gone = true;
 }
 // support ships: the leading warship of the side (furthest toward the enemy), and the spot a little behind it
 function fleetSpot(s, u) {
@@ -5772,10 +5850,11 @@ function shipStep(s, u, engaged, chase, foes, dt) {
     let threat = false;
     for (const e of foes.units) if (e.sea && !e.def.fish && e.weapons.length && Math.abs(e.x - u.x) < FISH_FLEE && hyp(e.x - u.x, e.y - u.y) < FISH_FLEE) { threat = true; break; }
     if (threat) u.fleeT = s.t + FLEE_T;
-    const flee = u.fleeT > s.t;
-    tx = flee ? u.homeX : u.fishX; ty = flee ? u.homeY : u.fishY;
+    const over = u.from != null && !s.buildings.some(b => b.id === u.from && b.alive), home = over || u.fleeT > s.t; // over: its building was sold or destroyed: it sails home and leaves
+    tx = home ? u.homeX : u.fishX; ty = home ? u.homeY : u.fishY;
     if (hyp(tx - u.x, ty - u.y) < 14) {
-      if (!flee) { const g = fishRate(s, u); if (g) { const P = s.players[u.pl]; P.mat += g * dt; P.fishNow = (P.fishNow || 0) + g; } u.fishing = true; }
+      if (over) { u.alive = false; u.gone = true; }
+      u.fishing = !home;
       return holdShip(u);
     }
   } else if (d.fleet) {
@@ -5899,13 +5978,12 @@ const SEP_D = 40; // two of the widest ground units (r 20) keep this far apart: 
 // much a step (a big ship or walker once jumped 28 px). Small ones go faster: with 1.5 px for all, a melee crowd was pressed together.
 const SEP_V = 1.5, SEP_SMALL = 4, SEP_BIG = 2; // px a step: ships; two whose circles together are up to 24 px wide; wider ones
 const SEP = { x: new Float64Array(0), y: null, r: null, side: null, skip: null, x0: new Float64Array(0), y0: null }; // scratch for the separation pass (not game state)
-function livingBySeat(s) { const n = new Array(s.players.length * SEATS_MAX).fill(0); for (const u of s.units) if (u.alive) n[seatIx(u.pl, u.k)]++; return n; } // index seatIx(pl, k)
+function livingBySeat(s) { const n = new Array(s.players.length * SEATS_MAX).fill(0); for (const u of s.units) if (u.alive && !u.def.fish) n[seatIx(u.pl, u.k)]++; return n; } // index seatIx(pl, k)
 function step(s, dt) {
   if (s.winner || s.result) return;
   s.t += dt;
   if (s.mode === 'match') {
     for (const P of s.players) {
-      P.fish = P.fishNow || 0; P.fishNow = 0; // Material/s the fishing boats brought in last step (the HUD adds it to income)
       P.mat += P.income * dt;
       if (P.mods.interest) P.mat += Math.min(P.mat * P.mods.interest, 2 * AGE_K[P.age]) * dt; // banked Material earns interest
       if (P.research) { P.research -= dt; if (P.research <= 0) finishAge(s, P.id); }
@@ -5932,13 +6010,14 @@ function step(s, dt) {
       }
       if (b.up) upTick(s, b, P, dt); // a level or an Age refit under way (it works on meanwhile)
       if (!b.alive || b.def !== d) continue; // (just turned into its new Age's version: it works as that from the next step)
-      if (d.unit) {
+      if (d.fishing) wharfStep(s, b, P, dt);
+      else if (d.unit) {
         const U = UNITS[d.unit];
         b.prog += dt * spawnRate(P, d) * (d.cat === 'intel' ? 1 + 0.12 * (b.level - 1) : 1) / (d.cat === 'strike' ? raidCycle(b) : U.cycle) * faithRate(P, U) * warRate(P, U) * (b.sabT > s.t ? 1 - b.sabK : 1); // sabK: raiders of a war doctrine at its door
         if (b.prog >= 1) {
           const by = b.by || 0, si = seatIx(b.pl, by); // its units are the builder's: only their own cap holds it back
           if ((living || (living = livingBySeat(s)))[si] >= unitCap(s, b.pl, by)) { b.prog = 1; continue; }
-          if (d.keep && keptOf(s, b) >= d.keep + (d.special ? warHero(s, b.pl).keep || 0 : 0)) { b.prog = 1; continue; } // (and fishing boats and support ships: a few afloat per sea building) // healers and banner bearers: a few alive per building, a loss is replaced
+          if (d.keep && keptOf(s, b) >= d.keep + (d.special ? warHero(s, b.pl).keep || 0 : 0)) { b.prog = 1; continue; } // (and support ships and carriers: a few afloat per sea building) // healers and banner bearers: a few alive per building, a loss is replaced
           // upgraded spawners send bigger squads: the fractional part carries over to the next cycle
           b.prog -= 1; b.extra += d.cat === 'intel' ? d.count || 1 : squadOf(b);
           const n = Math.floor(b.extra + 1e-9); b.extra -= n;
@@ -6347,12 +6426,12 @@ function aiMine(s, side, hq) {
       o.cls[c] = (o.cls[c] || 0) + p; const wg = warGroup(U); o.wgp[wg] = (o.wgp[wg] || 0) + p;
       if (U.fly && !aaW(U)) o.airAtk += p;
     }
-    if (d.cat === 'defense' && d.weapons) { if (aaW(d)) { o.aa += b.paid; o.aaDef++; } else o.def += b.paid; }
+    if (d.cat === 'defense' && d.weapons && !d.sea) { if (aaW(d)) { o.aa += b.paid; o.aaDef++; } else o.def += b.paid; } // (a sea defense does nothing against an army: aiNavy)
   }
   let n = 0, val = 0;
   for (const u of s.units) {
     if (!u.alive || u.pl !== side) continue;
-    if ((u.k || 0) === k) { o.units++; if (!u.def.commander) { n++; val += u.cost; } } // its own units against its own cap
+    if ((u.k || 0) === k && !u.def.fish) { o.units++; if (!u.def.commander) { n++; val += u.cost; } } // its own units against its own cap
     if (u.def.scout || u.def.support) continue;
     const v = u.cost * (u.lvl || 1);
     if (aaW(u.def)) o.aa += v; else { o.army += v; if (atHome(u, hq)) o.home += v; }
@@ -6722,14 +6801,14 @@ function aiEcoUp(s, side, X, horizon) {
     if (b.cons != null) continue;
     const c = upgradeCost(b);
     if (c == null || c > P.mat) continue;
-    const gain = b.def.income ? b.def.income * 0.5 * k : b.def.family === 'treasury' ? (P.income - P.mods.trade * AGE_K[P.age]) / k * 0.05 : 0;
+    const gain = b.def.income ? b.def.income * 0.5 * k : b.def.family === 'treasury' ? (P.income - P.mods.trade * AGE_K[P.age] - P.seaInc * P.mods.fish) / k * 0.05 : 0;
     if (gain > 0 && c / gain < bt) { bt = c / gain; best = b; }
   }
   if (best) return !upgrade(s, side, best);
   // the treasury: +10% income (and its doctrines follow with the other support buildings)
   if (me.inc >= 4 && !me.myB.some(b => b.def.family === 'treasury')) {
     const tk = Object.keys(BUILDINGS).find(x => BUILDINGS[x].family === 'treasury' && BUILDINGS[x].age === P.age);
-    if (tk && BUILDINGS[tk].cost / ((P.income - P.mods.trade * AGE_K[P.age]) / k * 0.1 + 0.01) < horizon * 1.5 && !canBuild(s, side, tk)) return !build(s, side, tk);
+    if (tk && BUILDINGS[tk].cost / ((P.income - P.mods.trade * AGE_K[P.age] - P.seaInc * P.mods.fish) / k * 0.1 + 0.01) < horizon * 1.5 && !canBuild(s, side, tk)) return !build(s, side, tk);
   }
   return false;
 }
@@ -6897,7 +6976,7 @@ function aiNavy(s, side, X) {
   const spare = k => k && P.mat >= BUILDINGS[k].cost * (diff === 'easy' ? 1.6 : 1.3) && !canBuild(s, side, k);
   const go = l => { const k = keyOf(l); if (spare(k)) { build(s, side, k); return true; } return false; };
   if (near > 300 && n('def') < 1 + (near > 1500 ? 1 : 0) && go('def')) return;
-  if (subs > 0 && n('fleet') < 1 && go('fleet')) return; // only support ships (and submarines) can sink a submarine
+  if (subs > 0 && n('fleet') < 1 && go('fleet')) return; // support ships go out after submarines (a sea defense only guards its own shore)
   if (war + arty > 0 && n('war') < Math.min(3, 1 + Math.floor((war + arty) / 1200)) && go('war')) return;
   if (s.t > 40 && n('fish') < (s.t > 420 && diff !== 'easy' ? 2 : 1) && incomeCount(s, side) < incomeCap(P) && go('fish')) return;
   if (diff === 'easy') return;
@@ -7036,9 +7115,9 @@ function aiModsGain(X, mx, dm) {
   if (dm.deck) v += AI_Q.rate * dm.deck / (1 + M.deck) * mx.deckV / 90 * mx.capF; // a carrier's wing: about its price in aircraft each 90 s
   if (dm.seaDef) v += 0.5 * dm.seaDef * mx.seaDef * mx.thr / 240;
   // economy: Material per second, worth kappa army value per second each
-  const kp = mx.kappa, inc0 = Math.max(0, P.income - M.trade * AGE_K[P.age]) / (1 + perkSum(P, 'income') + M.income);
+  const kp = mx.kappa, inc0 = Math.max(0, P.income - M.trade * AGE_K[P.age] - P.seaInc * M.fish) / (1 + perkSum(P, 'income') + M.income);
   if (dm.income) v += dm.income * inc0 * kp;
-  if (dm.fish) v += dm.fish * (P.fish || 0) / (1 + perkSum(P, 'income') + M.income + M.fish) * kp; // the fishing boats' Material
+  if (dm.fish) v += dm.fish * P.seaInc * kp; // the fishing boats' Material
   if (dm.trade) v += dm.trade * AGE_K[P.age] * kp;
   if (dm.bounty) v += dm.bounty * mx.P * 0.4 * kp;
   if (dm.interest) v += Math.min(400 * dm.interest, 2 * AGE_K[P.age]) * 0.5 * kp;
@@ -7258,7 +7337,10 @@ function aiOffersFor(s, side) {
 //    and lets it sink back over a few minutes of quiet; a base with no enemy in it is mended to full after a few seconds.
 // Its HQ and the wall across the middle (s.test.wall, a row of the Age's wall on every lane row, switched on and off by the
 // player) are immortal: they take hits down to 1 HP and heal once nothing has hit them for a few seconds. No overtime.
-// Orders for the player (lockstep.js): testClear (every unit of theirs on the field is gone), testWall, testMat (+Material).
+// Orders for the player (lockstep.js): testClear (every unit of theirs on the field is gone), testWall, testMat (+Material),
+// testAge. GEP 2026-12-26: "on the test room the player can also set the Age he wants to test": a later Age comes at once and
+// for free, for both sides (testAges), and the player's buildings stay in theirs until they are upgraded, as after any Age-up.
+// There is no way back inside a match, so an earlier Age is a new test room: createGame({ test: { age, mat, wall } }).
 const TEST_GAP = 0.5, TEST_MAT = 1e7, TEST_K = 1.1, TEST_ESC = 1.08, TEST_ACTS = 12;
 const TEST_FRONT = [7, 6, 5, 4], TEST_BACK = [3, 2, 1, 0], TEST_AA = [2, 3, 1, 4, 0, 5, 6, 7]; // columns of the AI's grid (gridPos), the front (7) first
 const testOn = s => !!(s && s.test && s.mode === 'match');
@@ -7279,9 +7361,9 @@ function testDone(s, pl) {
 function testBuild(s, pl, key, at) { if (!key || build(s, pl, key, at || undefined)) return false; testDone(s, pl); return true; } // at: a spot, or none (autoSpot)
 // What it knows of the enemy: every unit on the field by type (the most seen at once, fading by half in about 100 s, so an army
 // that was beaten or cleared away still shapes it for a while), half a minute of what every enemy unit building turns out, and
-// the enemy's strike buildings. Ships count apart (F.sea): the ones that sail in on the shore. Artillery ships and carriers hold
-// in the middle of the sea and submarines can only be hurt by submarines, support ships and strikes (GEP 2026-12-19), so the
-// sea defenses are not sized against those.
+// the enemy's strike buildings. Ships count apart (F.sea): the ones that sail in on the shore, submarines too since the sea defenses
+// can sink them (GEP 2026-12-25). Artillery ships and carriers hold in the middle of the sea, so the sea defenses are not sized
+// against those.
 function testFoes(s, pl) {
   const T = s.test, tm = s.players[pl].side, now = {}, m = T.mem || (T.mem = {}), dt = Math.max(0, s.t - (T.memT || 0)), f = 1 / (1 + dt / 100);
   T.memT = s.t;
@@ -7301,7 +7383,7 @@ function testFoes(s, pl) {
     if (!U) continue;
     if (U.weapons.length && shellOf(U.weapons[0])) F.artyV += v;
     if (U.fly) { F.air.push({ def: U, cost: v }); F.airV += v; }
-    else if (U.sea) { if (!U.sub && !U.stayOff && U.weapons.length) { F.sea.push({ def: U, cost: v }); F.seaV += v; } }
+    else if (U.sea) { if (!U.stayOff && U.weapons.length) { F.sea.push({ def: U, cost: v }); F.seaV += v; } }
     else { F.ground.push({ def: U, cost: v }); F.groundV += v; if (LIVING[U.cls]) F.foot += v; } // F.foot: soldiers and riders (stakes and wire)
   }
   return F;
@@ -7473,6 +7555,17 @@ function testClear(s, pl) {
   return n ? null : 'No units on the field';
 }
 function testWall(s, on) { if (!testOn(s)) return 'Only in the test room'; s.test.wall = on == null ? !s.test.wall : !!on; testMidWall(s, 1); return null; }
+function testAges(s, n) { // every player in Age n, at once
+  n = Math.min(MAX_AGE, n | 0);
+  for (const P of s.players) { const k = s.texts.length; while (P.age < n) { s.texts.length = k; finishAge(s, P.id); } } // (one "AGE n" over each HQ, not one an Age)
+}
+function testAge(s, pl, n) {
+  if (!testOn(s)) return 'Only in the test room';
+  if (!(n >= 1 && n <= MAX_AGE)) return 'No such Age';
+  if (n < s.players[pl].age) return 'An earlier Age needs a new test room';
+  testAges(s, n);
+  return null;
+}
 function testMat(s, pl, n) { if (!testOn(s)) return 'Only in the test room'; gainAll(s.players[pl], n > 0 ? Math.min(n, 1e6) : 10000); return null; }
 
 // Sandbox helper: drop a structure anywhere (used by tests and the counter sandbox).
@@ -7481,7 +7574,7 @@ function placeBuilding(s, side, key, x, y) { const b = mkStructure(s, side, key,
 // Fingerprint of this file's source: online, players must all run exactly the same simulation.
 const FINGERPRINT = (() => { const src = String(lanefrontSim); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + (TR && TR.FINGERPRINT ? '.' + TR.FINGERPRINT : '') + (RC ? '.' + RC.FINGERPRINT : ''); })(); // the terrain rules and the races are part of the simulation
 
-const api = { MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PERKS_PER_AGE, PERK_AGE_K, buyPerk, canBuyPerk, perkPrice, perkSlots, perksBought, perksTotal, grantPerk, perkSum, OVERTIME, siegeMult, placeBuilding, WALL0, WALLS, COLS, ROWS, W, H, TOP, BOT, ALT, MAX_UNITS, UNIT_CAPS, unitCap, armyOf, MAX_SLOTS, MAX_AGE, MAX_LEVEL, AGE_TIME, AGES, AGE_K, MATRIX, CLS, TYPES, UNITS, BUILDINGS, STRUCT, SUPPORT,
+const api = { blankRecord, MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PERKS_PER_AGE, PERK_AGE_K, buyPerk, canBuyPerk, perkPrice, perkSlots, perksBought, perksTotal, grantPerk, perkSum, OVERTIME, siegeMult, placeBuilding, WALL0, WALLS, COLS, ROWS, W, H, TOP, BOT, ALT, MAX_UNITS, UNIT_CAPS, unitCap, armyOf, MAX_SLOTS, MAX_AGE, MAX_LEVEL, AGE_TIME, AGES, AGE_K, MATRIX, CLS, TYPES, UNITS, BUILDINGS, STRUCT, SUPPORT,
   icbmPos, VEIL_H, veilTop, // the view draws the missile's arc and the Aegis veil's dome from these, so a burst on the dome sits on it
   coverR, coverKind, coverSpot, // the rings missile defense, the Aegis veil and counter-artillery guard: the panel and the view show them
   createGame, step, build, canBuild, muster, musterCost, callCommander, canCommand, commanderOf, commanderCost, HQ_OFFER,
@@ -7509,11 +7602,11 @@ Object.assign(api, { canHit, lineBlock, eyeOf, bodyOf, arcOf, needsLine, LOS_GIV
 Object.assign(api, { shellLob, LOB_DEG, projSpeed }); // how artillery shells are drawn (view only)
 Object.assign(api, { shellOf, ramRules, RAM_TRY, RAM_MAX, RAM_NEAR, RAM_BURST }); // counter-artillery
 Object.assign(api, { aiOffersFor }); // Expert's auction, for tools/expert-check.js
-Object.assign(api, { testClear, testWall, testMat, testOn, TEST_MAT }); // the test room's buttons
+Object.assign(api, { testClear, testWall, testMat, testAge, testOn, TEST_MAT }); // the test room's buttons
 Object.assign(api, { famHeld, MAX_MINES }); // one of each support building (GEP 2026-12-21); the mine limit, for the build bar counts
 Object.assign(api, { homeEdge, homeTick, HOME_FRAC, rofOf }); // Fighting for their home: each side's home quarter (views, tests)
 Object.assign(api, { raidCycle, veilGunK, strikeMod }); // the defense school's strike and shield doctrines (GEP 2026-12-21)
-Object.assign(api, { NAVY_B, spawnRate, fleetK, sonarK, fishRate }); // the ships' support building (GEP 2026-12-21)
+Object.assign(api, { NAVY_B, spawnRate, fleetK, sonarK, boatOf }); // the ships' support building (GEP 2026-12-21)
 Object.assign(api, { WAR_B, DOCTRINES, DOCTRINE_KEYS, WAR_COST, WAR_LV, WAR_FOCUS, warBld, warOffer, adoptWar, warK, warDepth, warText, warGroup, warTick, aiWar }); // war doctrines (GEP 2026-12-23)
 Object.assign(api, { RACES, RACE_KEYS, raceOf, raceOk, offered, offerOf, priceOf, incomeCap, livingOf, groveK, REGEN_CAP, SHOT_IGNORE }); // the four races
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -220,6 +220,7 @@ function paint(g) {
   const ix = g.index ? g.index.array : null, n = ix ? ix.length : P.count, step = 3 * Math.max(1, Math.floor(n / 3 / 1500)), u = U.array, q = P.array, us = U.itemSize, ps = P.itemSize; let sw = 0, su = 0;
   for (let i = 0; i + 2 < n; i += step) {
     const A = ix ? ix[i] : i, B = ix ? ix[i + 1] : i + 1, C = ix ? ix[i + 2] : i + 2;
+    if (u[A * us] > 1.5) continue; // (a break: off the page, cut.js)
     const e = [], f = []; for (let c = 0; c < 3; c++) { e.push(q[B * ps + c] - q[A * ps + c]); f.push(q[C * ps + c] - q[A * ps + c]); }
     const w = Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]);
     const t = Math.abs((u[B * us] - u[A * us]) * (u[C * us + 1] - u[A * us + 1]) - (u[C * us] - u[A * us]) * (u[B * us + 1] - u[A * us + 1])); if (!(t > 0)) continue; // (plain-coloured parts sit on one texel)

@@ -14,6 +14,7 @@
 // Big battles: every sound bank has a rate cap (voices per second) and a voice cap; the loudest events of a frame win, the
 // rest only count toward the battle's density. A distant-battle loop for the Age being fought fades in with that density,
 // so 800 soldiers sound like a battle while the separate voices stay a few dozen.
+import { ORC_BANKS, orcSound, orcEngine } from './sfx-orc.js'; // (the orcs' own: louder, lower, scrap that rattles)
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const db = d => Math.pow(10, d / 20);
@@ -93,8 +94,8 @@ const B = {
   collapse_hq:{ clips: ['collapse_hq'], gain: 0, rate: 1, max: 1, pitch: 0.02, pri: 9, dist: 4 },
   wallbreak:  { clips: ['wallbreak_'], gain: -9, rate: 4, max: 3, pitch: 0.08, pri: 3, dist: 1.1 },
   treefall:   { clips: ['treefall_'], gain: -10, rate: 2, max: 2, pitch: 0.08, pri: 2, dist: 1 },
-  built:      { clips: ['built_'], gain: -14, rate: 2, max: 2, pitch: 0.06, pri: 1, dist: 0.8 },
   howl:       { clips: [], made: warHorn, gain: -5, rate: 2, max: 2, pitch: 0.04, pri: 5, dist: 1.8 }, // (counter-artillery horns: no clip in the pack, made here)
+  ...ORC_BANKS
 };
 // a giant war horn, 1.5 s: two low notes a fifth apart that slide up and growl, with breath in them. Made once from sines
 function warHorn(ctx) {
@@ -175,6 +176,9 @@ function fireBank(e, o) {
     default: return null; // spells: their own events (zap, fork, emp, root) carry the sound
   }
 }
+// The elves shoot with wind and light, not with powder (their shots: next/shots-elf.js): where another race's gun would bang, a
+// bowstring, a hum or a ringing ray; their blasts from Age 3 on burst like crystal, with less thunder in them
+const ELF_BANK = { musket: 'bow', pistol: 'bow', mvolley: 'volley', blunder: 'volley', rifle: 'laser', arifle: 'laser', burst: 'laser', slug: 'laser', mg: 'eburst', autocannon: 'eburst', flak: 'eburst', cannon: 'beam', tankgun: 'beam', artillery: 'beam', mortar: 'beam', rocket: 'beam' };
 function swingBank(o) {
   const w = o && o.weapons ? o.weapons.find(x => x.melee) || o.weapons[0] : null, name = (w && w.name) || '';
   if (w && w.type === 'energy') return 'laser';
@@ -237,6 +241,7 @@ export function createSfx(S, opt = {}) {
       let k = 0, m = 0; for (let i = 0; i < lim; i++) { const v = Math.abs(d[i]); if (v > m) { m = v; k = i; } }
       st.off = m > 0.2 ? k / sr - mark : 0;
       st.ready = true; st.pack.mp3 = null; // (the bytes are in the buffer now)
+      Object.keys(ORC_BANKS).forEach((k, i) => setTimeout(() => { const s = clipsOf(k); s.made = s.made || B[k].made(ctx); }, 400 + i * 250)); // (made ahead, one at a time: no hitch when the first one is heard)
     };
     try { const p = ctx.decodeAudioData(bytes, done, e => { st.err = 'decode ' + e; }); if (p && p.catch) p.catch(e => { st.err = 'decode ' + e; }); }
     catch (e) { st.err = 'decode ' + e; }
@@ -284,7 +289,8 @@ export function createSfx(S, opt = {}) {
     const age = (opts && opts.age) || BANK_AGE[bank];
     if (age && density[age] != null) density[age] += (opts && opts.weight) || 1;
     if (paused) return;
-    queue.push({ bank, x, y, h: (opts && opts.h) || 0, gain: (opts && opts.gain) || 0, delay: (opts && opts.delay) || 0, rate: (opts && opts.rate) || 1, global: B[bank].global || (opts && opts.global) });
+    const q = { bank, x, y, h: (opts && opts.h) || 0, gain: (opts && opts.gain) || 0, delay: (opts && opts.delay) || 0, rate: (opts && opts.rate) || 1, pitch: opts && opts.pitch, global: B[bank].global || (opts && opts.global) };
+    queue.push(q); return q; // (once played: q.ms, how long it sounds)
   }
   function flush(now) {
     if (!queue.length) return;
@@ -324,7 +330,7 @@ export function createSfx(S, opt = {}) {
     if (voices.length >= MAX_VOICES) { const w = voices.reduce((m, v) => v.pri < m.pri ? v : m, voices[0]); if (w.pri > pri) return false; stopVoice(w); }
     const t0 = ctx.currentTime + 0.005 + (q.delay || 0);
     const src = ctx.createBufferSource(); src.buffer = synth || st.buf;
-    src.playbackRate.value = q.rate * (1 + (Math.random() * 2 - 1) * b.pitch);
+    src.playbackRate.value = q.rate * (1 + (Math.random() * 2 - 1) * (q.pitch != null ? q.pitch : b.pitch));
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = pl.lp; f.Q.value = 0.5;
     const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null; if (p) p.pan.value = pl.pan;
     const g = ctx.createGain(); const v0 = Math.min(1.6, q.loud * db(lift + rnd(-1.2, 1.2)));
@@ -332,7 +338,7 @@ export function createSfx(S, opt = {}) {
     src.connect(f); if (p) { f.connect(p); p.connect(g); } else f.connect(g); g.connect(comp);
     const len = b.cut ? Math.min(dur, b.cut + Math.random() * (dur - b.cut)) : dur;
     if (b.cut && len < dur) { g.gain.setValueAtTime(v0, t0 + len / src.playbackRate.value - 0.06); g.gain.linearRampToValueAtTime(0, t0 + len / src.playbackRate.value); }
-    src.start(t0, Math.max(0, start), len);
+    src.start(t0, Math.max(0, start), len); q.ms = Math.round(len / src.playbackRate.value * 1000);
     const v = { src, g, bank, pri, end: t0 + len / src.playbackRate.value + 0.05 };
     src.onended = () => { const i = voices.indexOf(v); if (i >= 0) voices.splice(i, 1); try { src.disconnect(); f.disconnect(); if (p) p.disconnect(); g.disconnect(); } catch (e) { /* gone */ } };
     voices.push(v); stats.played++; stats.banks[bank] = (stats.banks[bank] || 0) + 1;
@@ -374,7 +380,7 @@ export function createSfx(S, opt = {}) {
     const d = u.def || {}, look = d.look || '', race = d.race || '', key = u.key || '', age = ageOf(u);
     const beast = (race === 'orc' && /vulture|(^|_)(blood)?roc$|carrion|crow|mammoth|rhino|howdah|behemoth|rampager/.test(key)) ||
                   (race === 'elf' && /swan|owl|hawk|swift|dragonfly|moth|moonwood|heartwood|strider|starwood|giant|comet/.test(key));
-    if (beast) return null;
+    if (beast) return race === 'orc' ? orcEngine(u, key, age) : null;
     if (u.fly) {
       if (look === 'balloon' || look === 'airship' || look === 'skiff') return age >= 2 && /airship|barge|zeppelin/.test(key + look) ? 'prop' : null;
       if (!u.plane) return age >= 5 ? 'gothic' : 'heli';
@@ -434,7 +440,7 @@ export function createSfx(S, opt = {}) {
   }
 
   // ---------------------------------------------------------------- events -> sounds
-  function event(e, vis, src) {
+  function event(e, vis, src, race = raceOf(src)) { // race: whose shot, blow or blast it is
     if (!enabled || !e) return;
     const loudAnyway = e.k === 'nuke' || e.k === 'lance' || e.k === 'strike' || e.k === 'plasmafire' || (e.k === 'death' && e.hq);
     if (!vis && !loudAnyway) { // unseen: it still counts toward the distant battle, but plays nothing
@@ -443,9 +449,10 @@ export function createSfx(S, opt = {}) {
     }
     switch (e.k) {
       case 'fire': {
-        const bank = fireBank(e, src); const age = ageOf(src), h = src && src.fly ? 60 : 0;
+        const gun = fireBank(e, src), bank = (race === 'elf' && ELF_BANK[gun]) || gun, age = ageOf(src), h = src && src.fly ? 60 : 0;
         if (e.proj === 'bomb') { request('bombfall', e.tx, e.ty, { age, gain: -2 }); break; }
         if (!bank) break;
+        if (race === 'orc' && orcSound('fire', bank, e, src, age, (b, o) => request(b, e.x, e.y, { age, h, ...o }))) { if (bank === 'artillery' || bank === 'mortar') request('whistle', e.tx, e.ty, { delay: 0.25 + Math.random() * 0.3, gain: -2, rate: 0.85 }); break; }
         request(bank, e.x, e.y, { age, h });
         // archers and musketeers loosing together: a volley on top when many fire in the same moment
         if (bank === 'bow') queueVolley('volley', e.x, e.y, age);
@@ -454,8 +461,9 @@ export function createSfx(S, opt = {}) {
         if (bank === 'bow' && Math.random() < 0.08) request('arrowby', e.tx, e.ty, { delay: 0.3 });
         break;
       }
-      case 'swing': request(swingBank(src), e.x, e.y, { age: ageOf(src) }); break;
-      case 'hit': { const b = hitBank(e); if (b) request(b, e.x, e.y, { h: e.a ? e.a * 1.4 : 0, gain: e.dmg != null && e.dmg < 8 ? -4 : 0 }); break; }
+      case 'swing': if (race !== 'orc' || !orcSound('swing', swingBank(src), e, src, ageOf(src), (b, o) => request(b, e.x, e.y, { age: ageOf(src), ...o }))) request(swingBank(src), e.x, e.y, { age: ageOf(src) }); break;
+      case 'hit': { const b = opt.hits && !opt.hits(e) ? null : hitBank(e); // (opt.hits: whether they are its to play; impact.js plays them in layers)
+        if (b) request(b, e.x, e.y, { h: e.a ? e.a * 1.4 : 0, gain: e.dmg != null && e.dmg < 8 ? -4 : 0 }); break; }
       case 'boom': {
         if (e.x == null) break;
         if (e.type === 'aa') { request('airburst', e.x, e.y, { h: 60 }); break; }
@@ -465,8 +473,10 @@ export function createSfx(S, opt = {}) {
         if (wet) { request('splash', e.x, e.y); break; }
         if (e.burn) { request('napalm', e.x, e.y); break; }
         const size = (e.r || 14) * Math.sqrt(Math.max(20, e.dmg || 100) / 200);
-        const bank = size < 14 ? 'boom_s' : size < 34 ? 'boom_m' : 'boom_l';
-        request(bank, e.x, e.y, { gain: bank === 'boom_s' && size < 8 ? -4 : 0 });
+        const bank = size < 14 ? 'boom_s' : size < 34 ? 'boom_m' : 'boom_l', soft = race === 'elf' && e.proj && e.ag > 2, orc = race === 'orc';
+        if (soft) request(bank === 'boom_l' ? 'plasma' : 'eburst', e.x, e.y, { age: e.ag, gain: bank === 'boom_s' ? 0 : 3 });
+        request(bank, e.x, e.y, { gain: (bank === 'boom_s' && size < 8 ? -4 : 0) - (soft ? 6 : 0) + (orc ? 1.5 : 0), rate: orc ? 0.86 : 1 });
+        if (orc) orcSound('boom', bank, e, src, e.ag || 1, (b, o) => request(b, e.x, e.y, o));
         if (bank === 'boom_l' && Math.random() < 0.5) request('debris', e.x, e.y, { delay: 0.5 + Math.random() * 0.4 });
         break;
       }
@@ -489,7 +499,7 @@ export function createSfx(S, opt = {}) {
       case 'nuke': request('nuke', e.x, e.y, { global: true }); break;
       case 'lance': case 'orbital': request('lance', e.x, e.y); break;
       case 'plasmafire': request('plasma', e.tx != null ? e.tx : e.x, e.ty != null ? e.ty : e.y); break;
-      case 'intercept': request('rocket', e.x, e.y, { rate: 1.15, gain: -3 }); if (e.hit) request('airburst', e.x, e.y, { delay: 0.6, h: 80 }); break;
+      case 'intercept': request('rocket', e.x, e.y, { rate: 1.15, gain: -3 }); if (e.hit) request('airburst', e.x, e.y, { delay: 0.9, h: 80 }); break; // (as long as its flight up is seen: exhaust.js)
       case 'veilhit': case 'domehit': case 'shield': request(e.broke ? 'shieldbreak' : 'shield', e.x, e.y, { h: e.h || 40 }); break;
       case 'domebreak': case 'wardbreak': request('shieldbreak', e.x, e.y); break;
       case 'ram': { // counter-artillery: its gun, beam, light, thrown charge or howl
@@ -502,8 +512,7 @@ export function createSfx(S, opt = {}) {
         break;
       }
       case 'shellkill': request(e.kind === 'magic' ? 'shield' : 'airburst', e.x, e.y, { h: 90, gain: 3 }); if (e.kind === 'horn') request('debris', e.x, e.y, { h: 60, delay: 0.15 }); break;
-      case 'zap': request('zap', e.x, e.y); break;
-      case 'fork': request('zap', e.x, e.y, { gain: -2 }); break;
+      case 'zap': case 'fork': if (!opt.spells || opt.spells(e)) request('zap', e.x, e.y, { gain: e.k === 'fork' ? -2 : 0 }); break; // (opt.spells: whether it is lightning. A fireball is heard when it lands: impact.js)
       case 'emp': request('emp', e.x, e.y); break;
       case 'heal': if (Math.random() < 0.3) request('heal', e.x, e.y); break;
       case 'massheal': case 'revive': case 'ward': request('heal', e.x, e.y, { gain: 4 }); break;
@@ -514,7 +523,7 @@ export function createSfx(S, opt = {}) {
       case 'collapse': request('collapse_w', e.x, e.y, { gain: -3 }); break;
       case 'treefall': request('treefall', e.x, e.y); break;
       case 'wallbreak': case 'crush': request('wallbreak', e.x, e.y); break;
-      case 'built': case 'refit': case 'leveled': if (opt.mine && opt.mine(e)) request('built', e.x, e.y); break; // (leveled: a level's work done, upgrade times)
+      // (a building finished, levelled or refitted: next/lively.js and next/juice.js play those)
     }
   }
   // volleys: when several bows or muskets fire close together within a quarter second, play one volley over them
@@ -539,7 +548,7 @@ export function createSfx(S, opt = {}) {
   // a bug here must never stop the view's own event handling or drawing: note the first error (stats().err) and carry on
   const safe = f => function () { try { return f.apply(null, arguments); } catch (err) { if (!st.err) { st.err = 'play ' + (err && err.message); console.warn('sfx', err); } } };
   return {
-    event: safe(event), frame: safe(frame),
+    event: safe(event), frame: safe(frame), request: safe(request),
     reset() { queue.length = 0; seenPos.clear(); for (const a in density) density[a] = 0; if (ctx) { stopLoops(); for (const v of voices.slice()) stopVoice(v); } },
     enable(on) { enabled = on !== false; if (!enabled && ctx) { stopLoops(); queue.length = 0; } },
     stats() { return Object.assign({ ready: st.ready, err: st.err, offset: +st.off.toFixed(4), state: ctx && ctx.state }, stats); },

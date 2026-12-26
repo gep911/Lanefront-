@@ -181,7 +181,7 @@ function tips(S, g, pl, k, mem) {
   }
   const tKey = ofAge('support', d => d.family === 'treasury')[0];
   if (tKey && incB.length >= 4 && !mine.some(b => b.def.family === 'treasury')) {
-    const gain = (P.income - (P.mods.trade || 0) * (S.AGE_K ? S.AGE_K[age] : age)) / incK * 0.1;
+    const gain = (P.income - (P.mods.trade || 0) * (S.AGE_K ? S.AGE_K[age] : age) - (P.seaInc || 0) * (P.mods.fish || 0)) / incK * 0.1;
     if (gain > 0 && B[tKey].cost / gain < 120) add('treasury', 36, 'tip', `${An(name(tKey))} pays off now`,
       `+10% Material income: about +${+gain.toFixed(1)}/s for ${num(B[tKey].cost)} (pays for itself in ${dur(B[tKey].cost / gain)}).`, { build: tKey });
   }
@@ -190,8 +190,8 @@ function tips(S, g, pl, k, mem) {
   const nearHq = u => Math.abs(u.x - hq.x) < S.BASE_R + 160 && Math.abs(u.y - hq.y) < 380; // (from the HQ: as before the room behind the base; my own base's rows, not my ally's on the 2v2 island)
   const nearV = seenFoes.filter(u => nearHq(u) && !u.def.scout && !u.def.support && !aaW(u.def)).reduce((a, u) => a + u.cost, 0);
   const homeV = g.units.filter(u => u.alive && own(u) && nearHq(u) && !u.def.scout && !u.def.support).reduce((a, u) => a + u.cost, 0);
-  const guns = mine.filter(b => b.def.cat === 'defense' && b.def.weapons && !aaW(b.def));
-  const gunKey = cheapest(ofAge('defense', d => d.weapons && !aaW(d) && !d.abm && !d.shield));
+  const guns = mine.filter(b => b.def.cat === 'defense' && b.def.weapons && !aaW(b.def) && !b.def.sea); // (a sea defense only fires on ships)
+  const gunKey = cheapest(ofAge('defense', d => d.weapons && !aaW(d) && !d.abm && !d.shield && !d.sea));
   if (nearV > 150 * age && nearV > homeV * 1.2 && !guns.length && gunKey)
     add('raid', 78, 'warn', 'Enemies in your base',
       `Your army is out in the lane. Defenses guard the base: ${an(name(gunKey))} (${num(B[gunKey].cost)}) shoots whatever comes close.`, { build: gunKey }, 10);

@@ -49,14 +49,15 @@ function geometry(a) {
   g.userData.attrs = ['position', 'normal', 'uv', 'vcol', 'rig']; g.userData.top = a.top; g.userData.tris = a.tris;
   return g;
 }
-// a machine or a ship for show (geo as its own pools draw it): moved, turned, `size` long, every moving part at rest
+// a machine or a ship for show (geo as its own pools draw it): moved, turned, `size` long, every moving part at rest, its engines out
+// (a parked jet's flames, rig code 46, shrink into their nozzles)
 export function onShow(geo, { x, z, y, size, rot }) {
-  const P = geo.attributes.position.array, N = geo.attributes.normal.array, n = P.length / 3, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  const P = geo.attributes.position.array, N = geo.attributes.normal.array, R = geo.attributes.rig ? geo.attributes.rig.array : [], n = P.length / 3, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
   for (let i = 0; i < P.length; i++) { const k = i % 3; if (P[i] < lo[k]) lo[k] = P[i]; if (P[i] > hi[k]) hi[k] = P[i]; }
   const s = size / Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), cx = (lo[0] + hi[0]) / 2, cz = (lo[2] + hi[2]) / 2, c = Math.cos(rot * D2R), v = Math.sin(rot * D2R);
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), g = new THREE.BufferGeometry();
   for (let i = 0; i < n * 3; i += 3) {
-    const a = (P[i] - cx) * s, d = (P[i + 2] - cz) * s; pos[i] = x + a * c + d * v; pos[i + 1] = y + (P[i + 1] - lo[1]) * s; pos[i + 2] = z + d * c - a * v;
+    const j = i / 3 * 4, [q, o] = R[j + 3] === 46 ? [R, j] : [P, i], a = (q[o] - cx) * s, d = (q[o + 2] - cz) * s; pos[i] = x + a * c + d * v; pos[i + 1] = y + (q[o + 1] - lo[1]) * s; pos[i + 2] = z + d * c - a * v;
     nor[i] = N[i] * c + N[i + 2] * v; nor[i + 1] = N[i + 1]; nor[i + 2] = N[i + 2] * c - N[i] * v;
   }
   for (const [k, a] of Object.entries(geo.attributes)) g.setAttribute(k, k === 'position' ? new THREE.BufferAttribute(pos, 3) : k === 'normal' ? new THREE.BufferAttribute(nor, 3) : k.startsWith('rig') ? new THREE.BufferAttribute(new Float32Array(a.array.length), a.itemSize) : a);

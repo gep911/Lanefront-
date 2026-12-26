@@ -1,51 +1,36 @@
 // Lanefront "next" renderer: the stage. WebGPU renderer (three.js falls back to WebGL 2 on its own when the browser has no
-// WebGPU), the light, soft shadows, haze, and the picture's finish (ambient occlusion, glow, grade) by graphics level.
-// Two lights: the battle view's storm (view.js asks for it: o.storm; GEP 2026-12-22: dimmer, cooler, soft shadows, calmer
-// colours, mist that hides the far sides; storm.js moves it) and the clear late-afternoon sun of the model board (gallery.js).
+// WebGPU) and the graphics levels. It lights and finishes the picture in one of two ways:
+//   - the battle (view.js asks for it: o.storm): a sun that moves through the day, weather, soft shadows, ambient occlusion, fog lit
+//     by the sun and the finishing effects: sky.js, light.js, mist.js, finish.js (GEP 2026-12-26)
+//   - the model boards (gallery.js): three.js's own lights and a clear late-afternoon sun
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, vec2, vec3, vec4, float, uniform, mix, dot, max, min, clamp, smoothstep, length, screenUV, screenCoordinate, texture, reference, interleavedGradientNoise, vogelDiskSample, acesFilmicToneMapping, Fn } from 'three/tsl';
+import { pass, mrt, output, normalView, vec3, vec4, float, mix, dot, smoothstep, length, screenUV, Fn } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { AIR } from './air.js';
-import { mistNode } from './mist.js';
-import { WARM } from './rig.js';
+import { LOOK, ON, createFinish } from './finish.js';
+import { behind, markBattle } from './frame.js';
+import { LAMP, LitMaterial, SHADE, createShadow } from './light.js';
+import { LOW } from './mist.js';
+import { WARM, showPools, sortPools } from './rig.js';
+import { SUN, createSky } from './sky.js';
 
 // Graphics levels, the same five the old view had (ui.js shows them as Lowest..High and Auto moves between them):
-// res = picture resolution (x devicePixelRatio, capped), shadow = shadow map size (0 = none), every = redraw shadows every Nth
-// frame, fx = share of particles, decor = share of the scenery past the map's edge, post = 0 none, 1 glow + grade, 2 + AO
+// res = picture resolution (x devicePixelRatio, capped), most = and at most this many million pixels, shadow = shadow map size,
+// every = redraw shadows every Nth frame, fx = share of particles, decor = share of the scenery past the map's edge, post = 0
+// none, 1 glow + grade, 2 + AO (the model boards; in the battle a sign of how much there is). The rest is the battle's:
+// seek, taps = looks at the shadow map for a shadow's softness and for its edge; sides, steps = ambient occlusion: directions,
+// looks along each; air = looks through the air for the sun's shafts, fine = the thin mist they show in; bloom = how wide it
+// spreads; dof = depth of field; smaa = smooth edges; water = 0 the sky in it, 1 and what stands round it too; smoke = it throws a
+// shadow; rain = how many streaks
 export const LEVELS = [
-  { res: 0.67, shadow: 1024, every: 2, fx: 0.25, decor: 0.35, post: 0, soft: 1 },
-  { res: 1, shadow: 1024, every: 1, fx: 0.45, decor: 0.6, post: 0, soft: 1 },
-  { res: 1.5, shadow: 2048, every: 1, fx: 0.7, decor: 1, post: 0, soft: 2 },
-  { res: 2, shadow: 2048, every: 1, fx: 0.85, decor: 1, post: 1, soft: 2 },
-  { res: 2, shadow: 4096, every: 1, fx: 1, decor: 1, post: 2, soft: 3 }];
+  { res: 0.67, most: 0.7, shadow: 1024, every: 2, fx: 0.25, decor: 0.35, post: 0, seek: 4, taps: 5, sides: 0, steps: 0, air: 0, fine: 0, bloom: 2, dof: 0, smaa: 0, water: 0, smoke: 0, rain: 0.15 },
+  { res: 1, most: 1.4, shadow: 1024, every: 1, fx: 0.45, decor: 0.6, post: 0, seek: 5, taps: 6, sides: 1, steps: 3, air: 0, fine: 1, bloom: 3, dof: 0, smaa: 1, water: 0, smoke: 0, rain: 0.3 },
+  { res: 1.5, most: 2.1, shadow: 2048, every: 1, fx: 0.7, decor: 1, post: 0, seek: 6, taps: 8, sides: 2, steps: 2, air: 3, fine: 1, bloom: 4, dof: 0, smaa: 1, water: 1, smoke: 1, rain: 0.55 },
+  { res: 2, most: 3.7, shadow: 2048, every: 1, fx: 0.85, decor: 1, post: 1, seek: 6, taps: 9, sides: 2, steps: 3, air: 4, fine: 1, bloom: 4, dof: 1, smaa: 1, water: 1, smoke: 1, rain: 0.8 },
+  { res: 2, most: 8.3, shadow: 4096, every: 1, fx: 1, decor: 1, post: 2, seek: 8, taps: 12, sides: 2, steps: 4, air: 6, fine: 1, bloom: 4, dof: 1, smaa: 1, water: 1, smoke: 1, rain: 1 }];
 
 export const SKY = { haze: new THREE.Color('#c3cfca'), sun: new THREE.Color('#ffd9a8'), hemiSky: new THREE.Color('#bcd2f0'), hemiGround: new THREE.Color('#857350') };
-
-// the storm's light: a dim, cool sun through the clouds, more light from the whole sky, softer and paler shadows
-// (soft: how wide a shadow's edge is, in world px; a soldier is 13 tall)
-export const STORM = {
-  sun: new THREE.Color('#c4d1e6'), sunK: 2.1, hemiSky: new THREE.Color('#9db0cb'), hemiGround: new THREE.Color('#6a6964'), hemiK: 1.65,
-  fill: new THREE.Color('#8ea4cc'), fillK: 0.35, exposure: 0.98, shade: 0.82, soft: 5.5, mist: new THREE.Color('#8391a1'), lit: new THREE.Color(0.6, 0.64, 0.7), bolt: new THREE.Color('#dce7ff')
-};
-// the storm's grade, part of the tone mapping so every graphics level has it: colours turned down, the greens and yellow-greens
-// of grass and woods the most, team colours and fire the least, and a cool cast
-const stormTone = Fn(([color, exposure]) => {
-  const c = acesFilmicToneMapping(color, exposure), l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  const green = clamp(c.g.sub(max(c.r.mul(0.82), c.b)).div(c.g.add(0.02)).mul(4), 0, 1);
-  return max(mix(vec3(l, l, l), c, mix(float(0.88), float(0.64), green)), 0).mul(vec3(0.955, 1, 1.075));
-});
-// soft shadows: eight taps on a turning disc `radius` texels wide. A wide disc on ground that slopes away from the light would
-// shade itself, so the taps are compared along the ground's own slope as the light sees it (tilt)
-const softFilter = tilt => Fn(({ depthTexture, shadowCoord, shadow }) => {
-  const size = reference('mapSize', 'vec2', shadow), radius = reference('radius', 'float', shadow);
-  const phi = interleavedGradientNoise(screenCoordinate.xy).mul(Math.PI * 2); let sum = float(0);
-  for (let i = 0; i < 8; i++) {
-    const d = vogelDiskSample(i, 8, phi).mul(radius).div(size);
-    sum = sum.add(texture(depthTexture, shadowCoord.xy.add(d)).compare(shadowCoord.z.add(min(d.y.mul(tilt), 0))));
-  }
-  return sum.div(8);
-});
 
 // A new kind of thing in view needs its shaders written and a pipeline made on the graphics card. three.js does both inside the
 // frame, and the card holds the picture until its part is done: 200 ms the first time a new model or effect came into view (GEP
@@ -72,20 +57,31 @@ function quietStarts(renderer, scene) {
   const idle = m => m.visible === false && !warm.has(m) && (m.isInstancedMesh ? m.count === 0 : m.isMesh && m.geometry.isInstancedBufferGeometry && m.geometry.instanceCount === 0);
   Q.before = () => {
     const now = performance.now(), dt = now - last; last = now; spent = 0; Q.ms = Math.max(8, Math.min(200, dt * 0.5)); Q.late = 0; held = [];
-    const hold = m => { held.push(m); m.visible = true; return held.length > 3; }; // (shown with no copies: made ready, nothing drawn; four a frame)
+    const hold = m => { held.push(m); m.visible = m.held = true; return held.length > 3; }; // (shown with no copies: made ready, nothing drawn; four a frame)
     for (const c of scene.children) if (idle(c) ? hold(c) : c.isGroup && c.visible && c.children.some(m => idle(m) && hold(m))) break;
   };
   let asked = []; // new models waiting to be made ready (rig.js warmUp): [mesh, done]
   Q.after = () => {
-    for (const m of held) { m.visible = false; if (!Q.late) warm.add(m); } Q.waiting = Q.late + Q.making;
+    for (const m of held) { m.visible = m.held = false; if (!Q.late) warm.add(m); } Q.waiting = Q.late + Q.making;
     if (asked.length && !Q.making) asked = asked.filter(([m, done]) => !warm.has(m) || done());
   };
   Q.mesh = make => new Promise(ok => { const m = make(scene); m.visible = false; asked.push([m, () => { ok(); return false; }]); }); // (the empty pool stays: its pipeline goes with its last user)
   return Q;
 }
 
+// three.js hands every pass to the card on its own, thirty a frame, and each hand-over costs the browser's graphics process and the
+// card a pause of its own (on GEP's PC 2 ms a frame, more than all the passes' work). So while a frame is drawn they are kept, and go
+// together. Whatever is written to a buffer or a texture must not reach the passes recorded before it: those go first.
+function joinPasses(q) {
+  const own = Object.getPrototypeOf(q), kept = []; let on = false; // (its own methods, looked up when they are called: the tests count them)
+  const send = () => { if (kept.length) { own.submit.call(q, kept); kept.length = 0; } };
+  q.submit = list => { if (on) for (const c of list) kept.push(c); else own.submit.call(q, list); };
+  for (const k of ['writeBuffer', 'writeTexture', 'copyExternalImageToTexture', 'onSubmittedWorkDone']) q[k] = function () { send(); return own[k].apply(q, arguments); };
+  return { open() { on = true; }, close() { on = false; send(); } };
+}
+
 export async function createStage(host, o = {}) {
-  const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', forceWebGL: !!o.forceWebGL });
+  const renderer = new THREE.WebGPURenderer({ antialias: !o.storm, depth: !o.storm, powerPreference: 'high-performance', forceWebGL: !!o.forceWebGL });
   renderer.onDeviceLost = info => { if (o.onLost) o.onLost(info); }; // (WebGPU: the graphics device went away)
   // a WebGPU error the renderer did not catch itself (out of graphics memory, a buffer it could not make): one of those can
   // leave every later frame unfinished, so the whole view goes black (GEP 2026-12-21, as an Iron champion stepped out). Start
@@ -96,110 +92,34 @@ export async function createStage(host, o = {}) {
   const cv = renderer.domElement;
   cv.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block';
   if (o.before) host.insertBefore(cv, o.before); else host.appendChild(cv);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-  const storm = !!o.storm;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
-  if (storm) { renderer.library.addToneMapping(stormTone, THREE.CustomToneMapping); renderer.toneMapping = THREE.CustomToneMapping; renderer.toneMappingExposure = STORM.exposure; }
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-
+  const storm = !!o.storm; // (the battle's own light and finish)
+  const passes = storm && backend === 'WebGPU' ? joinPasses(renderer.backend.device.queue) : null;
   const scene = new THREE.Scene();
-  scene.background = SKY.haze.clone();
-  scene.fog = new THREE.Fog(SKY.haze.clone(), 900, 4200);
-  if (storm) { scene.fog = null; scene.background = AIR.mist.value; AIR.on.value = 1; AIR.mist.value.copy(STORM.mist); scene.fogNode = mistNode(); }
   const camera = new THREE.PerspectiveCamera(o.fov || 32, 1, 4, 9000);
 
-  const hemi = new THREE.HemisphereLight(SKY.hemiSky, SKY.hemiGround, 1.35); scene.add(hemi);
-  const sun = new THREE.DirectionalLight(SKY.sun, 3.3);
-  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.35; sun.shadow.radius = 2;
-  sun.shadow.camera.near = 10; sun.shadow.camera.far = 2600;
-  scene.add(sun); scene.add(sun.target);
-  // the sun comes from the south-west, fairly low: long soft shadows that show the shape of everything
-  const SUN_DIR = new THREE.Vector3(-0.62, 0.62, 0.48).normalize();
-  // a faint fill from the opposite side keeps the shadow sides from going flat
-  const fill = new THREE.DirectionalLight('#9fb8e0', 0.45); fill.position.set(0.6, 0.5, -0.6); scene.add(fill);
-
-  const tilt = uniform(0), ELEV = Math.asin(SUN_DIR.y); // (tilt: how much the ground's depth changes across the shadow map, per map height)
-  if (storm) {
-    hemi.color.copy(STORM.hemiSky); hemi.groundColor.copy(STORM.hemiGround); hemi.intensity = STORM.hemiK;
-    sun.color.copy(STORM.sun); sun.intensity = STORM.sunK; sun.shadow.intensity = STORM.shade; sun.shadow.filterNode = softFilter(tilt); sun.shadow.normalBias = 0.6;
-    fill.color.copy(STORM.fill); fill.intensity = STORM.fillK;
-  }
-
-  // ---- the finish: scene pass (+ normals for AO) -> AO -> glow -> warm grade + vignette
-  let pipe = null, post = -1, aoNode = null, bloomNode = null;
-  const grade = Fn(([c]) => {
-    const l = dot(c, vec3(0.299, 0.587, 0.114));
-    const sat = storm ? c : mix(vec3(l, l, l), c, 1.1); // a touch more colour
-    const warm = storm ? c : sat.mul(vec3(1.03, 1.0, 0.95)); // late-afternoon warmth (the storm's grade is in its tone mapping)
-    const d = length(screenUV.sub(0.5)), vig = float(1).sub(smoothstep(0.42, 0.95, d).mul(storm ? 0.36 : 0.28));
-    return warm.mul(vig);
-  });
-  // the normals the AO works from are the solid things' only: what writes no depth (smoke, fire, shields, rings, water) leaves
-  // those behind it as they are. (GEP 2026-12-22: "black squares appear on either explosions or deaths": each smoke or flame
-  // card wrote its own over its whole square, empty corners too, and the AO found them at odds with the ground's depth)
-  const solidNormal = Fn(builder => vec4(normalView, builder.material.depthWrite ? 1 : 0));
-  function buildPipe(level) {
-    if (pipe) { pipe.dispose && pipe.dispose(); pipe = null; }
-    aoNode = bloomNode = null;
-    if (level <= 0) return;
-    pipe = new THREE.RenderPipeline(renderer);
-    const sp = pass(scene, camera);
-    let col;
-    if (level >= 2) {
-      sp.setMRT(mrt({ output, normal: solidNormal() }).setBlendMode('normal', new THREE.BlendMode(THREE.NormalBlending)));
-      const c = sp.getTextureNode('output'), n = sp.getTextureNode('normal'), dep = sp.getTextureNode('depth');
-      aoNode = ao(dep, n, camera); aoNode.resolutionScale = 0.5;
-      aoNode.radius.value = 0.55; aoNode.distanceExponent.value = 1.6; aoNode.thickness.value = 6; aoNode.scale.value = 1.05; aoNode.samples.value = 12;
-      const a = aoNode.getTextureNode().sample(screenUV).r;
-      col = vec4(c.rgb.mul(mix(float(1), a, 0.85)), c.a);
-    } else col = sp.getTextureNode('output');
-    bloomNode = bloom(col, 0.32, 0.45, 0.82);
-    const lit = col.add(bloomNode);
-    pipe.outputNode = vec4(grade(lit.rgb), float(1));
-    // grade after tone mapping would need a manual output transform; grading in linear before it works well enough here
-  }
+  const lit = storm ? battleLight(renderer, scene, camera) : boardLight(renderer, scene, camera);
 
   const quiet = o.quiet ? quietStarts(renderer, scene) : null; if (quiet) WARM.mesh = quiet.mesh;
   const st = {
-    renderer, scene, quiet, camera, sun, hemi, fill, backend, canvas: cv, level: -1, L: LEVELS[2], frame: 0, SUN_DIR, storm,
-    lightDir: SUN_DIR.clone(), // where the light comes from now: the sun, or for an instant a stroke of lightning (storm.js; as high as the sun)
-    // look at (tx, tz), span = half-width of ground to cover with the sun's shadow map
-    aimSun(tx, tz, span) {
-      span = Math.max(120, Math.min(1400, span));
-      const D = st.lightDir; sun.position.set(tx + D.x * 1400, D.y * 1400, tz + D.z * 1400);
-      if (storm) { // the shadows' edges stay as soft at every zoom
-        sun.shadow.radius = Math.max(1.5, Math.min(st.L.shadow > 2048 ? 14 : 8, STORM.soft / (2 * span / st.L.shadow)));
-        tilt.value = -2 * span / Math.tan(ELEV) / 2800; // (sc.far - sc.near below)
-      }
-      sun.target.position.set(tx, 0, tz); sun.target.updateMatrixWorld();
-      const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 200; sc.far = 3000; sc.updateProjectionMatrix();
-    },
+    renderer, scene, quiet, camera, backend, canvas: cv, level: -1, L: LEVELS[2], frame: 0, storm, SUN_DIR, ...lit.st,
     setLevel(l) {
       l = Math.max(0, Math.min(LEVELS.length - 1, l | 0));
       if (l === st.level) return;
-      st.level = l; const L = st.L = LEVELS[l];
-      const sz = L.shadow;
-      if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-      if (!storm) sun.shadow.radius = L.soft;
-      if (L.post !== post) { post = L.post; buildPipe(post); }
-      st.resize(true);
+      st.level = l; st.L = LEVELS[l]; lit.level(st.L); st.resize(true);
     },
-    pixelRatio() { const d = window.devicePixelRatio || 1, r = st.L.res; return r >= 1 ? Math.min(r, d) : Math.min(1, d) * r; },
+    pixelRatio() { const d = window.devicePixelRatio || 1, r = st.L.res, k = r >= 1 ? Math.min(r, d) : Math.min(1, d) * r, n = (host.clientWidth || 800) * (host.clientHeight || 500) / 1e6; return storm ? Math.min(k, Math.sqrt(st.L.most / n)) : k; },
     resize(force) {
       const w = host.clientWidth || 800, h = host.clientHeight || 500, dpr = st.pixelRatio();
       if (!force && st._w === w && st._h === h && st._d === dpr) return false;
       st._w = w; st._h = h; st._d = dpr;
-      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
+      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); lit.resize(renderer.domElement.width, renderer.domElement.height);
       camera.aspect = w / h; camera.updateProjectionMatrix();
       return true;
     },
     render() {
       st.frame++;
-      const L = st.L;
-      sun.shadow.autoUpdate = L.every <= 1;
-      if (L.every > 1) sun.shadow.needsUpdate = st.frame % L.every === 0;
-      if (quiet) quiet.before();
-      try { if (pipe) pipe.render(); else renderer.render(scene, camera); } finally { if (quiet) quiet.after(); }
+      if (quiet) quiet.before(); if (passes) passes.open();
+      try { lit.render(st.L, st.frame); } finally { if (passes) passes.close(); if (quiet) quiet.after(); }
     },
     // three.js gives up half way when the device is already gone (its dispose() is async: nothing to catch at the call), which
     // would keep all of WebGPU's graphics memory next to the WebGL 2 view's: the device itself is what frees it
@@ -212,4 +132,103 @@ export async function createStage(host, o = {}) {
   };
   st.setLevel(o.level != null ? o.level : 3);
   return st;
+}
+
+// the model boards' sun: from the south-west, fairly low: long soft shadows that show the shape of everything
+const SUN_DIR = new THREE.Vector3(-0.62, 0.62, 0.48).normalize();
+
+// ---------------------------------------------------------------- the battle's light
+const smooth = (a, b, v) => { v = Math.max(0, Math.min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v); }, mixed = (a, b, t) => a + (b - a) * t;
+function battleLight(renderer, scene, camera) {
+  markBattle(renderer);
+  // (finish.js does the tone mapping and writes sRGB itself: three.js hands its numbers on as they are)
+  renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.shadowMap.enabled = false; renderer.setClearColor(0x000000, 0);
+  AIR.on.value = 1;
+  const sky = createSky(), shadow = createShadow(renderer, scene), finish = createFinish(renderer, scene, camera, shadow, showPools), ground = { low: -14, high: 40, tall: 210 }; // (ground: between which heights what is in view lies, and how high what throws shadows into it stands)
+  let first = true, left = 1, bare = 0; // (bare: the lowest level has no thin mist in the air to soften the colours and the shadows; the grade does it there)
+  finish.prepare(LEVELS);
+  return {
+    st: {
+      sky, finish, shadow, LOOK, ON, SUN, ground, solid: o => new LitMaterial(o), behind, LAMP, // (solid, behind, LAMP: for effects that bring materials of their own, fireball.js)
+      // the battle's clock, how much of it this frame brings, which side looks on, the match's own weather; far: how far the camera is
+      // from what it looks at
+      time(t, dt, turn, seed, far) {
+        sky.step(t, dt, turn, seed); const w = SUN.storm.value, low = 1 - smooth(0.25, 0.75, sky.up), dawn = sky.hour < 12 ? 1 - smooth(6.5, 10, sky.hour) : 0.7 * smooth(16.5, 19, sky.hour);
+        SUN.dir.value.copy(sky.dir); SUN.col.value.copy(sky.gap); SUN.hue.value.copy(sky.gapHue); SUN.flash.value = 1;
+        // thin air at noon, mist in the morning and the evening, thick weather in a storm
+        AIR.far.value = mixed(0.2 + 0.06 * low, 0.5, w); LOW.cover.value = 0.2 + 0.12 * dawn + 0.14 * w; LOW.thin.value = 0.1 + 0.2 * dawn * (1 - w) + 0.24 * w; // (little haze in the evening: over brown land it made the battles muddy)
+        AIR.mist.value.setRGB(mixed(sky.rim.x, SUN.air.value.x, 0.45) * 0.82, mixed(sky.rim.y, SUN.air.value.y, 0.45) * 0.82, mixed(sky.rim.z, SUN.air.value.z, 0.45) * 0.82);
+        const A = SUN.air.value, B = sky.gap; AIR.lit.value.setRGB(A.x * 1.1 + B.x * 0.5, A.y * 1.1 + B.y * 0.5, A.z * 1.1 + B.z * 0.5);
+        // the edges of shadows: sharp near what throws them, wide under a tall tower or a tree; washed out by a storm's light
+        SHADE.soft.value = mixed(0.045, 0.16, w); SHADE.wide.value = Math.min(26, 13 * (1 + w * 0.6) * Math.max(1, far / 1100));
+        // the grade. AgX alone leaves the picture between a dark and a pale grey: this stretches it to a true black and a true white.
+        // Warm lights over cool shadows early and late, plain at noon, cool and pale in a storm
+        const warm = low * (1 - w) * (1 - sky.night), white = mixed(1.18, 1.16, w), black = mixed(-0.036, -0.032, w) + 0.014 * bare;
+        LOOK.gain.value.set(white * (1.015 + 0.025 * warm - 0.02 * w), white, white * (0.985 - 0.035 * warm + 0.03 * w)); LOOK.lift.value.set(black - 0.003 * warm, black, black + 0.004 + 0.008 * warm + 0.004 * w); LOOK.colour.value = mixed(1.26, 1.06, w) - 0.1 * bare; LOOK.contrast.value = mixed(1.53, 1.55, w) - 0.04 * bare;
+        // depth of field: only the far side of a low view goes soft, a little
+        const p = Math.asin(Math.max(-1, Math.min(1, -V3.set(0, 0, -1).transformDirection(camera.matrixWorld).y))), s = 1 - smooth(0.62, 1.05, p); LOOK.focus.value.set(far, far * 0.42, 2.6 * s, 0);
+      },
+      // lightning: a stroke's light and its shadows for the instant it is the brighter (dir), or a glow in the clouds (dir null)
+      strike(k, dir) {
+        const c = Math.min(1, k * 1.5); SUN.flash.value = 1 + k * 0.75; AIR.bolt.value.z = k * 0.85;
+        if (dir) { SUN.dir.value.copy(dir); SUN.col.value.lerp(V3.set(1.3, 1.45, 1.75).multiplyScalar(0.5 + k), c); SUN.hue.value.lerp(V3.set(0.9, 1.01, 1.23), c); }
+        const l = AIR.lit.value; l.r += k * 0.32; l.g += k * 0.36; l.b += k * 0.42;
+      },
+      aimSun() {}
+    },
+    level(l) { shadow.setSize(l.shadow); first = true; bare = l.fine ? 0 : 1; },
+    resize(w, h) { finish.resize(w, h); },
+    render(l, n) {
+      camera.updateMatrixWorld(); finish.look(); const now = first || l.every <= 1 || n % l.every === 1; first = false;
+      if (now) { const e = camera.matrixWorld.elements, t = Math.tan(camera.fov * Math.PI / 360); shadow.fit(camera.position, X3.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect), Y3.set(e[4], e[5], e[6]).multiplyScalar(t), Z3.set(-e[8], -e[9], -e[10]), SUN.dir.value, ground.low, ground.high, ground.tall, 5200); }
+      sortPools(camera, SUN.dir.value, ground.low); finish.render(l, now);
+      for (const t = performance.now(); left && performance.now() - t < 6;) left = finish.ahead();
+    }
+  };
+}
+const V3 = new THREE.Vector3(), X3 = new THREE.Vector3(), Y3 = new THREE.Vector3(), Z3 = new THREE.Vector3();
+
+// ---------------------------------------------------------------- the model boards' light
+function boardLight(renderer, scene, camera) {
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08; renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene.background = SKY.haze.clone(); scene.fog = new THREE.Fog(SKY.haze.clone(), 900, 4200);
+  const hemi = new THREE.HemisphereLight(SKY.hemiSky, SKY.hemiGround, 1.35); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(SKY.sun, 3.3);
+  sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.35; sun.shadow.radius = 2;
+  sun.shadow.camera.near = 10; sun.shadow.camera.far = 2600;
+  scene.add(sun); scene.add(sun.target);
+  const fill = new THREE.DirectionalLight('#9fb8e0', 0.45); fill.position.set(0.6, 0.5, -0.6); scene.add(fill); // (a faint fill from the opposite side keeps the shadow sides from going flat)
+  // the finish: scene pass (+ normals for AO) -> AO -> glow -> warm grade + vignette
+  let pipe = null, post = -1;
+  const grade = Fn(([c]) => { const l = dot(c, vec3(0.299, 0.587, 0.114)), sat = mix(vec3(l, l, l), c, 1.1), warm = sat.mul(vec3(1.03, 1.0, 0.95)); return warm.mul(float(1).sub(smoothstep(0.42, 0.95, length(screenUV.sub(0.5))).mul(0.28))); }); // (a touch more colour, late-afternoon warmth)
+  const solidNormal = Fn(builder => vec4(normalView, builder.material.depthWrite ? 1 : 0)); // (what writes no depth leaves the normals behind it as they are)
+  function buildPipe(level) {
+    if (pipe) { pipe.dispose && pipe.dispose(); pipe = null; }
+    if (level <= 0) return;
+    pipe = new THREE.RenderPipeline(renderer); const sp = pass(scene, camera); let col;
+    if (level >= 2) {
+      sp.setMRT(mrt({ output, normal: solidNormal() }).setBlendMode('normal', new THREE.BlendMode(THREE.NormalBlending)));
+      const c = sp.getTextureNode('output'), a = ao(sp.getTextureNode('depth'), sp.getTextureNode('normal'), camera); a.resolutionScale = 0.5;
+      a.radius.value = 0.55; a.distanceExponent.value = 1.6; a.thickness.value = 6; a.scale.value = 1.05; a.samples.value = 12;
+      col = vec4(c.rgb.mul(mix(float(1), a.getTextureNode().sample(screenUV).r, 0.85)), c.a);
+    } else col = sp.getTextureNode('output');
+    pipe.outputNode = vec4(grade(col.add(bloom(col, 0.32, 0.45, 0.82)).rgb), float(1));
+  }
+  return {
+    st: {
+      sun, hemi, fill,
+      // look at (tx, tz), span = half-width of ground to cover with the sun's shadow map
+      aimSun(tx, tz, span) {
+        span = Math.max(120, Math.min(1400, span)); sun.position.set(tx + SUN_DIR.x * 1400, SUN_DIR.y * 1400, tz + SUN_DIR.z * 1400);
+        sun.target.position.set(tx, 0, tz); sun.target.updateMatrixWorld();
+        const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 200; sc.far = 3000; sc.updateProjectionMatrix();
+      }
+    },
+    level(L) {
+      const sz = L.shadow; if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+      sun.shadow.radius = L.shadow > 2048 ? 3 : L.shadow > 1024 ? 2 : 1; if (L.post !== post) { post = L.post; buildPipe(post); }
+    },
+    resize() {},
+    render(L, n) { sun.shadow.autoUpdate = L.every <= 1; if (L.every > 1) sun.shadow.needsUpdate = n % L.every === 0; if (pipe) pipe.render(); else renderer.render(scene, camera); }
+  };
 }

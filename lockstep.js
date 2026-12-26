@@ -128,11 +128,13 @@ const ORDERS = {
     (Array.isArray(a[0]) ? a[0] : [a[0]]).slice(0, 40).forEach((id, i) => { const b = own(s, c.pl, int(id)); const e = b ? S.setStrikeAim(s, c.pl, b, pts ? spot(pts[i]) : opts) : 'That building is gone'; if (e) err = e; });
     return err;
   },
-  // the test room's buttons (solo, GEP 2026-12-19): clear my units off the field, raise or drop the middle wall, +Material.
+  // the test room's buttons (solo, GEP 2026-12-19): clear my units off the field, raise or drop the middle wall, +Material,
+  // a later Age at once (GEP 2026-12-26).
   // Anywhere but a test room they only answer that they are not there.
   testClear: (s, c) => S.testClear(s, c.pl),
   testWall: (s, c, a) => S.testWall(s, a[0] == null ? null : !!a[0]),
   testMat: (s, c, a) => S.testMat(s, c.pl, int(a[0])),
+  testAge: (s, c, a) => S.testAge(s, c.pl, int(a[0])), // [Age]: both sides move up to it at once
   // [true]: ask for a pause (or agree to the one asked for: both players pressing pause pauses the game); [false]: end the pause, or
   // call off my own request
   pause: (s, c, a) => {
@@ -215,7 +217,7 @@ function snapshot(s) {
 }
 function restore(nodes) {
   const TA = { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array };
-  const objs = nodes.map(n => n.a ? [] : n.ta ? new TA[n.ta](unb64(n.b)) : n.s ? new Set() : n.m ? new Map() : {});
+  const objs = nodes.map(n => n.a ? [] : n.ta ? new TA[n.ta](unb64(n.b)) : n.s ? new Set() : n.m ? new Map() : S.blankRecord(n.o.kind)); // (units and buildings of one shape each, as the battle makes them: sim.js records)
   const dec = v => v && typeof v === 'object' ? ('$r' in v ? objs[v.$r] : '$s' in v ? NAMED[v.$s] : '$n' in v ? Number(v.$n) : v) : v;
   nodes.forEach((n, i) => {
     const o = objs[i];

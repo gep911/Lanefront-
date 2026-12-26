@@ -8,7 +8,8 @@
 //   [[x, y, z], ...]          the muzzles, which take turns
 //   [x, y, z, way]            a gun port that faces `way` degrees off the bow (90: its right side): the ports that face the target fire
 // MACH   war machines and aircraft, by model key, in model units (+x ahead, +y up, +z its right): the machine packs' own scale. A
-//        point on a turret turns with it. A model baked with its muzzles brings them in its pack (`muz`, the same list): they win.
+//        point on a turret turns with it. A model baked with its muzzles brings them in its pack (`muz`, the same list): they win
+//        (Humanity's Age 5, sculpted by hand: tools/next-machines/recipes.py has theirs).
 // SHIP   by unit key, then race: hundredths of the hull's length, bow at +50, the waterline at 0. A model that brings its own (`muz` in
 //        its pack, in the model's metres) goes by those
 // SKIN   soldiers, riders, giants and beasts: metres, the same axes, measured in the pose the shot is fired in (a beast that carries
@@ -24,12 +25,10 @@ const MACH = {
   tank: [[[12.6, 10.7, 0]], [[3, 10.4, 1.7]]], fighter: [[[5.4, -1.9, 5], [5.3, -1.9, -4.2]]], bomber: [[[1.5, -3.2, 0]]], stratbomber: [[[1, -4.6, 0]]],
   flaktrack: [[[7.8, 18.2, 0.9], [7.9, 18.2, -1]]], mlrs: [[[14.8, 25.2, -0.6]]], mbt: [[[15.4, 10.1, 0]], [[5.2, 9.8, 1.6]]],
   jet: [[[0, -0.8, 5.2], [-0.1, -0.9, -5.3]]], strikejet: [[[0, -2.2, 0]]], heli: [[[8.5, -3.1, 5.1], [4.3, -4.3, -6]], [[13.2, -5.3, -2.7]]],
-  adtrack: [[[1, 9.6, 3.8], [0.4, 9.6, -3.8]], [[8.7, 10.4, 1.2], [8.6, 10.3, -1.1]]], choir: [[[13.4, 22.8, 0.1]]], ossuary: [[[7.6, 14.7, 0]], [[12.8, 5.7, 0]]],
-  cherub: [[[4.5, -2.2, 4.7], [4.6, -2.2, -4.9]]], requiem: [[[2, -9, 0]]], sepulchre: [[[8.4, 19, -10.1]], null],
-  seraph: [[[14, 0.3, 1.3], [14, 0.3, -1.3]], [[11.5, -2.3, 0]]], hosanna: [[[-4.3, 17.6, 2.9], [-4.3, 17.6, -2.9]], [[2.6, 17.1, 2.9], [2.6, 17.1, -2.9]]],
+  adtrack: [[[1, 9.6, 3.8], [0.4, 9.6, -3.8]], [[8.7, 10.4, 1.2], [8.6, 10.3, -1.1]]],
   ironclad: [[[-4.4, 7.2, 5.6, 90], [-4.4, 7.2, -5.6, -90], [0.2, 7.2, 5.6, 90], [0.2, 7.2, -5.6, -90], [4.6, 7.2, 5.6, 90], [4.6, 7.2, -5.6, -90], [11.6, 7.6, 3.2, 0], [11.6, 7.6, -3.2, 0]], [[8.8, 15.5, 2.2]]],
   fieldmarshal: [[[1.3, 7.7, -0.2]]], landbreaker: [[[14.9, 9.3, 0]], [[11.8, 6.2, 2.6], [11.8, 6.2, -2.6]]], cmdtrack: [[[1.9, 10.9, 0]]],
-  goliath: [[[17.1, 19.2, 0]], [[-2.3, 19.7, 5.9], [-2.3, 19.6, -6.1]], [[-4.1, 22.7, 2.6], [-4.1, 22.6, -2.6]]], colossus: [[[14.6, 27.9, 17.5]], [[9.3, 29, -20.8]]],
+  goliath: [[[17.1, 19.2, 0]], [[-2.3, 19.7, 5.9], [-2.3, 19.6, -6.1]], [[-4.1, 22.7, 2.6], [-4.1, 22.6, -2.6]]],
   elf_strider: [[[16.3, 26.4, 0.1]], null], dwf_deepforge: [[[14.1, 22.3, 0.1]], null], orc_bombardboar: [[[9.2, 8.7, 0]], [[9.2, 8.7, 0]]],
   elf_ballista: [[[8.3, 6.7, 0]], [[8.3, 6.7, 0]]], elf_swanship: [[[3, -8.4, 0]]], elf_glider: [[[9.9, -0.9, 0]]],
   dwf_greatbombard: [[[9.3, 7.9, 0]], [[9.3, 7.9, 0]]],
@@ -86,16 +85,16 @@ const SHIP = {
   basilicacarrier: { hum: [[[-18, 12, 11, 90], [-18, 12, -11, -90], [-10, 12, 11, 90], [-10, 12, -11, -90], [-2, 12, 11, 90], [-2, 12, -11, -90], [6, 12, 11, 90], [6, 12, -11, -90], [14, 12, 11, 90], [14, 12, -11, -90]]], orc: [[[-25, 13, 13, 90], [-25, 13, -13, -90], [-5, 13, 13, 90], [-5, 13, -13, -90], [15, 13, 13, 90], [15, 13, -13, -90]]], elf: [[[-37, 29, 0, 0], [-37, 29, 0, 180], [-15, 11, 17, 90], [-15, 11, -17, -90], [10, 11, 17, 90], [10, 11, -17, -90]]], dwf: [[[-38, 33, 0, 0], [-38, 33, 0, 180], [-15, 14, 17, 90], [-15, 14, -17, -90], [10, 14, 17, 90], [10, 14, -17, -90]]] }
 };
 const SKIN = {
-  orc_howdah: [[[0.4, 2.7, 0, 0], [-0.5, 2.65, 1.05, 90], [-0.5, 2.65, -1.05, -90]], null], mnt_mammoth3: [[[0.15, 2.95, 0]], null],
-  mnt_siegemammoth: [[[1.35, 3.53, 0]], null], mnt_steelmammoth: [[[0.58, 3.3, 0]], null], mnt_rampager: [[[0.65, 4.35, 0]], [[0, 3.25, 1.2], [0, 3.25, -1.2]], null],
-  mnt_rhino: [[[0.32, 1.85, 0, 0], [-0.45, 1.85, 0.75, 90], [-0.45, 1.85, -0.75, -90]]], mnt_roc: [[[0.5, 0.1, 0.15]], [[0.65, 0.75, -0.55]]],
-  mnt_gorethrone: [[[0.35, 3.25, 0]], [[-0.7, 3.35, 1.25, 90], [-0.7, 3.35, -1.25, -90]], null], mnt_behemoth5: [[[1, 3.55, 0]], null],
-  mnt_bloodroc: [[[0.85, 0.75, -0.55]]], mnt_vulture3: [[[0.1, 0.3, 0.25], [0.1, 0.3, -0.25]]], mnt_carrion: [[[-0.5, 0.3, -0.4]]],
-  orc_ironmaw: [[[0.92, 0.95, 0.58]], null], dwf_forgeheart: [[[0.46, 1.62, 0.17]], [[0.8, 1.65, -0.05]]], elf_starwood: [[[0.68, 0.8, 0.1]], [[0.92, 1.25, 0.15]]],
-  elf_heartwood: [[[0.62, 1.08, 0.36]], null], elf_lumengiant: [[[0.85, 1.48, -0.68]], [[-0.26, 1.87, 0.37], [-0.23, 1.92, -0.31]], [[0.78, 1.58, -0.2]]],
+  orc_howdah: [[[0.85, 3.1, 0, 0], [-0.5, 3, 1.12, 90], [-0.5, 3, -1.12, -90]], null], mnt_mammoth3: [[[0.92, 2.5, 0]], null],
+  mnt_siegemammoth: [[[1.36, 3.82, 0]], null], mnt_steelmammoth: [[[1.1, 2.77, 0]], null], mnt_rampager: [[[0.52, 4.42, 0]], [[0.38, 3.28, 1.29], [0.38, 3.28, -1.29]], null],
+  mnt_rhino: [[[0.54, 2, 0, 0], [-0.33, 2, 0.86, 90], [-0.33, 2, -0.86, -90]]], mnt_roc: [[[0.3, 0.52, 0.27], [0.3, 0.52, -0.27]], [[0.98, 0.48, 0]]],
+  mnt_gorethrone: [[[1, 3.59, 0]], [[-0.68, 3.6, 1.44, 90], [-0.68, 3.6, -1.44, -90]], null], mnt_behemoth5: [[[1.5, 3.51, 0]], null],
+  mnt_bloodroc: [[[0.73, 0.34, 0.13], [0.73, 0.34, -0.13]]], mnt_vulture3: [[[0.16, 0.34, 0.13], [0.16, 0.34, -0.13]]], mnt_carrion: [[[0.15, 0.03, 0], [-0.09, 0.03, 0], [-0.33, 0.03, 0]]],
+  orc_ironmaw: [[[0.92, 0.95, 0.58]], null], dwf_forgeheart: [[[0.91, 1.55, 0.19]], [[1.12, 1.44, -0.17]]], elf_starwood: [[[0.86, 1.46, -0.06]], [[0.24, 2.19, -0.54], [-0.09, 2.39, -0.15], [-0.53, 2.26, 0.15]]],
+  elf_heartwood: [[[1.06, 1.54, -0.24]], null], elf_lumengiant: [[[0.53, 1.78, 0.47]], [[-0.15, 1.87, 0.21], [0.22, 1.84, -0.13]], [[0.47, 1.55, 0.15]]],
   hum_cuirassier: [null, [[-0.22, 0.75, -0.65]]], hum_general: [null, [[-0.22, 0.72, -0.65]]], elf_moonregent: [null, [[-0.22, 0.72, -0.65]]],
   elf_moonelk: [null, [[-0.1, 0.58, -0.48]]], hum_hierarch: [[[0.1, 1.85, 0.3]]], orc_bloodwarlord: [[[0.28, 1.85, 0.3]]], elf_starregent: [[[0.14, 1.95, 0.35]]],
-  dwf_forgeking: [[[0.2, 1.55, 0.2]]]
+  dwf_forgeking: [[[0.21, 1.55, 0.26]]]
 };
 // the clip a giant fires a weapon with, by weapon, where it is not his usual one: the arm that holds that gun
 const BLOW = {
@@ -155,7 +154,7 @@ function halves() {
 function row(pk, r, b) { const page = pk.page || pk.rows, cols = Math.ceil(pk.rows / page), W = pk.nb * 3; return ((r % page) * W * cols + Math.floor(r / page) * W + b * 3) * 4; }
 // a bone's matrix in the pose ro ([row, row, blend], animate() in skins.js) on the skeleton `skel`: the clip's bone times the bind's
 // inverse, as the shader multiplies them
-function boneAt(pk, skel, b, ro) {
+export function boneAt(pk, skel, b, ro) {
   const H = HALF || halves(), A = pk.anim, I = row(pk, skel, b), p = row(pk, ro[0], b), q = row(pk, ro[1], b), k = ro[2], m = new Float32Array(12);
   for (let r = 0; r < 12; r += 4) {
     const f0 = H[A[p + r]] + (H[A[q + r]] - H[A[p + r]]) * k, f1 = H[A[p + r + 1]] + (H[A[q + r + 1]] - H[A[p + r + 1]]) * k, f2 = H[A[p + r + 2]] + (H[A[q + r + 2]] - H[A[p + r + 2]]) * k, f3 = H[A[p + r + 3]] + (H[A[q + r + 3]] - H[A[p + r + 3]]) * k;
@@ -163,23 +162,31 @@ function boneAt(pk, skel, b, ro) {
   }
   return m;
 }
-// vertices `vs` of a soldier's mesh (null: all of them) in the pose ro: x, y, z of each, metres, model space (it faces +z)
-export function posed(mdl, vs, ro) {
+// where the joint b itself is in the pose ro
+function jointAt(pk, b, ro) { const H = HALF || halves(), A = pk.anim, p = row(pk, ro[0], b), q = row(pk, ro[1], b); return [3, 7, 11].map(i => H[A[p + i]] + (H[A[q + i]] - H[A[p + i]]) * ro[2]); }
+// vertices `vs` of a soldier's mesh (null: all of them) in the pose ro: x, y, z of each, metres, model space (it faces +z). own: the
+// matrices of his own parts, where he has them ({ d: numbers, at: where his begin }: pose.js)
+export function posed(mdl, vs, ro, own = null) {
   const pk = mdl.pk, g = mdl.geo.attributes, P = g.position.array, bi = g.bi.array, bw = g.bw.array, sk = g.misc.array, n = vs ? vs.length : g.position.count, out = new Float32Array(n * 3), bones = new Map();
   for (let i = 0; i < n; i++) {
     const v = vs ? vs[i] : i, px = P[v * 3], py = P[v * 3 + 1], pz = P[v * 3 + 2], s = sk[v * 4]; let x = 0, y = 0, z = 0;
     for (let q = v * 4; q < v * 4 + 4; q++) {
       const w = bw[q] / 255; if (!w) continue;
-      const id = s * 256 + bi[q]; let m = bones.get(id); if (!m) bones.set(id, m = boneAt(pk, s, bi[q], ro));
+      const b = bi[q] & 255, id = s * 256 + b; let m = bones.get(id); if (!m) bones.set(id, m = boneAt(pk, s, b, ro)); // (its high byte: the part, parts.js)
       x += w * (m[0] * px + m[1] * py + m[2] * pz + m[3]); y += w * (m[4] * px + m[5] * py + m[6] * pz + m[7]); z += w * (m[8] * px + m[9] * py + m[10] * pz + m[11]);
     }
     const lean = g.lean ? g.lean.array[v] * 0.5 : 0; // (the race's hunch, as the shader bends it)
     if (lean) { const h = Math.max(0, Math.min(1, (y - 0.8) / 0.45)), dd = ((h * h * h - h * h * h * h * 0.5) * 0.45 + Math.max(y - 1.25, 0)) * lean; y -= 0.3 * dd; z += dd; }
+    if (own) { // (and his own parts move it on)
+      const d = own.d; let X = 0, Y = 0, Z = 0, sum = 0;
+      for (let q = v * 4; q < v * 4 + 4; q++) { const w = bw[q]; if (!w) continue; const o = (own.at + (bi[q] >> 8) * 3) * 4; sum += w; X += w * (d[o] * x + d[o + 1] * y + d[o + 2] * z + d[o + 3]); Y += w * (d[o + 4] * x + d[o + 5] * y + d[o + 6] * z + d[o + 7]); Z += w * (d[o + 8] * x + d[o + 9] * y + d[o + 10] * z + d[o + 11]); }
+      if (sum) { x = X / sum; y = Y / sum; z = Z / sum; }
+    }
     out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z;
   }
   return out;
 }
-const middle = (mdl, vs, ro) => { const p = posed(mdl, vs, ro), m = [0, 0, 0]; for (let i = 0; i < p.length; i++) m[i % 3] += p[i] / vs.length; return m; };
+const middle = (mdl, vs, ro, own) => { const p = posed(mdl, vs, ro, own), m = [0, 0, 0]; for (let i = 0; i < p.length; i++) m[i % 3] += p[i] / vs.length; return m; };
 // the vertices a soldier's shot leaves from: the front end of him in the pose ro, above the knees (`from` of his height), which with
 // a gun at the shoulder, a pistol held out or a hand stretched to cast is the end of that. With a bow, his hand on it
 function tipOf(mdl, ro, from) {
@@ -189,6 +196,42 @@ function tipOf(mdl, ro, from) {
   for (let i = 0; i < p.length; i += 3) if (p[i + 1] > hi * from && p[i + 2] > top - 0.05) l.push(i / 3);
   return l;
 }
+// What he strikes with in a clip: the end of what the hand that strikes holds and the hand's end of it. That is the hand that holds the
+// longer thing and moves it further as the blow falls, of two alike the right one; the end of it that is ahead of the hand or out to his
+// side, not the butt of a spear behind him. Only what hangs on his arms counts: a crest, a cape or a banner goes as fast in some blows.
+// { vs, hs: the vertices of the two, in: how far in from the end a trail reaches (a share of the way), top: how fast the end goes at the
+// most, metres a second, from, to: when it is on its way in the blow itself, seconds from the beat (not while he brings it up, nor when he
+// takes it back), stab: it goes point first }, or null for a clip that strikes no blow with it (a shot, a spell, a shove with the shield).
+// pose(t): the rows of the clip t seconds from its beat
+const HANDS = [[33, 34, 54], [9, 10, 30]], HANDS_D = [[19, 20, 20], [15, 16, 16]]; // (bones by number: the forearm, the hand, the last finger; the men's rig, the dwarves' own)
+export function bladeOf(mdl, clip, pose) {
+  const all = mdl.blades || (mdl.blades = {}); if (/block|bash|shoot|fire/i.test(clip)) all[clip] = null; if (all[clip] !== undefined) return all[clip];
+  const g = mdl.geo.attributes, dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]), at = (p, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
+  const bone = mdl.bone || (mdl.bone = Uint8Array.from({ length: g.position.count }, (_, v) => { let b = 0; for (let k = 1; k < 4; k++) if (g.bw.array[v * 4 + k] > g.bw.array[v * 4 + b]) b = k; return g.bi.array[v * 4 + b] & 255; })); // (what each vertex hangs on)
+  const MID = pose(-0.05); let best = null; // (in the middle of the blow: once it has landed a slice may be behind him already)
+  for (const [a, h, z] of clip.startsWith('D_') ? HANDS_D : HANDS) {
+    const arm = []; for (let v = 0; v < bone.length; v++) if (bone[v] >= a && bone[v] <= z) arm.push(v); if (!arm.length) continue;
+    const p = posed(mdl, arm, MID), J = jointAt(mdl.pk, h, MID), l = []; arm.forEach((v, i) => { const x = p[i * 3], z = p[i * 3 + 2]; if (z > J[2] - 0.05 || (z > 0 && Math.hypot(x, z) > Math.hypot(J[0], J[2]) + 0.1)) l.push([dist(at(p, i), J), v]); }); if (!l.length) continue;
+    const some = l.sort((x, y) => y[0] - x[0]).slice(0, 24).map(e => e[1]), p0 = posed(mdl, some, MID), p1 = posed(mdl, some, pose(0.03)), go = some.map((v, i) => [dist(at(p0, i), at(p1, i)), v]).sort((x, y) => y[0] - x[0]);
+    const how = go[0][0] * l[0][0] * (best ? 0.6 : 1); if (!best || how > best.how) best = { go, arm, p, how };
+  }
+  if (!best) return (all[clip] = null);
+  const vs = best.go.slice(0, 4).map(e => e[1]), DT = 0.01, N = 20, way = []; let L = 0, top = 0, on = 1;
+  for (let i = 0, was = middle(mdl, vs, pose(-N * DT)); i < N + 8; i++) { const m = middle(mdl, vs, pose((i + 1 - N) * DT)), d = m.map((x, c) => x - was[c]), l = Math.hypot(...d); way.push([d, l]); L += l; if (l / DT > top) { top = l / DT; on = i; } was = m; } // (way[i]: from i - N hundredths to one later)
+  if (L < 0.4) return (all[clip] = null);
+  // all of the weapon hangs on the joint that carries its end: the far end of that is where he holds it
+  const B = bone[vs[0]], tip = middle(mdl, vs, MID), far = best.arm.map((v, i) => [bone[v] === B ? dist(at(best.p, i), tip) : -1, v]).sort((x, y) => y[0] - x[0]);
+  const hs = far.slice(0, 6).filter(e => e[0] >= 0).map(e => e[1]), len = far[0][0], w = { vs, hs, in: Math.min(0.62, len * 0.55) / (len || 1), top, stab: false };
+  // the blow: from its fastest just before the beat both ways, until the blade stands still or turns off (it may come round a corner, but
+  // once it has hit any sharp turn is the way back)
+  const goes = (i, j, cos) => way[i][1] > 0.08 * top * DT && way[j][1] > 0.08 * top * DT && way[i][0].reduce((s, x, c) => s + x * way[j][0][c], 0) > cos * way[i][1] * way[j][1];
+  let a = N - 1; for (let i = N - 5; i < N; i++) if (way[i][1] > way[a][1]) a = i; let b = a; while (a > 0 && goes(a - 1, a, 0.1)) a--; while (b < way.length - 1 && goes(b, b + 1, 0.5)) b++; w.from = (a - N) * DT; w.to = (b + 1 - N) * DT;
+  on = (on - N) * DT; w.stab = pointFirst(bladeAt(mdl, w, pose(on)), bladeAt(mdl, w, pose(on + DT))) > 0.75; return (all[clip] = w);
+}
+// how much a blade that was at a and is at b (bladeAt) goes point first: 1 as a stab does, 0 as a slash does, -1 on the way back
+export function pointFirst(a, b) { let d = 0, u = 0, v = 0; for (let c = 0; c < 3; c++) { const x = b[0][c] - a[0][c], y = b[0][c] - b[1][c]; d += x * y; u += x * x; v += y * y; } return d / (Math.sqrt(u * v) || 1); }
+// that end of it in the pose ro (own: see posed()), and the point as far in as its trail reaches: metres, model space
+export function bladeAt(mdl, w, ro, own) { const a = middle(mdl, w.vs, ro, own), b = middle(mdl, w.hs, ro, own); return [a, a.map((x, i) => x + (b[i] - x) * w.in)]; }
 // the vertices nearest to a point of the table (given in the game's axes)
 function around(mdl, ro, q) {
   const p = posed(mdl, null, ro), l = []; for (let i = 0; i < p.length; i += 3) l.push([(p[i] + q[2]) ** 2 + (p[i + 1] - q[1]) ** 2 + (p[i + 2] - q[0]) ** 2, i / 3]);
@@ -205,8 +248,18 @@ export function skinMouths(mdl, wi, pose) {
   if (!t) return (l[wi] = [{ mdl, vs: tipOf(mdl, ro, /bow/i.test(clip) ? 0.72 : 0.4), off: [0, 0, 0], p: [] }]);
   return (l[wi] = t.map(p => { const vs = around(on, ro, p), m = middle(on, vs, ro); return { mdl: on, vs, off: [-p[2] - m[0], p[1] - m[1], p[0] - m[2]], p }; }));
 }
-// where that muzzle is in the pose ro: metres, model space (it faces +z)
-export function skinMouth(m, ro) { const p = middle(m.mdl, m.vs, ro); return [p[0] + m.off[0], p[1] + m.off[1], p[2] + m.off[2]]; }
+// where that muzzle is in the pose ro (own: see posed()): metres, model space (it faces +z)
+export function skinMouth(m, ro, own) { const p = middle(m.mdl, m.vs, ro, own); return [p[0] + m.off[0], p[1] + m.off[1], p[2] + m.off[2]]; }
+// the pipes a body's engines smoke from (a race's own models: vents, [front, up, right, how wide], metres, as it stands), followed the same way
+export function ventsOf(mdl, pose) {
+  if (mdl.pipes) return mdl.pipes;
+  const ro = pose(mdl, null), P = posed(mdl, null, ro);
+  return (mdl.pipes = mdl.vents.map(p => {
+    const far = i => (P[i] + p[2]) ** 2 + (P[i + 1] - p[1]) ** 2 + (P[i + 2] - p[0]) ** 2; let best = 1e9; for (let i = 0; i < P.length; i += 3) best = Math.min(best, far(i));
+    const vs = [], reach = (Math.sqrt(best) + p[3] * 0.5) ** 2; for (let i = 0; i < P.length && vs.length < 8; i += 3) if (far(i) <= reach) vs.push(i / 3);
+    const m = middle(mdl, vs, ro); return { mdl, vs, off: [-p[2] - m[0], p[1] - m[1], p[0] - m[2]], r: p[3] };
+  }));
+}
 // and in the world. T: { x, y, z, yaw, s, sy, sw, roll } (view.js drawSkin; skins.js skinMaterial)
 export function onSkin(p, T) {
   let x = p[0] * T.sw, y = p[1] * T.sy; const z = p[2] * T.sw;

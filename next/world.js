@@ -10,9 +10,10 @@
 //     hedgerows, ruins and what grows on the mountains smashed (wreckables.js).
 // The sim's world x/y maps to three.js x/z (x - W/2, y - MID), 1 sim pixel = 1 unit, heights x VH.
 import * as THREE from 'three/webgpu';
-import { texture, attribute, vec3, mix, positionWorld, uv, step, smoothstep } from 'three/tsl';
+import { texture, attribute, vec3, vec4, mix, positionWorld, uv, step, smoothstep, uniform } from 'three/tsl';
 import { Pool, Pools, rigMaterial, seenAt, fogged } from './rig.js';
 import { AIR, gustAt } from './air.js';
+import { LitMaterial } from './light.js';
 import { waterMaterial, sheetGeometry, shoreIndex } from './water.js';
 import { treeGeometry, houseGeometry, wallPieces, rockGeometry, ruinGeometry, cropGeometry, pondPlantGeometry, propGeometry, farmsteadGeometry, HOUSE, ROOFS } from './scenery.js';
 import { Kit, P, F as KF, col, rng, shade } from './kit.js';
@@ -20,6 +21,7 @@ import { BLD, natModel, bldGeometry, bldMaterial, natMaterial, snowMaterial } fr
 import { BIO, loadBio, bioModel, bioGeometry, bioMaterial } from './biomes.js';
 import { createMountains, MV } from './mountains.js';
 import { createWreckables, KINDS, kindOf, blastK } from './wreckables.js';
+import { createTurf } from './turf.js';
 import FNL from '../vendor/FastNoiseLite.js'; // FastNoise Lite (MIT, Jordan Peck): the ground's patches, relief, crags and far hills
 
 // HV: the rolling maps' land (terrain.js map.roll) is drawn a little taller, so its swells and hills read from high above
@@ -35,12 +37,19 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // ---------------------------------------------------------------- a small tileable noise texture (R broad, G fine) for the ground's grain
+// how steep the grain is, as if it were heights, in the texture's last two channels: 0.5 level, along u and along v (the ground's fine relief)
+function steep(d, n, height, k) {
+  const h = new Float32Array(n * n); for (let i = 0; i < n * n; i++) h[i] = height(d[i * 4] / 255, d[i * 4 + 1] / 255);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = (j * n + i) * 4; d[q + 2] = clamp(0.5 + (h[j * n + (i + 1) % n] - h[j * n + (i + n - 1) % n]) * k, 0, 1) * 255; d[q + 3] = clamp(0.5 + (h[(j + 1) % n * n + i] - h[(j + n - 1) % n * n + i]) * k, 0, 1) * 255; }
+}
+export const RELIEF = uniform(new THREE.Vector2(0.6, 0.5)); // how high the ground's fine relief stands: swells of a few strides, tufts and clods (turf.js)
 function noiseTexture() {
   const n = 256, d = new Uint8Array(n * n * 4), R = rng(99);
   const layer = cells => { const g = []; for (let i = 0; i < cells * cells; i++) g.push(R()); return (u, v) => { const fx = u * cells, fy = v * cells, i = Math.floor(fx), j = Math.floor(fy), tx = sstep(fx - i), ty = sstep(fy - j), at = (a, b) => g[((b + cells) % cells) * cells + ((a + cells) % cells)]; return (at(i, j) * (1 - tx) + at(i + 1, j) * tx) * (1 - ty) + (at(i, j + 1) * (1 - tx) + at(i + 1, j + 1) * tx) * ty; }; };
   const a = layer(4), b = layer(8), c = layer(16), e = layer(32), f = layer(64);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u = i / n, v = j / n, k = (j * n + i) * 4; d[k] = (a(u, v) * 0.5 + b(u, v) * 0.3 + c(u, v) * 0.2) * 255; d[k + 1] = (e(u, v) * 0.55 + f(u, v) * 0.45) * 255; d[k + 2] = 128; d[k + 3] = 255; }
-  const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const u = i / n, v = j / n, k = (j * n + i) * 4; d[k] = (a(u, v) * 0.5 + b(u, v) * 0.3 + c(u, v) * 0.2) * 255; d[k + 1] = (e(u, v) * 0.55 + f(u, v) * 0.45) * 255; }
+  steep(d, n, (r, g) => r + g * 0.22, 4);
+  const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 }
 // the close-up grain (R: tufts and clods a hand to a stride across, G: specks), mipmapped so it fades to an even grey far off
@@ -50,8 +59,9 @@ function detailTexture() {
   const a = layer(8), b = layer(16), c = layer(32), e = layer(64), f = layer(128);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const u = i / n, v = j / n, k = (j * n + i) * 4, w = a(u, v) * 0.3 + b(u, v) * 0.3 + c(u, v) * 0.25 + e(u, v) * 0.15;
-    d[k] = clamp((w - 0.5) * 1.8 + 0.5, 0, 1) * 255; d[k + 1] = clamp((f(u, v) - 0.5) * 2.2 + 0.5, 0, 1) * 255; d[k + 2] = 128; d[k + 3] = 255;
+    d[k] = clamp((w - 0.5) * 1.8 + 0.5, 0, 1) * 255; d[k + 1] = clamp((f(u, v) - 0.5) * 2.2 + 0.5, 0, 1) * 255;
   }
+  steep(d, n, (r, g) => r * 0.8 + g * 0.2, 5);
   const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 }
@@ -71,7 +81,7 @@ function emptyMap() { return { hills: [], mtns: [], ponds: [], trees: [], houses
 export function createWorld(st, ctx) {
   const { scene } = st, S = ctx.S, TR = ctx.TR;
   const grp = new THREE.Group(); scene.add(grp);
-  const noise = noiseTexture(), detail = detailTexture();
+  const noise = noiseTexture(), detail = detailTexture(), turf = createTurf(S, TR, noise, MARGIN); // (turf: the ground's painted patterns and where the armies have worn it)
   const still = rigMaterial({}), sway = still; // trees sway through their rig codes; one material does all of it
   const pools = new Pools(grp, still);
   const W = { map: null, game: null, HG: null, UG: null, WL: null, MG: null, CG: null, gnx: 0, gny: 0, ver: -1, decorK: -1, marks: [], ages: [0, 0], paintAt: 0, paintDirty: false };
@@ -212,7 +222,8 @@ export function createWorld(st, ctx) {
     return (G[k] * (1 - tx) + G[k + 1] * tx) * (1 - ty) + (G[k + n] * (1 - tx) + G[k + n + 1] * tx) * ty;
   }
   // hG: the ground's surface, hS: with the rock of the mountains on it (what a shell, smoke or lightning meets), hU: where units stand
-  const hG = (x, y) => sampleG(W.HG, x, y), hS = (x, y) => sampleG(W.HG, x, y) + sampleG(W.MG, x, y), hU = (x, y) => sampleG(W.UG, x, y);
+  const hG = (x, y) => sampleG(W.HG, x, y), hS = (x, y) => sampleG(W.HG, x, y) + sampleG(W.MG, x, y), hU = (x, y) => sampleG(W.UG, x, y) + (over ? over(x, y) : 0);
+  let over = null; // (what lies there and is climbed over: the rubble of buildings, breakup.js. floor: without it)
   const grad = (x, y) => [(hG(x + 3, y) - hG(x - 3, y)) / 6, (hG(x, y + 3) - hG(x, y - 3)) / 6];
   // the far hills past the lane: 0 at the lane's ground edge, rising and rolling outward
   function farH(map, x, y) {
@@ -356,44 +367,47 @@ export function createWorld(st, ctx) {
     return c;
   }
   function groundMaterial() {
-    const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0 });
+    const m = new LitMaterial({ roughness: 0.96, metalness: 0 });
     const gc = attribute('gcol', 'vec3'), p = texture(paintTex, uv()), wp = positionWorld;
     const inside = step(0, uv().x).mul(step(uv().x, 1)).mul(step(0, uv().y)).mul(step(uv().y, 1));
-    const n0 = texture(noise, wp.xz.mul(1 / 160)), n1 = texture(noise, wp.xz.mul(1 / 22));
-    const base = mix(gc, p.rgb, p.a.mul(inside));
-    const n2 = texture(detail, wp.xz.mul(1 / 14)), n3 = texture(detail, wp.xz.mul(1 / 37).add(0.37));
-    const grain = n0.r.mul(0.24).add(n1.g.mul(0.16)).add(0.8).mul(n2.r.mul(0.16).add(n2.g.mul(0.08)).add(n3.r.mul(0.1)).add(0.83));
     // broad patches of warmer, drier and of cooler, lusher ground (a slight hue shift, not only lighter and darker)
     const hue = mix(vec3(1.05, 1.0, 0.88), vec3(0.95, 1.02, 1.05), smoothstep(0.3, 0.7, texture(noise, wp.xz.mul(1 / 410).add(0.21)).r));
+    const { color: base, relief, film, drinks, sheen } = turf.lay(gc.mul(hue), vec4(p.rgb.mul(hue), p.a), wp, uv(), inside); // (its tufts, clods and drifts, and what the armies trod bare)
     // a gust running over the grass: the bent blades are a shade paler (green ground only)
     const grass = smoothstep(0.004, 0.05, base.g.sub(base.r.max(base.b).mul(0.92)));
-    const c = base.mul(grain).mul(hue).mul(gustAt(wp).mul(AIR.on).mul(grass).mul(0.1).add(1));
+    const c = base.mul(gustAt(wp).mul(AIR.on).mul(grass).mul(0.1).add(1));
     m.colorNode = fogged(c, seenAt(wp));
+    // the fine relief of turf and earth, so a low sun picks out every tuft and clod; grey paving and snow lie smoother
+    const top = base.r.max(base.g).max(base.b), soil = smoothstep(0.12, 0.4, top.sub(base.r.min(base.g).min(base.b)).div(top.add(0.01))).mul(0.7).add(0.3);
+    m.relief = relief.xy.mul(RELIEF.x).add(relief.zw.mul(RELIEF.y)).mul(soil); m.film = film; m.drinks = drinks; m.sheen = sheen;
     return m;
   }
-  function makeGrid(xs, ys, hf, cf) { // a grid mesh over sim x samples xs and y samples ys
-    const nx = xs.length, ny = ys.length, N = nx * ny, pos = new Float32Array(N * 3), uvA = new Float32Array(N * 2), gc = new Float32Array(N * 3);
+  // the earth under each land's turf, bare where armies walk (next/turf.js), and how far it is a badland (cracked)
+  const MUD = { human: col('#6e5434'), elf: col('#5e4b32'), dwarf: col('#6b5f54'), orc: col('#70482f') };
+  function mudAt(map, x, y) { const w = landW(map, x, y), c = [0, 0, 0, 0]; for (const [r, k] of w || [['human', 1]]) { const m = MUD[r]; c[0] += m[0] * k; c[1] += m[1] * k; c[2] += m[2] * k; if (r === 'orc') c[3] += k; } return c; }
+  function makeGrid(xs, ys, hf, cf, mf) { // a grid mesh over sim x samples xs and y samples ys
+    const nx = xs.length, ny = ys.length, N = nx * ny, pos = new Float32Array(N * 3), uvA = new Float32Array(N * 2), gc = new Float32Array(N * 3), gm = new Float32Array(N * 4);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const k = j * nx + i, x = xs[i], y = ys[j], h = hf(x, y, i, j);
       pos[k * 3] = X(x); pos[k * 3 + 1] = h; pos[k * 3 + 2] = Z(y);
       uvA[k * 2] = x / S.W; uvA[k * 2 + 1] = 1 - (y + MARGIN) / GHt;
-      const c = cf(x, y, h, i, j); gc[k * 3] = c[0]; gc[k * 3 + 1] = c[1]; gc[k * 3 + 2] = c[2];
+      const c = cf(x, y, h, i, j); gc[k * 3] = c[0]; gc[k * 3 + 1] = c[1]; gc[k * 3 + 2] = c[2]; gm.set(mf(x, y), k * 4);
     }
     const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let t = 0;
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + nx, c = a + 1, d = b + 1; idx[t++] = a; idx[t++] = b; idx[t++] = c; idx[t++] = c; idx[t++] = b; idx[t++] = d; }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uvA, 2)); g.setAttribute('gcol', new THREE.BufferAttribute(gc, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uvA, 2)); g.setAttribute('gcol', new THREE.BufferAttribute(gc, 3)); g.setAttribute('gmud', new THREE.BufferAttribute(gm, 4));
     g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals(); g.computeBoundingSphere();
     return g;
   }
-  // The lie of the land in its colour, so swells and hills read from high above in the storm's soft light: the sides turned to the
-  // sun a little brighter, the lee sides darker, hollows damp and green, brows dry, bare earth where a slope is steep.
+  // The lie of the land in its colour, so swells and hills read from high above: hollows damp and green, a little darker, brows dry,
+  // bare earth where a slope is steep. (Which side is lit is the sun's business: light.js)
   function lieShade(map, c, x, y, h) {
     const s = 24, a = hG(x - s, y), b = hG(x + s, y), d = hG(x, y - s), e = hG(x, y + s), gx = (b - a) / (2 * s), gy = (e - d) / (2 * s), dip = (a + b + d + e) / 4 - h, sl = Math.hypot(gx, gy);
     const w = landW(map, x, y), P = w ? PAL[w[0][0]] : C;
     if (dip > 0.4) c = mixA(c, landMix(map, x, y, 'lush'), clamp((dip - 0.4) * 0.12, 0, 0.3)); else if (dip < -0.4) c = mixA(c, landMix(map, x, y, 'straw'), clamp((-dip - 0.4) * 0.1, 0, 0.3));
     if (sl > 0.36) c = mixA(c, P.earth, sstep((sl - 0.36) / 0.32) * 0.5);
-    const k = 1 + clamp((gx * 0.62 - gy * 0.48) * 0.9, -0.28, 0.24) + clamp(-dip * 0.03, -0.13, 0.1);
+    const k = 1 + clamp(-dip * 0.03, -0.13, 0.1);
     return [c[0] * k, c[1] * k, c[2] * k];
   }
   function buildGround(map) {
@@ -402,8 +416,8 @@ export function createWorld(st, ctx) {
     for (let i = 0; i <= W.gnx; i++) xs.push(i * GD);
     for (let j = 0; j <= W.gny; j++) ys.push(j * GD - MARGIN);
     const n = W.gnx + 1;
-    ground = new THREE.Mesh(makeGrid(xs, ys, (x, y, i, j) => W.HG[j * n + i], (x, y, h, i, j) => { const wet = W.WL[j * n + i] === W.WL[j * n + i], c = groundColor(map, x, y, h, wet); return wet || !map.roll ? c : lieShade(map, c, x, y, h); }), groundMat);
-    ground.receiveShadow = true; grp.add(ground);
+    ground = new THREE.Mesh(makeGrid(xs, ys, (x, y, i, j) => W.HG[j * n + i], (x, y, h, i, j) => { const wet = W.WL[j * n + i] === W.WL[j * n + i], c = groundColor(map, x, y, h, wet); return wet || !map.roll ? c : lieShade(map, c, x, y, h); }, (x, y) => mudAt(map, x, y)), groundMat);
+    ground.receiveShadow = true; ground.renderOrder = 1; grp.add(ground); // (after all that stands on it: what a tree or a tank hides of it is not worked out)
     // the far ground: coarse, from 2200 past each end and 1500 past each side; inside the lane it tucks under the near ground,
     // deep under it away from the lane's edge (its 60 px triangles would poke up through a pond's bed or a deep crater)
     const ox = [], oy = [], step = 60;
@@ -416,8 +430,8 @@ export function createWorld(st, ctx) {
     const deepIn = (x, y) => x > step && x < S.W - step && y > -MARGIN + step && y < S.H + MARGIN - step;
     outer = new THREE.Mesh(makeGrid(ox, oy, (x, y) => inLane(x, y) ? (deepIn(x, y) ? -80 : x > 0 && x < S.W && y > -MARGIN && y < S.H + MARGIN ? hS(x, y) - 3 : hS(x, y)) : farH(map, x, y),
       (x, y, h) => { if (map.sea && h < WATER - 0.05 && !inLane(x, y)) return mixA(C.bed, C.deep, sstep((WATER - h) / 9)); // the far sea bed (the near one is painted)
-        const c = NZ ? groundColor(map, x, y, h, false, !inLane(x, y)) : groundColor(map, clamp(x, 0, S.W), clamp(y, -MARGIN, S.H + MARGIN), h, false); const f = decorForest(x, y); return f > 0 ? mixA(c, landMix(map, x, y, 'floor'), f * 0.75) : c; }), groundMat);
-    outer.receiveShadow = true; grp.add(outer);
+        const c = NZ ? groundColor(map, x, y, h, false, !inLane(x, y)) : groundColor(map, clamp(x, 0, S.W), clamp(y, -MARGIN, S.H + MARGIN), h, false); const f = decorForest(x, y); return f > 0 ? mixA(c, landMix(map, x, y, 'floor'), f * 0.75) : c; }, (x, y) => mudAt(map, x, y)), groundMat);
+    outer.receiveShadow = true; outer.renderOrder = 2; grp.add(outer);
   }
   // where the far hills are wooded (0..1)
   function decorForest(x, y) {
@@ -660,16 +674,16 @@ export function createWorld(st, ctx) {
   // of the mark), rays of thrown soil, clods and stones strewn round it, soot in the bowl of a strong blast (m.s: 0.35..1)
   function drawCrater(t, F, m) {
     const R = rng(((m.x * 31) | 0) * 7 + ((m.y * 17) | 0)), cx = F.x(m.x), cy = F.y(m.y), r = m.r * PX, s = m.s || 0.7;
+    const ring = (k, rag, c) => { const n = 22, a0 = R() * 6.283; t.beginPath(); for (let i = 0; i < n; i++) { const a = a0 + i / n * 6.283, q = r * k * (1 + (R() - 0.5) * rag); t.lineTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q); } t.closePath(); t.fillStyle = c; t.fill(); };
     for (let i = 0, n = 6 + ((R() * 6) | 0); i < n; i++) {
-      const a = R() * 6.283, w = 0.1 + R() * 0.16, L = r * (0.9 + R() * 0.55 * s), r0 = r * 0.55;
+      const a = R() * 6.283, w = 0.08 + R() * 0.12, L = r * (0.9 + R() * 0.6 * s), r0 = r * 0.5;
       t.beginPath(); t.moveTo(cx + Math.cos(a - w) * r0, cy + Math.sin(a - w) * r0); t.lineTo(cx + Math.cos(a) * L, cy + Math.sin(a) * L); t.lineTo(cx + Math.cos(a + w) * r0, cy + Math.sin(a + w) * r0); t.closePath();
       const g = t.createRadialGradient(cx, cy, r0, cx, cy, L); g.addColorStop(0, 'rgba(92,72,48,0.5)'); g.addColorStop(1, 'rgba(92,72,48,0)'); t.fillStyle = g; t.fill();
     }
-    const g = t.createRadialGradient(cx, cy, 0, cx, cy, r);
-    g.addColorStop(0, 'rgba(50,40,30,0.86)'); g.addColorStop(0.45, 'rgba(70,57,42,0.8)'); g.addColorStop(0.64, 'rgba(116,99,76,0.7)'); g.addColorStop(0.8, 'rgba(104,88,64,0.38)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    t.fillStyle = g; t.fillRect(cx - r, cy - r, r * 2, r * 2);
+    // (torn turf, fresh earth turned up at the rim, damp earth in the bowl. How deep it is the sun shows: the dent is real)
+    ring(0.8, 0.42, 'rgba(112,90,62,0.5)'); ring(0.62, 0.24, 'rgba(126,104,74,0.62)'); ring(0.5, 0.2, 'rgba(92,72,50,0.72)'); ring(0.27, 0.3, 'rgba(66,52,38,0.55)');
     for (let i = 0, n = 8 + s * 16; i < n; i++) { const a = R() * 6.283, d = r * (0.6 + R() * 0.7); t.fillStyle = R() < 0.72 ? `rgba(${58 + R() * 30 | 0},${44 + R() * 20 | 0},${28 + R() * 12 | 0},0.75)` : 'rgba(142,134,120,0.7)'; t.fillRect(cx + Math.cos(a) * d, cy + Math.sin(a) * d, (0.8 + R() * 1.6) * PX, (0.8 + R() * 1.3) * PX); }
-    if (s > 0.6) { const g2 = t.createRadialGradient(cx, cy, 0, cx, cy, r * 0.6); g2.addColorStop(0, `rgba(16,13,10,${(0.4 * s).toFixed(2)})`); g2.addColorStop(1, 'rgba(0,0,0,0)'); t.fillStyle = g2; t.fillRect(cx - r, cy - r, r * 2, r * 2); }
+    if (s > 0.8) { const g2 = t.createRadialGradient(cx, cy, 0, cx, cy, r * 0.6); g2.addColorStop(0, `rgba(16,13,10,${(0.24 * s).toFixed(2)})`); g2.addColorStop(1, 'rgba(0,0,0,0)'); t.fillStyle = g2; t.fillRect(cx - r, cy - r, r * 2, r * 2); }
   }
   function drawMark(t, F, m) {
     if (m.k === 'crater' && m.s != null) return drawCrater(t, F, m);
@@ -713,7 +727,9 @@ export function createWorld(st, ctx) {
   // s (craters): how strong the blast was, 0.35..1 (the crater's rays, clods and soot)
   function mark(x, y, r, k, s) {
     if (W.marks.length > 1400) W.marks.splice(0, 100);
-    const m = { x, y, r, k }; if (s != null) m.s = s; W.marks.push(m);
+    const m = { x, y, r, k }; if (s != null) m.s = s;
+    if (k === 'crater') for (let i = W.marks.length - 1, n = Math.max(0, i - 160); i >= n; i--) { const q = W.marks[i]; if (q.k === k && q.r > r * 0.8 && Math.hypot(q.x - x, q.y - y) < q.r * 0.6) return; } // (ploughed up already: painted again and again a shelled field turned into black stains)
+    W.marks.push(m);
     if (paintCv && W.F) { drawMark(paintCv.getContext('2d'), W.F, m); touched(x, y, r * 1.5); } // (1.5: a crater's rays reach past its rim)
   }
 
@@ -735,7 +751,7 @@ export function createWorld(st, ctx) {
     if (B) for (let y = y0 - 640; y < y0; y += 40) ys.push(y); if (B) for (let y = y0; y < c0; y += 12) ys.push(y);
     for (let y = c0; y <= c1; y += GD) ys.push(y);
     if (B) for (let y = ys[ys.length - 1] + 12; y < y1; y += 12) ys.push(y); if (B) for (let y = Math.max(ys[ys.length - 1], y1) + 40; y < y1 + 640; y += 40) ys.push(y);
-    const nx = xs.length, ny = ys.length, D = new Float32Array(nx * ny), wet = new Uint8Array(nx * ny);
+    const nx = xs.length, ny = ys.length, D = new Float32Array(nx * ny), wet = new Uint8Array(nx * ny), near = new Uint8Array(nx * ny);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const x = xs[i], y = ys[j], k = j * nx + i, on = x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN;
       if (!bySea(sea, clamp(x, 1, S.W - 1), y)) { D[k] = -9; continue; }
@@ -745,9 +761,13 @@ export function createWorld(st, ctx) {
     // the waterline, as points a few px apart: where the depth changes sign between two neighbours
     const line = [], cut = (a, b, xa, ya, xb, yb) => { if ((D[a] > 0) === (D[b] > 0)) return; const t = D[a] / (D[a] - D[b]); line.push([xa + (xb - xa) * t, ya + (yb - ya) * t]); };
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (i + 1 < nx) cut(k, k + 1, xs[i], ys[j], xs[i + 1], ys[j]); if (j + 1 < ny) cut(k, k + nx, xs[i], ys[j], xs[i], ys[j + 1]); }
+    // (the sheet goes on under the beach for some 14 px: a blast's waves run up on it, ripples.js)
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (wet[j * nx + i]) for (let v = Math.max(0, j - 2); v <= Math.min(ny - 1, j + 2); v++) for (let u = Math.max(0, i - 2); u <= Math.min(nx - 1, i + 2); u++) if (Math.abs(xs[u] - xs[i]) < 15 && Math.abs(ys[v] - ys[j]) < 15) near[v * nx + u] = 1;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (!near[k] || wet[k]) continue; let by = false; for (let v = Math.max(0, j - 1); v <= Math.min(ny - 1, j + 1); v++) for (let u = Math.max(0, i - 1); u <= Math.min(nx - 1, i + 1); u++) if (wet[v * nx + u]) by = true; if (!by) D[k] = Math.min(WATER - (xs[i] >= 0 && xs[i] <= S.W && ys[j] >= -MARGIN && ys[j] <= S.H + MARGIN ? hS(xs[i], ys[j]) : farH(map, xs[i], ys[j])), -0.6); } // (dry until then, also where the meadow dips)
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; if (!near[k] || wet[k]) continue; let rim = false; for (let v = Math.max(0, j - 1); v <= Math.min(ny - 1, j + 1); v++) for (let u = Math.max(0, i - 1); u <= Math.min(nx - 1, i + 1); u++) if (!near[v * nx + u]) rim = true; if (rim) D[k] = Math.min(D[k], -5); } // (and at its rim it runs out to nothing, however high a wave comes)
     const off = shoreIndex(line, far), at = new Int32Array(nx * ny).fill(-1), idx = [], pts = [];
     const pt = k => { if (at[k] < 0) { at[k] = pts.length; pts.push(k); } return at[k]; };
-    for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b = a + nx; if (!(wet[a] || wet[a + 1] || wet[b] || wet[b + 1])) continue; idx.push(pt(a), pt(b), pt(a + 1), pt(a + 1), pt(b), pt(b + 1)); }
+    for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b = a + nx; if (!(near[a] && near[a + 1] && near[b] && near[b + 1]) && !(wet[a] || wet[a + 1] || wet[b] || wet[b + 1])) continue; idx.push(pt(a), pt(b), pt(a + 1), pt(a + 1), pt(b), pt(b + 1)); }
     const g = sheetGeometry(pts.length, idx), P = g.attributes.position.array, A = g.attributes.wat.array;
     pts.forEach((k, n) => {
       const x = xs[k % nx], y = ys[(k / nx) | 0], e = off(x, y); P[n * 3] = X(x); P[n * 3 + 2] = Z(y);
@@ -810,12 +830,12 @@ export function createWorld(st, ctx) {
   // hot pond, and a pond that boils dry goes up in a cloud of steam.
   // one pond's water sheet at reach q (1: the whole pond, tucked a little under its bank; less: sunk into its bed)
   // (its points lie in rings from the middle out, closer together near the shore; each knows its depth over the bed there)
-  const RINGS = [0.18, 0.36, 0.52, 0.65, 0.76, 0.84, 0.9, 0.95, 1, 1.05, 1.1], SPOKES = 72, pondIdx = [];
+  const RINGS = [0.18, 0.36, 0.52, 0.65, 0.76, 0.84, 0.9, 0.95, 1, 1.05, 1.1, 1.18, 1.26], SPOKES = 72, pondIdx = [];
   for (let i = 0; i < SPOKES; i++) { const j = (i + 1) % SPOKES; pondIdx.push(0, 1 + j, 1 + i); for (let r = 0; r + 1 < RINGS.length; r++) { const a = 1 + r * SPOKES, b = a + SPOKES; pondIdx.push(a + i, a + j, b + i, b + i, a + j, b + j); } }
   function pondGeometry(pv, q) {
     const p = pv.p, y = waterY(p, q), g = sheetGeometry(1 + RINGS.length * SPOKES, pondIdx), P = g.attributes.position.array, A = g.attributes.wat.array, full = q >= 1;
     const ring = pondPoly(p, 1, SPOKES), edge = full ? 1.02 : q, off = shoreIndex(pondPoly(p, edge, SPOKES * 3), 64), skin = p.dry || (p.stage ?? 4) < 4 || pv.t < 1 ? 0 : 1;
-    const put = (n, x, yy, k) => { const e = off(x, yy); P[n * 3] = X(x); P[n * 3 + 2] = Z(yy); A[n * 3] = y - hS(x, yy); A[n * 3 + 1] = k < edge ? e : -e; A[n * 3 + 2] = skin; };
+    const put = (n, x, yy, k) => { const e = off(x, yy); P[n * 3] = X(x); P[n * 3 + 2] = Z(yy); A[n * 3] = k > edge * 1.2 ? Math.min(y - hS(x, yy), -5) : k > edge * 1.09 ? Math.min(y - hS(x, yy), -0.3) : y - hS(x, yy); /* (at its rim it always runs out to nothing, however high a wave comes) */ A[n * 3 + 1] = k < edge ? e : -e; A[n * 3 + 2] = skin; };
     put(0, p.x, p.y, 0);
     RINGS.forEach((r, j) => { const k = full ? r * 1.02 : r * q; for (let i = 0; i < SPOKES; i++) put(1 + j * SPOKES + i, p.x + (ring[i][0] - p.x) * k, p.y + (ring[i][1] - p.y) * k, k); });
     return g;
@@ -833,6 +853,7 @@ export function createWorld(st, ctx) {
       const k = j * n + i, q = pondQ(p, i * GD, j * GD - MARGIN); if (q >= 1.02) continue;
       W.WL[k] = q < qe ? y : NaN; W.UG[k] = q < qe ? Math.max(W.HG[k], y - WADE) : W.HG[k];
     }
+    if (ctx.onWater) ctx.onWater(i0, j0, i1, j1);
   }
   function drainPonds(dt) {
     for (const pv of ponds) {
@@ -940,7 +961,7 @@ export function createWorld(st, ctx) {
       const t = tv.t, x = X(t.x), z = Z(t.y), y = hS(t.x, t.y) - 0.4, pk = (nat && tv.bio && P_[tv.bio]) ? tv.bio : (nat && tv.m && P_[tv.m]) ? tv.m : t.kind + tv.v, tn = nat ? tv.tint : TINT1, sn = nat ? tv.snow : 0, md = nat ? tv.mode : 0;
       if (t.alive) {
         let ch = tv.sc || 0; if (t.fire != null) { ch = Math.max(ch, Math.min(0.8, (now - t.fire) / BURN_T)); active = true; }
-        P_[pk].put(x, y, z, t.rot || 0, t.s, 0, md, sn, tn[0], tn[1], tn[2], 0, 0, 0, ch, 1e5);
+        P_[pk].put(x, y, z, t.rot || 0, t.s, 0, md, sn, tn[0], tn[1], tn[2], 0, 7, 0, ch, 1e5); // (7: lower while they fight round it, rig.js)
       } else if (t.how === 'burn' && !tv.top) { // burnt out: a charred dead tree left standing (until a blast or a vehicle knocks it down)
         P_[snag(t, tv.v)].put(x, y, z, t.rot || 0, t.s * (nat ? 0.92 : 1), 0, 0, 0, 1, 1, 1, 0, 0, 0, soot(t), 1e5);
         snags.push(tv);
@@ -1329,6 +1350,11 @@ export function createWorld(st, ctx) {
   const COVER = { open: [['grass0', 5], ['grass1', 4], ['grass2', 2], ['flower0', 1.1], ['flower1', 0.9], ['clover0', 2]], woods: [['fern0', 4], ['grass2', 2], ['bush0', 1.4], ['grass1', 2]],
     bloom: [['flower0', 4], ['flower1', 3.5], ['grass0', 2], ['clover0', 1]], clover: [['clover0', 5], ['grass0', 2], ['flower1', 0.6]], dry: [['grass2', 4], ['grass1', 3], ['grass0', 1]],
     bare: [['grass2', 3], ['bush0', 1.2], ['fern0', 0.8]] };
+  // a tuft's colour: its turf's, a shade lusher or drier; straw in the badlands, green where it stands out of the snow
+  function tuftTint(map, x, y, land) {
+    const v = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1, g = land === 'dwarf' ? landMix(map, x, y, 'lush') : groundColor(map, x, y, hG(x, y), false), c = land === 'orc' ? mixA(g, landMix(map, x, y, 'straw'), 0.6) : mixA(g, landMix(map, x, y, v < 0.5 ? 'lush' : 'straw'), Math.abs(v - 0.5) * 0.5), k = 0.95 + 0.25 * v;
+    return [c[0] * k, c[1] * k, c[2] * k];
+  }
   function buildCover(map, k) {
     for (const p of Object.values(coverPools)) p.dispose();
     coverPools = {}; cover = [];
@@ -1360,7 +1386,8 @@ export function createWorld(st, ctx) {
       for (let j = 0; j < n; j++) {
         const x = cx + (R() - 0.5) * 20, y = cy + (R() - 0.5) * 16;
         if (x < x0 || x > x1 || kindAt(x, y) !== t0 || inField(x, y)) continue;
-        cover.push({ x, y, kind: !bk && j && R() < 0.3 ? pick(list) : kind, rot: R() * 6.283, s: 0.75 + R() * 0.5, ch: 0, tint: ck.tint, mode: ck.mode, snow: ck.snow });
+        const kd = !bk && j && R() < 0.3 ? pick(list) : kind, tf = kd.startsWith('grass') ? tuftTint(map, x, y, lr) : null; // (a tuft of grass belongs to its turf)
+        cover.push({ x, y, kind: kd, rot: R() * 6.283, s: 0.75 + R() * 0.5, ch: 0, tint: tf || ck.tint, mode: tf ? 3 : ck.mode, snow: ck.snow });
       }
     }
     drawCover();
@@ -1428,18 +1455,22 @@ export function createWorld(st, ctx) {
   // ---------------------------------------------------------------- api
   return {
     wreck, wrecks, hS, hG, hU, ceil, grad, mark, ground: (x, y) => W.map && (x < 0 || x > S.W || y < -MARGIN || y > S.H + MARGIN) ? farH(W.map, x, y) : hS(x, y), // (ground: past the map's edge too)
-    dent, X, Z, water: WATER,
+    dent, X, Z, water: WATER, woodsAt: decorForest, // (woodsAt: how wooded the far land is at (x, y), 0 .. 1)
+    waterIn: f => water.some(m => f.intersectsObject(m)), // is any water in the picture (f: its frustum)? Only then its mirror picture is made (finish.js)
     // the water's surface over a spot of the lane, or null where it is dry
     surface(x, y) { if (!W.WL || !(x >= 0 && x <= S.W && y >= -MARGIN && y <= S.H + MARGIN)) return null; const k = Math.round((y + MARGIN) / GD) * (W.gnx + 1) + Math.round(x / GD), v = W.WL[k]; return v === v ? v : null; },
+    // all of it as one grid, for the waves (ripples.js), and whose water a spot is: 'sea' or the land of the race there
+    waterMap: () => ({ x: X(0), z: Z(-MARGIN), w: S.W, h: GHt, nx: W.gnx + 1, ny: W.gny + 1, cell: GD, ground: W.HG, level: W.WL }),
+    waterOf(x, y) { const sea = W.map && W.map.sea; return sea && bySea(sea, x, y) && TR.seaDepth(sea, x, y) > 0 ? 'sea' : landOf(W.map, x, y); },
     get map() { return W.real || null; },
-    setSeen(f) { seenFn = f; },
+    setSeen(f) { seenFn = f; }, climb(f) { over = f; }, floor: (x, y) => sampleG(W.UG, x, y),
     build(s) {
       const map = s.map || emptyMap(); W.map = map; W.real = s.map; W.game = s; W.marks = []; craters = 0; clods = []; clodDirty = true;
       if (map.lands) loadBio(new URL('../assets/next/', import.meta.url).href, map.lands.map(l => R3[l]).filter(Boolean)); // (the race lands' props)
       for (const p of map.ponds) delete p._lvl;
       W.ages = [1, 1];
       buildHeights(map);
-      paint(map);
+      paint(map); turf.build(s, s.map ? map : null);
       if (!groundMat) groundMat = groundMaterial();
       buildGround(map); buildMountains(map); buildWater(map); buildTrees(map); buildHouses(map); wallBroken = null; buildWalls(map); buildStatic(map); // (wallBroken null: a map without field walls still clears the last map's)
       W.decorK = -1; W.ver = map.ver;
@@ -1455,7 +1486,7 @@ export function createWorld(st, ctx) {
       if (ages[0] !== W.ages[0] || ages[1] !== W.ages[1]) { const was = W.ages; W.ages = ages; for (const side of [0, 1]) if (ages[side] !== was[side]) newPlaza(side); }
       if (W.paintDirty && clock - W.paintAt > 0.4) { W.paintDirty = false; W.paintAt = clock; sendPaint(); }
       if (s.map && s.map.ver !== W.ver) { W.ver = s.map.ver; buildWalls(s.map); treeActive = true; }
-      snagHits(s);
+      snagHits(s); turf.walk(s, dt, seen);
       if (treeActive) drawTrees(s);
       treeFire(s, o.fxDt || 0);
       drawHouses(s, o, dt);

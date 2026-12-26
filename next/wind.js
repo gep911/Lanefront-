@@ -8,6 +8,8 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, cameraProjectionMatrix, cameraViewMatrix, clamp, exp, max, mix, normalize, pow, sin, smoothstep, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { AIR, mistPlain } from './air.js';
+import { frontAt } from './front.js';
+import { sightAt } from './rig.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const LINES = 160, SEG = 56, ROW = (SEG + 1) * 2;  // strands at a time, pieces in each, vertices in each
@@ -65,7 +67,7 @@ export function past(rocks, x, z, c, s) {
 
 // ground(x, z): how high the ground is there; snow(x, z): 1 where it is white; rocks(): the mountains (rocksOf)
 export function createWindLines(scene, ground, snow, rocks) {
-  const g = new THREE.BufferGeometry(), A = n => { const a = new THREE.BufferAttribute(new Float32Array(LINES * ROW * n), n); a.setUsage(THREE.DynamicDrawUsage); return a; };
+  const g = new THREE.BufferGeometry(), A = n => { const a = new THREE.BufferAttribute(new Float32Array(LINES * ROW * n), n); a.setUsage(THREE.StreamDrawUsage); return a; };
   const pos = A(3), dir = A(4), run = A(4), look = A(4); // where; which way the course goes there, which edge; how far along, born, lives, strength; half width, snow, first and last bit of the course it uses
   const idx = new Uint16Array(LINES * SEG * 6);
   for (let l = 0, i = 0; l < LINES; l++) for (let s = 0; s < SEG; s++, i += 6) { const v = l * ROW + s * 2; idx.set([v, v + 1, v + 2, v + 2, v + 1, v + 3], i); }
@@ -79,8 +81,10 @@ export function createWindLines(scene, ground, snow, rocks) {
     const live = smoothstep(0, 0.4, back).mul(smoothstep(0.35, 1, back).oneMinus()), u = clamp(R.x.sub(K.z).div(K.w.sub(K.z)), 0, 1);
     return live.mul(pow(max(sin(u.mul(Math.PI)), 0.0001), 0.55));
   })();
-  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }); m.fog = false; // (it thins out in the mist by itself)
-  const across = varying(D.w, 'vWindEdge'), k = varying(shows.mul(R.w).mul(mistPlain(attribute('position', 'vec3')).mul(0.75).oneMinus()), 'vWindK'), white = varying(K.y, 'vWindSnow');
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }); m.fog = false; m.forceSinglePass = true; // (it thins out in the mist by itself)
+  const across = varying(D.w, 'vWindEdge'), at = attribute('position', 'vec3'),
+    quiet = mix(0.85, 0.12, smoothstep(0.05, 0.35, frontAt(at.xz))).mul(mix(0.35, 1, sightAt(at))), // (hardly there over a fight, where they read as scratches across it, and fainter over land out of sight)
+    k = varying(shows.mul(R.w).mul(mistPlain(at).mul(0.75).oneMinus()).mul(quiet), 'vWindK'), white = varying(K.y, 'vWindSnow');
   m.vertexNode = Fn(() => {
     const p = cameraViewMatrix.mul(vec4(attribute('position', 'vec3'), 1)), t = cameraViewMatrix.mul(vec4(D.xyz, 0)).xy, n = normalize(vec2(t.y.negate(), t.x).add(vec2(1e-5, 0)));
     // its width is a share of the picture's height, whatever the zoom: a fine line close up, still a line from far off
