@@ -415,7 +415,7 @@ export function createPhys(o = {}) {
     PR[q + 6] = 0;
     byFaces(a, b, ahead); const sa = sepS, fa = sepF; if (sa > ahead) { PR[q + 3] = 1; PR[q + 4] = fa; return; }
     byFaces(b, a, ahead); const sb = sepS, fb = sepF; if (sb > ahead) { PR[q + 3] = 2; PR[q + 4] = fb; return; }
-    byEdges(a, b, ia * PS, ahead); const se = sepS; if (se > ahead) { PR[q + 3] = 3; return; }
+    if (P.crowd) sepS = -1e9; else byEdges(a, b, ia * PS, ahead); const se = sepS; if (se > ahead) { PR[q + 3] = 3; return; }
     if (se > Math.max(sa, sb) + TOL && se > 0.9 * Math.max(sa, sb)) { // two edges cross
       const ea = a.hull.ed, eb = b.hull.ed, p = ea[sepF] * 3, r = ea[sepF + 1] * 3, s = eb[sepG] * 3, t = eb[sepG + 1] * 3, va = a.wv, vb = b.wv; PR[q + 3] = 3;
       nearest(va[p], va[p + 1], va[p + 2], va[r], va[r + 1], va[r + 2], vb[s], vb[s + 1], vb[s + 2], vb[t], vb[t + 1], vb[t + 2]);
@@ -683,6 +683,7 @@ export function createPhys(o = {}) {
     every(f) { told.push(f); }, // ... and f as well
     onHit: null,
     timeScale: 1, // 1 as it is, 0.05 all but standing still
+    crowd: false, // hundreds of pieces at once: hulls meet by their faces only (two edges that cross in the air push each other a little early: a quarter of the work less)
     maxSteps: 4,  // steps at most in one frame: a page that hangs lets time go instead of piling it up
     steps: 0, ms: 0, // (steps done in the last frame, and how long they took)
     body: make, ground, // (ground(x, z, y): how high the ground is there)

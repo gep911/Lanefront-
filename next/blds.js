@@ -15,7 +15,6 @@
 //
 // A model's row may say how it breaks when the building is destroyed (breakup.js): stuff: 'stone' | 'wood' | 'metal' | 'crystal', or
 // a pair of them (the walls, and what lies above 55% of its height), and core: [r, g, b] (linear), or a pair: the colour of a fresh break.
-//
 // A race may have its buildings to itself, in all five Ages (race-packs.js blds): blds-index-<race>.json, laid out like
 // blds-index.json, names its packs, blds-a<age>-<race>.json (on land, the HQ too: a3:elf:hq) and blds-a<age>-<race>-sea.json (on the
 // shore). A pack named there takes the place of the whole row of that name in blds-index.json, and its models are drawn before
@@ -114,7 +113,9 @@ function byKey(k) {
 const NAVY_HALL = { harborguild: 'wharf', admiralty: 'sloopyard', navaloffice: 'corvetteyard', fleetcommand: 'cruiserdock', fleetreliquary: 'tithequay' };
 // The war council line likewise borrows a hall of its race: a map table and two tall standards tell it apart (buildings.js warGeometry)
 export const STAND_IN = Object.assign({ warcouncil: 'drumhall', staffcollege: 'cabinet', generalstaff: 'intoffice', jointcommand: 'defcommand', warconclave: 'sermon' }, NAVY_HALL);
-export function bldModel(race, own, base, age) {
+// over: a shore building whose sea lies on its other side
+export function bldModel(race, own, base, age, over = false) {
+  if (over) { const m = bldModel(race, own, base, age); return m && mirrored(m); }
   if (!BLD.ready) return null;
   const r = race || 'hum', mine = 'a' + age + ':' + r + ':' + (own || 'hq');
   if (BLD.own.has(mine)) { const m = byKey(mine); if (m) return m; if (m === undefined) return null; } // (its race's own model of it comes before everything else)
@@ -138,6 +139,14 @@ export const hasGun = (mdl) => mdl.d.gun != null || !!(mdl.d.parts && mdl.d.part
 export const hqReady = (race, age) => age < 2 || !BLD.ready || byKey('a' + age + ':' + (race || 'hum') + ':hq') !== undefined;
 // a prop (dress.js): undefined while its pack is on its way, null where there is none
 export const propModel = (name) => byKey('prop:' + name);
+// the model the other way round in z: its front stays to +x, and what faced the water faces it again on the other side. (Its triangles
+// then run round the other way, or they would show their inside)
+function mirrored(mdl) {
+  if (mdl.over) return mdl.over;
+  const d = mdl.d, r = decode(d.like ? BLD.models.get(d.like) : mdl), back = (v, i) => i % 3 === 2 ? -v : v, at = q => q && q.map(back);
+  return (mdl.over = { ...mdl, geo: null, cw: null, d: { ...d, like: undefined, turret: at(d.turret), smoke: d.smoke && d.smoke.map(at), parts: d.parts && d.parts.map(at), crew: d.crew && d.crew.map(at) },
+    raw: { ...r, pos: Float32Array.from(r.pos, back), nor: Float32Array.from(r.nor, back), vc: d.like ? colours(bytes(d.col), 0, r.nv) : r.vc, idx: r.idx.map((v, i, a) => a[i - i % 3 + (3 - i % 3) % 3]) } });
+}
 // the mesh: int16 positions, then (if stored) int8 normals and uint16 uvs, rgba8 colours (sRGB, alpha = flags), indices.
 // A recolour (like) shares its model's positions and indices and brings only its own colours (and a squash, sy).
 export function decode(mdl) {

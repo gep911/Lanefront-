@@ -240,7 +240,7 @@ function tips(S, g, pl, k, mem) {
   const warK = ofAge('support', d => d.war)[0], warB = mine.find(b => b.def.war), warO = warB && !(warB.cons != null) && S.warOffer(g, pl, warB);
   if (warO && mat >= warO.cost) add('warPick', 47, 'tip', warO.kind === 'pick' ? 'Choose your war doctrine' : `A new tactic for your ${S.DOCTRINES[warB.war.key].name}`,
     warO.kind === 'pick' ? `Your ${name(warB.key)} does nothing until you choose one (${num(warO.cost)}). Take the one for the units you build most.`
-      : `Age ${warO.age} opened one in each branch: take one of the three (${num(warO.cost)}). A second one in the same branch makes that branch stronger.`, { open: warB.id });
+      : `Age ${warO.age} opened one in each branch: take one of the ${warO.list.length === 2 ? 'two' : 'three'} (${num(warO.cost)}). A second one in the same branch makes that branch stronger.`, { open: warB.id });
   if (warK && !warB && spawners >= 3)
     add('war', 29, 'tip', 'Give your army a war doctrine',
       `${An(name(warK))} (${num(B[warK].cost)}) lets you choose one: infantry, artillery, tanks, air, supply and more. Every Age then opens a deeper tactic.`, { build: warK });

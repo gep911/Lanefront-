@@ -16,8 +16,8 @@
                raider, Breacher, Glaive templar).
      Orcs      Thick hide: soldiers, riders and living beasts +30% health. Second wind: 2% health per second, all the
                time, in a fight too. Blood price: melee blows heal the striker by 10% of the damage. Bloodrush: Orc
-               melee runs 40% faster over the last 100 before it strikes. Spoils: kills pay 10% more of the victim's cost. Armor never above
-               Humanity's. Defenses and walls 15% less health and 10% cheaper. Units 5-17% dearer, more where nonstop
+               melee runs 40% faster over the last 100 before it strikes. Armor never above
+               Humanity's. Defenses and walls 10% cheaper. Units 5-17% dearer, more where nonstop
                healing tipped the fights (WIND_COST, Cleaver brute, Scattergunner, Ironmaw), and trained slower to match
                (fairCycle).
      Elves     Slight (15% less health), Swift (12% faster), Quick hands (15% faster attacks), Light-footed (10% of aimed
@@ -60,10 +60,10 @@ const RACES = {
   human: { name: 'Humanity', adj: 'Human', income: 0.1, perkK: 0.8, docK: 0.85, musterK: 1.15, home: { dmg: 0.25 },
     eras: ['', 'Medieval', 'Gunpowder', 'World War', 'Modern', 'Techgothic'], hq: null,
     traits: ['Steady taxes: +10% income', 'Adaptable: perks 20% cheaper, doctrines 15% cheaper', 'Levy: HQ recruits cost 15% over the spawner price instead of 30%', 'Fighting for their home: +25% damage near their own base'] },
-  orc: { name: 'Orcs', adj: 'Orc', bounty: 0.1, defHp: -0.15, defCost: 0.9, musterK: 1.3, home: { hp: 0.25 },
+  orc: { name: 'Orcs', adj: 'Orc', defCost: 0.9, musterK: 1.3, home: { hp: 0.25 },
     eras: ['', 'Warband', 'Blackpowder horde', 'Furnace', 'Steelhide', 'Bloodforge'], hq: ['', 'War camp', 'Powder camp', 'Furnace camp', 'Steelhide hold', 'Bloodforge throne'],
     traits: ['Thick hide: soldiers, riders and beasts +30% health', 'Second wind: heal 2% per second, even in a fight', 'Blood price: melee blows heal 10% of the damage',
-      'Bloodrush: melee runs 40% faster over the last stretch', 'Spoils: kills pay 10% more', 'Defenses and walls: 15% less health, 10% cheaper', 'Fighting for their home: +25% health near their own base'] },
+      'Bloodrush: melee runs 40% faster over the last stretch', 'Defenses and walls: 10% cheaper', 'Fighting for their home: +25% health near their own base'] },
   elf: { name: 'Elves', adj: 'Elf', defRof: 0.15, musterK: 1.3, grove: { from: 0.85, to: 1.25, secs: 300 }, home: { rof: 0.25 },
     eras: ['', 'Greenwood', 'Moonsilver', 'Aether', 'Lumen', 'Starweave'], hq: ['', 'Heart-tree', 'Moon-tree', 'Aether-tree', 'Lumen-tree', 'Star-tree'],
     traits: ['Swift: 12% faster', 'Quick hands: 15% faster attacks', 'Light-footed: 10% of aimed shots miss soldiers and riders', 'Slight: 15% less health',
@@ -189,8 +189,8 @@ const RAW = {
     blurb: 'A wheeled ballista and its crew: one great bolt every few seconds from 230 away, enough to unhorse a knight. Slow to haul and helpless up close.' },
   dwf_ram: { name: 'Ram rider', race: 'dwarf', base: 'knight', age: 1, cls: 'cav', hp: 200, armor: 5, speed: 46, r: 8, cost: 162, cycle: 13, look: 'dwf_ram',
     stout: 0.92,
-    weapons: [{ name: 'Horns and axe', type: 'blade', dmg: 20, pen: 7, range: 15, cd: 1.4, melee: true, charge: 3 }],
-    blurb: 'A dwarf on a great mountain ram: slower than a knight, but the horns hit just as hard (x3 charge).' },
+    weapons: [{ name: 'Horns and axe', type: 'blade', dmg: 21, pen: 7, range: 15, cd: 1.4, melee: true, charge: 3 }],
+    blurb: 'A dwarf on a great mountain ram: slower than a knight, but the horns hit a little harder (x3 charge).' },
   dwf_crag: { name: 'Crag runner', race: 'dwarf', base: 'scout', age: 1, cls: 'cav', hp: 80, armor: 1, speed: 60, r: 7, cost: 40, cycle: 25, look: 'dwf_goat', sight: 300, scout: true,
     stout: 0.92, weapons: [], blurb: 'A scout on a sure-footed goat who climbs where riders cannot. Does not fight.' },
   dwf_alepriest: { name: 'Ale-priest', race: 'dwarf', base: 'priest', age: 1, cls: 'inf', hp: 55, armor: 1, speed: 23, r: 5, cost: 90, cycle: 12, look: 'dwf_alepriest', support: 'heal',
@@ -215,7 +215,7 @@ const RAW = {
   // ================= the walkers (Techgothic): each race's Sepulchre walker =================
   // One big unit that walks in shooting and stops to tear apart whatever reaches it (brawl), from a spawner priced like the
   // Sepulchre vault. They walk like the Sepulchre (look), so the 3D view draws them on its model until they have theirs.
-  orc_ironmaw: { name: 'Ironmaw', race: 'orc', base: 'sepulchre', age: 5, cls: 'arm', living: true, hp: 14300, armor: 800, speed: 18, r: 16, cost: 3200, cycle: 26,
+  orc_ironmaw: { name: 'Ironmaw', race: 'orc', base: 'sepulchre', age: 5, cls: 'arm', living: true, hp: 13000, armor: 800, speed: 18, r: 16, cost: 3200, cycle: 26,
     look: 'sepulchre', brawl: true, secondWind: SW, sprint: RUSH, leech: 0.1,
     weapons: [{ name: 'Slag cannon', type: 'energy', dmg: 640, pen: 1250, range: 200, cd: 2.6, proj: 'beam', vsInf: 0.15, burn: true },
               { name: 'Gut-saws', type: 'pen', dmg: 2100, pen: 1500, range: 22, cd: 2.3, melee: true, cleave: 22 }],
@@ -239,11 +239,11 @@ const SPECS = {
   // ======================= GUNPOWDER (Age 2) =======================
   // ---- Orcs: Blackpowder horde. Blunderbusses, bombs and beasts hauling bombards; no bomber, no marksman.
   orc_scattergunner: { name: 'Scattergunner', race: 'orc', from: 'musketeer', speed: 1.08, cost: 1.13, sprint: RUSH,
-    w: [{ name: 'Blunderbuss', rangeK: 0.72, dmg: 1.0, splash: 8 }, MEL('Boarding cleaver', { dmg: 1.4, pen: 1.3 })],
-    blurb: 'A short bell-mouthed blunderbuss that sprays a cone of shot into the front rank, then a cleaver. Reaches 75 to the musket\'s 105: it has to close in.' },
+    w: [{ name: 'Blunderbuss', rangeK: 0.76, dmg: 1.0, splash: 8 }, MEL('Boarding cleaver', { dmg: 1.4, pen: 1.3 })],
+    blurb: 'A short bell-mouthed blunderbuss that sprays a cone of shot into the front rank, then a cleaver. Reaches 80 to the musket\'s 105: it has to close in.' },
   orc_pikehook: { name: 'Pike-hook', race: 'orc', from: 'pikeman', sprint: RUSH, w: [{ name: 'Hooked pike' }],
     blurb: 'A long pike with a hook that drags riders down: x3 against cavalry. Thick-skinned; musket volleys still thin it out.' },
-  orc_maulbrute: { name: 'Maul brute', race: 'orc', from: 'pikeman', cls: 'hinf', hp: 1.35, armor: 0.5, speed: 1.08, cost: 1.7, sprint: RUSH,
+  orc_maulbrute: { name: 'Maul brute', race: 'orc', from: 'pikeman', cls: 'hinf', hp: 1.43, armor: 0.5, speed: 1.08, cost: 1.7, sprint: RUSH,
     w: [MEL('Iron maul', { dmg: 1.5, pen: 1.2, range: 14, cd: 1.0, cleave: 8 })],
     blurb: 'A huge orc with an iron-shod maul whose swings carry into the next man. Runs the last stretch; muskets must drop it before it arrives.' },
   orc_bombhowler: { name: 'Bomb-howler', race: 'orc', from: 'grenadier', speed: 1.15, cost: 1.15, sprint: RUSH, w: [{ name: 'Powder bombs', rangeK: 0.85, dmg: 0.95 }, MEL('Hatchet', { dmg: 1.3 })],
@@ -277,7 +277,7 @@ const SPECS = {
     blurb: 'An air rifle charged with a hand pump: no smoke, no flash, and it outranges every musket on the field.' },
   elf_ballista: { name: 'Sunshard ballista', race: 'elf', from: 'fieldgun', speed: 1.1, w: [{ name: 'Sunshard bolt', rangeK: 1.05 }, { name: 'Shard spray' }],
     blurb: 'A light ballista that fires a bolt tipped with a sunshard: cracks iron and walls from range. Faster to move than a gun.' },
-  elf_moonelk: { name: 'Moon-elk lancer', race: 'elf', from: 'cuirassier', w: [{ name: 'Moon lance' }, { name: 'Saddle bow', proj: 'arrow', rangeK: 1.6 }],
+  elf_moonelk: { name: 'Moon-elk lancer', race: 'elf', from: 'cuirassier', hp: 1.04, w: [{ name: 'Moon lance' }, { name: 'Saddle bow', proj: 'arrow', rangeK: 1.6 }],
     blurb: 'A lancer on a silver-coated elk with a saddle bow: x3 charge, and arrows on the way in. Pikes stop it.' },
   elf_swanship: { name: 'Swan-ship', race: 'elf', from: 'airship', blurb: 'A white swan-hulled skyship that passes over packed ranks, leaves two fire bombs behind it and turns for home to rearm. Gun skiffs and gliders hunt it.' },
   elf_glider: { name: 'Glider wing', race: 'elf', from: 'skiff', w: [{ name: 'Glider darts', dmg: 1.1 }],

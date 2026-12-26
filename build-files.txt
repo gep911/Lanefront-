@@ -21,7 +21,9 @@ next/breakup.js
 next/buildings.js
 next/counterfire.js
 next/crowd.js
+next/cut-worker.js
 next/cut.js
+next/cutter.js
 next/dress-table.js
 next/dress.js
 next/drops.js
@@ -50,6 +52,7 @@ next/naval.js
 next/pace.js
 next/parts.js
 next/phys.js
+next/pieces.js
 next/pose.js
 next/race-packs.js
 next/ragdoll.js
@@ -90,6 +93,7 @@ vendor/peerjs.min.js
 vendor/three.LICENSE
 assets/next/blds-index-dwf.json
 assets/next/blds-index-elf.json
+assets/next/blds-index-hum.json
 assets/next/blds-index-orc.json
 assets/next/blds-index.json
 assets/next/fx.json
@@ -130,6 +134,8 @@ assets/next/blds-a1-elf-sea.pack
 assets/next/blds-a1-elf.pack
 assets/next/blds-a1-elf2.pack
 assets/next/blds-a1-hq.pack
+assets/next/blds-a1-hum-sea.pack
+assets/next/blds-a1-hum.pack
 assets/next/blds-a1-hum2.pack
 assets/next/blds-a1-orc-sea.pack
 assets/next/blds-a1-orc.pack
@@ -143,6 +149,7 @@ assets/next/blds-a2-dwf.pack
 assets/next/blds-a2-elf-sea.pack
 assets/next/blds-a2-elf.pack
 assets/next/blds-a2-hq.pack
+assets/next/blds-a2-hum-sea.pack
 assets/next/blds-a2-hum.pack
 assets/next/blds-a2-orc-sea.pack
 assets/next/blds-a2-orc.pack
@@ -155,6 +162,7 @@ assets/next/blds-a3-dwf.pack
 assets/next/blds-a3-elf-sea.pack
 assets/next/blds-a3-elf.pack
 assets/next/blds-a3-hq.pack
+assets/next/blds-a3-hum-sea.pack
 assets/next/blds-a3-hum.pack
 assets/next/blds-a3-orc-sea.pack
 assets/next/blds-a3-orc.pack
@@ -166,6 +174,7 @@ assets/next/blds-a4-dwf.pack
 assets/next/blds-a4-elf-sea.pack
 assets/next/blds-a4-elf.pack
 assets/next/blds-a4-hq.pack
+assets/next/blds-a4-hum-sea.pack
 assets/next/blds-a4-hum.pack
 assets/next/blds-a4-orc-sea.pack
 assets/next/blds-a4-orc.pack
@@ -178,6 +187,7 @@ assets/next/blds-a5-dwf.pack
 assets/next/blds-a5-elf-sea.pack
 assets/next/blds-a5-elf.pack
 assets/next/blds-a5-hq.pack
+assets/next/blds-a5-hum-sea.pack
 assets/next/blds-a5-hum.pack
 assets/next/blds-a5-orc-sea.pack
 assets/next/blds-a5-orc.pack
@@ -212,18 +222,22 @@ assets/next/machines-a5-orc.pack
 assets/next/machines-a5.pack
 assets/next/ships-a1-dwf.pack
 assets/next/ships-a1-elf.pack
+assets/next/ships-a1-hum.pack
 assets/next/ships-a1-orc.pack
 assets/next/ships-a1.pack
 assets/next/ships-a2-dwf.pack
 assets/next/ships-a2-elf.pack
+assets/next/ships-a2-hum.pack
 assets/next/ships-a2-orc.pack
 assets/next/ships-a2.pack
 assets/next/ships-a3-dwf.pack
 assets/next/ships-a3-elf.pack
+assets/next/ships-a3-hum.pack
 assets/next/ships-a3-orc.pack
 assets/next/ships-a3.pack
 assets/next/ships-a4-dwf.pack
 assets/next/ships-a4-elf.pack
+assets/next/ships-a4-hum.pack
 assets/next/ships-a4-orc.pack
 assets/next/ships-a4.pack
 assets/next/ships-a5-dwf.pack

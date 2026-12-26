@@ -1026,7 +1026,7 @@ export async function createView(host, overlay, S, opt = {}) {
   const bldPool = (key, age, def, race = 'hum', own = key, flip = false) => {
     if (def && def.sea) { // a shore building: its race's own model (pack a<age>-sea) on its dock; until those packs are in (or
       // with no model), the low-poly quay, pier and ship, and the low-poly building (naval.js)
-      const sm = bldModel(race, own, key, age), dock = sm && dockPools(own, age, def, race, flip);
+      const sm = bldModel(race, own, key, age, flip), dock = sm && dockPools(own, age, def, race, flip);
       const onTop = () => { if (own !== 'harbortower' || !sm.d.turret || hasGun(sm)) return null; const t = [sm.d.turret[0], sm.d.turret[1] + 1.2, sm.d.turret[2]], gun = BLD.models.get('gear:ballista'); return gun ? bldExtra(gun, t, M.TURRET) : ballistaGeometry(t); }; // (its harbor ballista, like the castle's)
       if (dock) { const p = pools.still.get('sbd:' + sm.key + ':' + own + ':' + race + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, onTop(), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) })); p.also = p.dress ? dock.concat(p.dress) : dock; p.yard = !!sm.d.yard; if (sm.d.smoke && !p.smoke) p.smoke = sm.d.smoke.map(q => [q[0], q[1] + 1.2, q[2]]); const D = !sm.d.yard && dressOf(race, own, age); if (D) dressUp(p, D, age, race, pools.still, flip, 1.2); return p; }
       if (sm) return pools.still.get('sbm:' + sm.key + (flip ? ':f' : ''), () => ({ geo: bldGeometry(sm, quayGeometry(own, age, def, flip), { at: [0, 1.2, 0] }), mat: bldMaterial(sm) }));
@@ -1341,9 +1341,9 @@ export async function createView(host, overlay, S, opt = {}) {
     const x = X(b.x), z = Z(b.y), pool = r.pool, bs = r.bs, wall = def.cat === 'wall', R = b.hq ? 30 : wall ? 8 : 14 * bs, top = r.top || 20, c = TEAM[b.side] || TEAM[0], aux = r.aux, h = r.blow && clock - r.blow.t < 1.5 ? r.blow : { how: 'none', x: x + (b.side ? -1 : 1) * R, y: top * 0.3, z, r: 7, dx: b.side ? 1 : -1, dz: 0, k: 10 }, spin = !!pool.spin;
     const cut = b.cons != null ? Math.max(0.5, top * b.cons) : 1e5, bang = h.how === 'blast' || h.how === 'shot' || b.age >= 3, cols = b.age >= 3 ? ['#8f877a', '#5b5f66', '#a39c8d', '#4d4a42'] : ['#8f877a', '#6b5636', '#a39c8d', '#4d4a42'];
     // the burst where it was hit; the rest of the dust rises as the pieces come down (breakup.js land)
-    const burst = () => {
-      if (bang) fx.blast(h.x, h.y, h.z, b.hq ? 2.4 : wall ? 0.6 : 1.1, { cols, style: CRUMBLE, air: h.y > 9, wet: world.hS(b.x, b.y) < world.water - 0.5 }); else for (let i = 0; i < 4; i++) fx.dust(h.x + rnd(-3, 3), h.y + rnd(-2, 3), h.z + rnd(-3, 3), 4, 0.6);
-      if (!wall) { fx.chunks(h.x, h.y, h.z, b.hq ? 9 : 5, 26, cols, { size: b.hq ? 1.6 : 1.1, smoke: bang, life: 1.5 }); if (b.hq) fx.addShake(0.6, x, 6, z); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; fx.dust(x + Math.cos(a) * R * 0.9, 2, z + Math.sin(a) * R * 0.9, R * 0.32, 0.5); } }
+    const burst = (seen = true) => { // (of a whole base coming down, what is out of the picture only marks the ground)
+      if (!seen) ; else if (bang) fx.blast(h.x, h.y, h.z, b.hq ? 2.4 : wall ? 0.6 : 1.1, { cols, style: CRUMBLE, air: h.y > 9, wet: world.hS(b.x, b.y) < world.water - 0.5 }); else for (let i = 0; i < 4; i++) fx.dust(h.x + rnd(-3, 3), h.y + rnd(-2, 3), h.z + rnd(-3, 3), 4, 0.6);
+      if (seen && !wall) { fx.chunks(h.x, h.y, h.z, b.hq ? 9 : 5, 26, cols, { size: b.hq ? 1.6 : 1.1, smoke: bang, life: 1.5 }); if (b.hq) fx.addShake(0.6, x, 6, z); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; fx.dust(x + Math.cos(a) * R * 0.9, 2, z + Math.sin(a) * R * 0.9, R * 0.32, 0.5); } }
       world.mark(b.x, b.y, R * 1.6, 'scorch'); if (!wall) world.wreck(b.x, b.y, R * 1.5, 300);
     };
     const down = brk.fall({ id: b.id, pool, b: r.how, x, y: 0, z, yaw: r.yaw + (spin ? aux : 0), aux: spin ? 0 : aux, bs, c, top, cut, R, hit: h, char: Math.max(r.ch || 0, h.how === 'blast' ? 0.3 : 0.16), burn: wall ? 0 : b.hq ? 1.6 : 1,

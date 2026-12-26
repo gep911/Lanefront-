@@ -120,7 +120,7 @@ export function* cutModel(src, o) {
   const S = [], tall = H.tall, M = [1, 1 / (tall * tall), 1]; // (M: distances up and down count for less)
   if (!whole) {
     const cum = [], L = []; let sum = 0; for (const l of [body, ...small.map(q => q.l)]) for (let i = 0; i < l.n; i += 3) { if (l === body && skin.a[i / 3] >= 0) continue; sum += areaOf(l.a[i], l.a[i + 1], l.a[i + 2]); cum.push(sum); L.push(l.a[i], l.a[i + 1], l.a[i + 2]); if (breath(4)) yield; }
-    const n = o.n, K = Math.min(1800, 80 * n), Q = new Float32Array(K * 3); // (points on the surface)
+    const n = Math.min(o.n, 30 - loose.length - guns.size - (floor.length ? 4 : 0)), K = Math.min(1800, 80 * n), Q = new Float32Array(K * 3); // (points on the surface)
     for (let k = 0, j = 0; k < K; k++) { const s = (k + rnd()) / K * sum; while (j < cum.length - 1 && cum[j] < s) j++; let f = rnd(), g = rnd(); if (f + g > 1) { f = 1 - f; g = 1 - g; } for (let c = 0; c < 3; c++) { const a = V.p[L[j * 3] * 3 + c], b = V.p[L[j * 3 + 1] * 3 + c], d = V.p[L[j * 3 + 2] * 3 + c]; Q[k * 3 + c] = a + (b - a) * f + (d - a) * g; } }
     const dist = (k, s) => { const x = Q[k * 3] - s[0], y = Q[k * 3 + 1] - s[1], z = Q[k * 3 + 2] - s[2]; return x * x + y * y * M[1] + z * z; };
     const D = new Float32Array(K).fill(1e9); let far = Math.floor(rnd() * K);

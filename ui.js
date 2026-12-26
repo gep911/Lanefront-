@@ -1723,7 +1723,7 @@ function refitAllRow(grp, P, mm) {
   const old = grp.filter(x => x.cons == null && S.refitKey(g, x));
   if (!old.length) return '';
   const c = old.reduce((a, x) => a + S.refitCost(g, x), 0), skip = grp.length - old.length;
-  return `<button class="mi age" data-refitall ${mm < Math.min(...old.map(x => S.refitCost(g, x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? old.length : 'all ' + old.length} to Age ${P.age} <span class="c">${c}</span></span><small>${skip ? `${skip} already of Age ${P.age}, upgrading or still being built. ` : ''}Each keeps its level and takes a few seconds, working on meanwhile. Unit buildings go first, then defenses; if Material runs short, the rest wait.</small></button>`;
+  return `<button class="mi age" data-refitall ${mm < Math.min(...old.map(x => S.refitCost(g, x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? old.length : 'all ' + old.length} to Age ${P.age} <span class="c">${c}</span></span><small>${skip ? `${skip} already of Age ${P.age}, upgrading or still being built. ` : ''}Each keeps its level and takes a few seconds, working on meanwhile. Unit buildings go first, then defenses, strike buildings last; if Material runs short, the rest wait.</small></button>`;
 }
 // Several buildings selected (double-click: every one of a kind; Shift-click: any mix): upgrade them all, aim their strikes, sell them.
 function groupPanel(grp, P, mm) {
@@ -2172,7 +2172,7 @@ function tipMore(k) { // [under the icon, right column]
   const d = S.BUILDINGS[k], st = S.STRUCT[d.age] || {}, U = d.unit && S.UNITS[d.unit], fake = { def: d, key: k, age: d.age, side: ME, level: 1, hq: false, picks: [] };
   const hp = d.hp || st.hp, ar = d.armor || st.armor, mine = d.cat === 'mine';
   let h = sec('Building', kv([['Cost', costOf(d)], !mine && ['Build time', `${nf(S.buildTime(d))}s`], d.draw && ['Draws', `${d.draw} ${nrg(d.age)}`], !mine && ['Health', nf(hp)], !mine && ['Armor', nf(ar)],
-    d.income && ['Material', `+${d.income}/s`], d.income && ['Built', `${S.incomeCount(g, MEP)} of ${S.incomeCap ? S.incomeCap(g.players[MEP]) : S.MAX_INCOME}`], d.supply && [nrg(d.age), `+${d.supply}`]]));
+    d.income && ['Material', `+${d.income}/s`], d.income && ['Built', `${S.incomeCount(g, MEP)} of ${S.incomeCap ? S.incomeCap(g.players[MEP]) : S.MAX_INCOME}`], d.cat === 'strike' && ['Built', `${S.strikeCount(g, MEP)} of ${S.MAX_STRIKE}`], d.supply && [nrg(d.age), `+${d.supply}`]]));
   if (U) h += unitSec(d, U) + (!U.scout && !U.support && !U.fish ? sec(`Even-cost fights, Age ${d.age} units`, matchups(U, U)) : '');
   if (U && U.kits && U.kits.length) h += sec('Loadouts · paid per unit sent', `<ul class="tt-ab tt-kit">${U.kits.map(x =>
     `<li><b>${esc(x.name)}</b> <i>+${nf(x.fee)} each</i>: ${esc((x.lines || []).join(', ') || x.text)}</li>`).join('')}</ul>`); // paid loadouts, where a branch adds them
@@ -2206,6 +2206,7 @@ function haveLine(k) {
   }
   if (d.cat === 'mine') parts.push(`Mines in the lane <b>${g.mines.filter(m => m.alive && mine(m)).length}</b> of ${S.MAX_MINES}`);
   if (d.income) parts.push(`Material buildings <b>${S.incomeCount(g, MEP)}</b> of ${S.incomeCap ? S.incomeCap(g.players[MEP]) : S.MAX_INCOME}`);
+  if (d.cat === 'strike') parts.push(`Strike buildings <b>${S.strikeCount(g, MEP)}</b> of ${S.MAX_STRIKE}`);
   return parts.length ? `<div class="tt-have">${parts.join(' · ')}</div>` : '';
 }
 function tipHtml(k, full) {
@@ -2700,7 +2701,7 @@ function faithPanel(b, P, mm) {
   const off = asMe(() => S.faithOffer(g, MEP));
   let h = '<div class="mc">Faith of your side</div>';
   if (!P.faith) {
-    h += `<p class="mute">Choose one religion for your side, for the whole match. Each has a direction; most trade a small drawback for a bigger gift. Every later Age opens three tenets of your religion: you take one.</p><div class="faiths">`;
+    h += `<p class="mute">Choose one religion for your side, for the whole match. Each has a direction; most trade a small drawback for a bigger gift. Every later Age opens two or three tenets of your religion: you take one.</p><div class="faiths">`;
     h += Object.keys(S.FAITHS).map(k => { const f = S.FAITHS[k];
       return `<button class="mi fa" data-faith="${k}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${faithSym(k, f.col)} ${esc(S.faithName(f, P.age).replace('Religion of the ', '').replace('Religion of ', ''))}</span><span class="c">${off.cost}</span></span><small><span class="dtag" style="background:${f.col};color:#111">${esc(f.tag)}</span> ${esc(f.theme)}</small><small class="fname">${esc(f.rite.n)}</small>${faithLines(f.rite)}</button>`; }).join('');
     return h + '</div>';
@@ -2712,7 +2713,7 @@ function faithPanel(b, P, mm) {
     const list = f.tenets[a], took = P.faith.t[a];
     if (a > P.age) { h += `<small class="mute">Age ${a} opens: ${list.map(x => esc(x.n)).join(', ')}.</small>`; continue; }
     const open = off && off.kind === 'tenet' && off.age === a;
-    h += `<div class="mc">Age ${a} tenet${took == null ? ` · choose one of three${open ? '' : ' (after the Age ' + (off && off.age) + ' tenet)'}` : ''}</div><div class="faiths">` + list.map((x, i) => {
+    h += `<div class="mc">Age ${a} tenet${took == null ? ` · choose one of ${list.length === 2 ? 'two' : 'three'}${open ? '' : ' (after the Age ' + (off && off.age) + ' tenet)'}` : ''}</div><div class="faiths">` + list.map((x, i) => {
       if (took === i) return `<div class="mi on fa" style="--fc:${f.col}"><span class="n">✓ ${esc(x.n)}</span>${faithLines(x)}</div>`;
       if (took != null || !open) return `<div class="mi fa off" style="--fc:${f.col}"><span class="n">${esc(x.n)}</span>${faithLines(x)}</div>`;
       return `<button class="mi fa" data-faith="${a}:${i}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c">${off.cost}</span></span>${faithLines(x)}</button>`;
@@ -2722,7 +2723,7 @@ function faithPanel(b, P, mm) {
 }
 // ---------- war doctrines: the War council line (War council > Staff college > General staff > Joint command > Strategy conclave) ----------
 // GEP 2026-12-23: a military tactics building "that will function like the religion building ... Each new age will unlock more
-// options to go deeper into a certain direction". The panel: pick one of the doctrines, then a tree of its three branches, one
+// options to go deeper into a certain direction". The panel: pick one of the doctrines, then a tree of its branches (three; Logistics has two), one
 // tactic of three in every later Age. A tap on any square of the tree reads it, the open Age's three stand below it with prices.
 const WAR_ICON = {
   foot: '<path d="M4 14c0-5 3.5-8.5 8-8.5s8 3.5 8 8.5z"/><path d="M2.5 14h19M7 14v3.5c1.5 1.7 8.5 1.7 10 0V14M12 5.5v-2"/>',
@@ -2749,7 +2750,7 @@ function warPanel(b, P, mm) {
   const D = S.DOCTRINES[b.war.key], K = S.warK(b, null), took = a => b.war.t[a], open = off && off.kind === 'tactic' ? off.age : 0;
   h += `<div class="fhead" style="--fc:${D.col}"><b>${warSym(b.war.key, D.col)} ${esc(D.name)}</b> ${warTag(D)}<small>${esc(D.theme)}</small>${b.level > 1 ? `<small class="fgood">Level ${b.level}: every number ${up(K)}% stronger</small>` : ''}</div>`;
   // the tree: a column for each branch, a row for each Age
-  h += `<div class="wtree" style="--fc:${D.col}"><i></i>` + D.paths.map((p, i) => { const n = S.warDepth(b, i); return `<b class="${n ? 'on' : ''}">${esc(p.n)}${n > 1 ? `<small>+${Math.round((n - 1) * S.WAR_FOCUS * 100)}%</small>` : ''}</b>`; }).join('');
+  h += `<div class="wtree" style="--fc:${D.col};--n:${D.paths.length}"><i></i>` + D.paths.map((p, i) => { const n = S.warDepth(b, i); return `<b class="${n ? 'on' : ''}">${esc(p.n)}${n > 1 ? `<small>+${Math.round((n - 1) * S.WAR_FOCUS * 100)}%</small>` : ''}</b>`; }).join('');
   for (let a = 2; a <= S.MAX_AGE; a++) h += `<i>${a}</i>` + D.paths.map((p, i) => {
     const x = p.t[a - 2], st = took(a) === i ? 'on' : took(a) != null ? 'off' : a === open ? 'open' : 'lock', at = a + ':' + i;
     return `<button class="wt ${st}${menu.warLook === at ? ' look' : ''}" data-warlook="${at}" title="${esc(S.warText(x, S.warK(b, i, st === 'on' ? 0 : 1)))}">${st === 'on' ? '✓ ' : ''}${esc(x.n)}</button>`;
@@ -2758,7 +2759,7 @@ function warPanel(b, P, mm) {
   const card = (x, a, i, cls, extra) => `<div class="mi fa ${cls}" style="--fc:${D.col}"><span class="n"><span>${cls === 'on' ? '✓ ' : ''}${esc(x.n)}</span><span class="c">${extra || ''}</span></span><small class="fgood">${esc(S.warText(x, i == null ? K : S.warK(b, i, cls === 'on' ? 0 : 1)))}</small></div>`;
   const lk = menu.warLook && menu.warLook.split(':').map(Number);
   if (lk && lk[0] !== open) h += card(D.paths[lk[1]].t[lk[0] - 2], lk[0], lk[1], took(lk[0]) === lk[1] ? 'on' : 'read', took(lk[0]) != null && took(lk[0]) !== lk[1] ? 'not taken' : 'Age ' + lk[0]);
-  if (open) h += `<div class="mc">Age ${open} tactic · choose one of three</div><div class="faiths">` + off.list.map((x, i) => {
+  if (open) h += `<div class="mc">Age ${open} tactic · choose one of ${off.list.length === 2 ? 'two' : 'three'}</div><div class="faiths">` + off.list.map((x, i) => {
     const n = S.warDepth(b, i);
     return `<button class="mi fa" data-war="${open}:${i}" style="--fc:${D.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c">${off.cost}</span></span><small class="fgood">${esc(S.warText(x, S.warK(b, i, 1)))}</small><small>${esc(D.paths[i].n)}${n ? `: goes deeper, this branch grows to +${Math.round(n * S.WAR_FOCUS * 100)}%` : ''}</small></button>`; }).join('') + '</div>';
   else if (P.age < S.MAX_AGE) h += `<small class="mute">Age ${P.age + 1} opens the next row. Each further tactic in one branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger.</small>`;
@@ -2781,7 +2782,7 @@ function warNow(u) {
   const slate = $('codex') && $('codex').querySelector('.slate');
   if (!slate || $('warCodex')) return;
   const sec = document.createElement('section'); sec.id = 'warCodex';
-  sec.innerHTML = `<h3>War doctrines</h3><p class="mute" style="margin:4px 0 8px">Build a War council (Support tab; it becomes a Staff college, General staff, Joint command and Strategy conclave as you advance) and choose one war doctrine: ${S.WAR_COST.pick.slice(1).join(' / ')} Material in Age 1 / 2 / 3 / 4 / 5. Its first rule works at once. Ages 2 to 5 each open one tactic in each of its three branches, and you take one (${S.WAR_COST.tactic.slice(2).join(' / ')} Material). Every further tactic in the same branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger, and each level of the building makes every number ${Math.round(S.WAR_LV * 100)}% stronger. The choices belong to the building: sold or destroyed, they are gone, and a new one starts from nothing.</p>` +
+  sec.innerHTML = `<h3>War doctrines</h3><p class="mute" style="margin:4px 0 8px">Build a War council (Support tab; it becomes a Staff college, General staff, Joint command and Strategy conclave as you advance) and choose one war doctrine: ${S.WAR_COST.pick.slice(1).join(' / ')} Material in Age 1 / 2 / 3 / 4 / 5. Its first rule works at once. Ages 2 to 5 each open one tactic in each of its branches (three, Logistics two), and you take one (${S.WAR_COST.tactic.slice(2).join(' / ')} Material). Every further tactic in the same branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger, and each level of the building makes every number ${Math.round(S.WAR_LV * 100)}% stronger. The choices belong to the building: sold or destroyed, they are gone, and a new one starts from nothing.</p>` +
     `<div class="fcodex">${S.DOCTRINE_KEYS.map(k => { const D = S.DOCTRINES[k], ln = x => `<small class="fgood">${esc(S.warText(x, 1))}</small>`;
       return `<div class="fcard" style="--fc:${D.col}"><b>${warSym(k, D.col)} ${esc(D.name)}</b> ${warTag(D)}<small class="mute">${esc(D.theme)}</small><div class="frow"><i>Core</i> <b>${esc(D.core.n)}</b>${ln(D.core)}</div>` +
         D.paths.map(p => `<div class="frow"><i>${esc(p.n)}</i>${p.t.map((x, j) => `<span><b>${j + 2}. ${esc(x.n)}</b>${ln(x)}</span>`).join('')}</div>`).join('') + '</div>'; }).join('')}</div>`;
@@ -2793,7 +2794,7 @@ function faithCodex() {
   const slate = $('codex') && $('codex').querySelector('.slate');
   if (!slate || $('faithCodex')) return;
   const sec = document.createElement('section'); sec.id = 'faithCodex';
-  sec.innerHTML = `<h3>Religions</h3><p class="mute" style="margin:4px 0 8px">Build a Temple (Support tab; it becomes an Abbey, Church, Cathedral and Basilica as you advance) and choose one religion for your side: ${S.FAITH_COST.pick.slice(1).join(' / ')} Material in Age 1 / 2 / 3 / 4 / 5. Its rite works at once; Ages 2 to 5 each open three tenets of that religion, and you take one (${S.FAITH_COST.tenet.slice(2).join(' / ')} Material). Upgrading the temple makes every blessing ${Math.round(S.FAITH_LV * 100)}% stronger per level; drawbacks never grow. The faith works while a finished temple stands.</p>` +
+  sec.innerHTML = `<h3>Religions</h3><p class="mute" style="margin:4px 0 8px">Build a Temple (Support tab; it becomes an Abbey, Church, Cathedral and Basilica as you advance) and choose one religion for your side: ${S.FAITH_COST.pick.slice(1).join(' / ')} Material in Age 1 / 2 / 3 / 4 / 5. Its rite works at once; Ages 2 to 5 each open two or three tenets of that religion, and you take one (${S.FAITH_COST.tenet.slice(2).join(' / ')} Material). Upgrading the temple makes every blessing ${Math.round(S.FAITH_LV * 100)}% stronger per level; drawbacks never grow. The faith works while a finished temple stands.</p>` +
     `<div class="fcodex">${Object.keys(S.FAITHS).map(k => { const f = S.FAITHS[k];
       return `<div class="fcard" style="--fc:${f.col}"><b>${faithSym(k, f.col)} ${esc(f.name)}</b> <span class="dtag" style="background:${f.col};color:#111">${esc(f.tag)}</span><small class="mute">${esc(f.theme)}</small>` +
         (f.names ? `<small class="mute">Its name grows with your Ages: ${f.names.slice(1).map(esc).join(' › ')}</small>` : '') +

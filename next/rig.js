@@ -11,6 +11,7 @@ import { SUN } from './sky.js';
 import { inBattle } from './frame.js';
 import { frontAt } from './front.js';
 import { partOf } from './pose.js';
+import { rowsOf } from './pieces.js';
 import { BREAK } from './cut.js';
 import * as THREE from 'three/webgpu';
 import { frontFacing, dFdx, dFdy, log2, sqrt, inverseSqrt, Fn, If, attribute, positionLocal, normalLocal, positionWorld, positionGeometry, varying, vec2, vec3, vec4, float, sin, cos, abs, floor, mod, mix, min, max, dot, time, uniform, texture, uv, clamp, smoothstep, fract, sign, select, acos, atan, mx_noise_float, renderGroup, normalize, cross, cameraPosition, positionView, normalView, normalWorld, positionViewDirection, pow, int } from 'three/tsl';
@@ -153,13 +154,20 @@ export const fireLight = c => c.mul(c.div(max(c.r, 0.001))).mul(0.6);
 const glassTone = up => mix(vec3(0.36, 0.1, 0.95), vec3(0.03, 0.8, 0.7), clamp(up, 0, 1));
 export const glassPaint = (k, c, lum, up) => mix(c, glassTone(up).mul(lum.mul(1.5).add(0.05)), clamp(c.g.sub(c.r).mul(8), 0, 1).mul(0.75 * k));
 export const glassLight = (k, c, lum, up, team, tc) => mix(glassTone(up), tc.mul(1.4), team).mul(pow(clamp(float(1).sub(dot(normalView, positionViewDirection)), 0, 1), 4)).mul(1.4 * k).add(c.mul(lum).mul(0.8 * k));
+// How far a ship's gun turns when her guns bear on `a` (0: dead ahead): one that rests facing aft (rest 1), to starboard (2) or to port (3)
+// lays itself on the target too, as far as its arc goes, and swings back to its rest once her own upperworks are in the way
+// (mouths.js restTurn: the same, for where its shots leave)
+const restTurn = (rest, a) => {
+  const d = a.sub(rest.lessThan(1.5).select(float(Math.PI), rest.lessThan(2.5).select(float(-Math.PI / 2), float(Math.PI / 2)))), w = d.sub(floor(d.div(Math.PI * 2).add(0.5)).mul(Math.PI * 2)), arc = rest.lessThan(1.5).select(float(2.45), float(1.4));
+  return rest.lessThan(0.5).select(a, w.mul(smoothstep(arc, arc.add(0.5), abs(w)).oneMinus()));
+};
 export function rigMaterial(o = {}) {
   const m = new LitMaterial({ flatShading: !o.normals });
   if (o.side != null) m.side = o.side; else if (o.solid) { m.side = o.thin ? THREE.FrontSide : THREE.DoubleSide; m.shadowSide = THREE.BackSide; }
   if (o.map && o.map.userData.page) usesPage(m, o.map.userData.page);
   const iA = attribute('iA', 'vec4'), iB = attribute('iB', 'vec4'), iC = attribute('iC', 'vec4'), iD = attribute('iD', 'vec4'), iE = attribute('iE', 'vec4');
   const rg = attribute('rig', 'vec4'), vc = attribute('vcol', 'vec4'), rg2 = o.legs ? attribute('rig2', 'vec4') : null;
-  const bob = float(o.bob || 0);
+  const bob = float(o.bob || 0), breaks = m.userData.breaks = !o.bob && !o.land; // (breaks: what is built, and the machines parked in its yard, may come down in pieces: breakup.js)
   m.leaf = varying(select(abs(mod(rg.w, 16).sub(8)).lessThan(0.5), float(o.leafMip ? 0.75 : 0.5), float(0)), 'vLeaf'); m.holes = !!o.leafMip; // (light shines through leaves, and their shadow has holes: light.js)
   // track links (code 14, sub 0): where the vertex sits along the belt (x, model space) and which run (above or below the
   // belt's middle), with the distance driven in model units; the fragment draws links that run with it
@@ -184,10 +192,11 @@ export function rigMaterial(o = {}) {
           .ElseIf(sub.lessThan(2.5), () => { q.x.addAssign(sin(act.mul(Math.PI)).mul(3.2)); })
           .Else(() => { q.x.subAssign(act.mul(0.8)); });
       })
-      .ElseIf(type.lessThan(4.5), () => { q.assign(rotY(q, iD.x)); if (o.normals) nq.assign(rotY(nq, iD.x)); }) // turret
-      .ElseIf(type.lessThan(5.5), () => { // barrel: recoil, then the turret's turn (sub 1: a casemate gun fixed in the hull, recoil only)
-        const ty = sub.lessThan(0.5).select(iD.x, float(0));
-        q.x.subAssign(act.mul(1.8)); q.assign(rotY(q, ty)); if (o.normals) nq.assign(rotY(nq, ty));
+      .ElseIf(type.lessThan(4.5), () => { const ty = restTurn(sub, iD.x); q.assign(rotY(q, ty)); if (o.normals) nq.assign(rotY(nq, ty)); }) // turret (sub 1, 2, 3: one that rests facing aft, to starboard, to port)
+      .ElseIf(type.lessThan(5.5), () => { // barrel: recoil, then the turret's turn (sub 1: a casemate gun fixed in the hull, recoil only; 2, 3, 4: of a turret that rests facing aft, to starboard, to port)
+        const rest = max(sub.sub(1), 0), ty = sub.greaterThan(0.5).and(sub.lessThan(1.5)).select(float(0), restTurn(rest, iD.x)), back = act.mul(1.8);
+        q.x.subAssign(back.mul(rest.lessThan(0.5).select(float(1), rest.lessThan(1.5).select(float(-1), float(0))))); q.z.subAssign(back.mul(rest.lessThan(1.5).select(float(0), rest.lessThan(2.5).select(float(1), float(-1)))));
+        q.assign(rotY(q, ty)); if (o.normals) nq.assign(rotY(nq, ty));
       })
       .ElseIf(type.lessThan(6.5), () => { q.assign(rotY(q, time.mul(sub.greaterThan(0.5).select(-26, 26)).mul(spins))); }) // rotor
       .ElseIf(type.lessThan(7.5), () => { q.assign(rotX(q, time.mul(sub.greaterThan(0.5).select(sub.mul(0.7), float(32))).mul(spins))); }) // propeller, windmill
@@ -262,6 +271,9 @@ export function rigMaterial(o = {}) {
     });
     // the dead let their arms fall to their sides (a rifle lies along the body, not pointing at the sky)
     q.assign(rotZ(q, type.greaterThan(1.5).and(type.lessThan(3.5)).select(float(-1.15), float(0)).mul(dead)));
+    if (breaks) If(rg.w.lessThan(-8), () => { // a piece of a ruin, where the physics has it (pieces.js; iE.y or, where many ruins are one mesh, rig.x: the ruin's place there)
+      const [a, b, c] = rowsOf(rg.x.add(iE.y), rg.w), at = vec4(positionGeometry, 1); q.assign(vec3(dot(a, at), dot(b, at), dot(c, at)).sub(piv)); if (o.normals) nq.assign(normalize(vec3(dot(a.xyz, nq), dot(b.xyz, nq), dot(c.xyz, nq))));
+    });
     // a turret (and its gun) blown off a wrecked hull: tumbling about its ring, thrown up (iE.y) and aside (iE.w)
     const off = type.greaterThan(3.5).and(type.lessThan(5.5)).select(float(1), float(0));
     q.assign(rotX(q, iE.z.mul(off))); if (o.normals) nq.assign(rotX(nq, iE.z.mul(off)));

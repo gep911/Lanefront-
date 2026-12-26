@@ -106,7 +106,7 @@ const BLOW = {
 export function pick(pts, n, h) {
   if (pts.length < 2) return 0;
   if (pts[0].length < 4) return n % pts.length;
-  let best = 9; const off = pts.map(p => { const d = Math.abs(wrap(-(p[3] || 0) * RAD - h)); if (d < best) best = d; return d; });
+  let best = 9; const off = pts.map(p => { const d = Math.max(0, Math.abs(wrap(-(p[3] || 0) * RAD - h)) - (p[4] || 0) * RAD); if (d < best) best = d; return d; }); // (a 5th number: how far to either side that gun turns)
   const l = []; off.forEach((d, i) => { if (d < best + 0.35) l.push(i); });
   return l[n % l.length];
 }
@@ -115,8 +115,15 @@ export function pick(pts, n, h) {
 // what a point sits on: the part of the vertex nearest to it. pos, rig: the geometry's arrays (machines.js geometry())
 export function partAt(p, pos, rig) {
   let best = 1e9, k = 0; for (let i = 0; i < pos.length; i += 3) { const a = pos[i] - p[0], b = pos[i + 1] - p[1], c = pos[i + 2] - p[2], d = a * a + b * b + c * c; if (d < best) { best = d; k = i / 3; } }
-  const code = rig[k * 4 + 3], type = Math.round(code % 16), fixed = code > 15.5;
-  return { piv: [rig[k * 4], rig[k * 4 + 1], rig[k * 4 + 2]], turns: type === 4 || (type === 5 && !fixed), barrel: type === 5, off: Math.sqrt(best) };
+  const code = rig[k * 4 + 3], type = Math.round(code % 16), sub = Math.floor(code / 16 + 0.01);
+  return { piv: [rig[k * 4], rig[k * 4 + 1], rig[k * 4 + 2]], turns: type === 4 || (type === 5 && sub !== 1), barrel: type === 5, rest: type === 4 ? sub : type === 5 && sub > 1 ? sub - 1 : 0, off: Math.sqrt(best) };
+}
+// how far a gun turns that rests facing aft (rest 1), to starboard (2) or to port (3) (rig.js restTurn)
+const REST = [0, Math.PI, -Math.PI / 2, Math.PI / 2];
+export function restTurn(rest, a) {
+  if (!rest) return a;
+  const w = wrap(a - REST[rest]), arc = rest === 1 ? 2.45 : 1.4, t = Math.min(1, Math.max(0, (Math.abs(w) - arc) / 0.5));
+  return w * (1 - t * t * (3 - 2 * t));
 }
 // the muzzles of a machine's weapon, with the parts they sit on (worked out once a model): null where it has none
 export function machMouths(mdl, wi, geo) {
@@ -129,7 +136,7 @@ export function machMouths(mdl, wi, geo) {
 // yaw and size. T: { x, y, z, yaw, s, aux, roll, pitch }
 export function onModel(p, m, T) {
   let x = p[0], y = p[1], z = p[2];
-  if (m && m.turns && T.aux) { const a = x - m.piv[0], b = z - m.piv[2], c = Math.cos(T.aux), s = Math.sin(T.aux); x = m.piv[0] + a * c + b * s; z = m.piv[2] + b * c - a * s; }
+  if (m && m.turns && T.aux) { const a = x - m.piv[0], b = z - m.piv[2], t = restTurn(m.rest, T.aux), c = Math.cos(t), s = Math.sin(t); x = m.piv[0] + a * c + b * s; z = m.piv[2] + b * c - a * s; }
   if (T.roll) { const c = Math.cos(T.roll), s = Math.sin(T.roll), y0 = y; y = y0 * c - z * s; z = y0 * s + z * c; }
   if (T.pitch) { const c = Math.cos(T.pitch), s = Math.sin(T.pitch), x0 = x; x = x0 * c - y * s; y = x0 * s + y * c; }
   const c = Math.cos(T.yaw), s = Math.sin(T.yaw);

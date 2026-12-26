@@ -9,6 +9,8 @@
 // Humanity's ships of Age 5 are built from code instead (tools/next-ships/hum_a5.py): armored steel with moving parts (d.parts,
 // d.part) and the points their shots leave from (d.muz: per weapon of the sim's unit the points that take turns, in the model's
 // metres, a 4th number the way a fixed gun faces in degrees, 90 to starboard; those of a turret turn with it).
+// Its ships of Ages 1 to 4 are built from code too (tools/next-hum/fleet1.py, fleet.py, fleet4.py): crews that row, sails, screws that turn, and
+// turrets that rest facing aft or to a side (rig.js: 4 + 16 x 1, 2 or 3).
 // A race may have an Age's ships to itself (race-packs.js ships: assets/next/ships-a<age>-<race>.json, the same layout and keys,
 // 'elf:galley'): what that pack holds is drawn from there, the rest from the Age's shared one.
 import * as THREE from 'three/webgpu';

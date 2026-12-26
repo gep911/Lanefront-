@@ -8,7 +8,7 @@
 // and drives is cut crystal, Age by Age (0 to 1, rig.js glassPaint and glassLight); fire: what glows on its soldiers and machines is
 // fire and molten metal (rig.js fireLight).
 export const RACE_PACKS = {
-  hum: { skins: [1, 2, 3, 4], machines: [2, 3, 4] },
+  hum: { skins: [1, 2, 3, 4], machines: [2, 3, 4], ships: [1, 2, 3, 4], blds: true },
   elf: { skins: [1, 2, 3, 4, 5], machines: [2, 3, 4, 5], ships: [1, 2, 3, 4, 5], blds: true, team: 0.46, glass: { 4: 0.35, 5: 1 } },
   dwf: { skins: [1, 2, 3, 4, 5], machines: [1, 2, 3, 4, 5], ships: [1, 2, 3, 4, 5], blds: true, fire: true },
   orc: { skins: [1, 2, 3, 4, 5], machines: [2, 3, 4, 5], ships: [1, 2, 3, 4, 5], blds: true }

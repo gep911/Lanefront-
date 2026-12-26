@@ -1318,36 +1318,115 @@ function torpRun(map, ax, ay, bx, by, cut0, cut1) {
   return null;
 }
 
-// ---------------------------------------------------------------- crowd flow
+// ---------------------------------------------------------------- bodies
+// Nobody is pushed (GEP 2026-12-26: "Units should not be pushed in a crowd, the units will go around to find a path"). A unit on
+// the ground moves by its own steps alone, and none of its steps ends inside somebody else. Whoever stands, fights or waits keeps
+// his ground; whoever walks looks ahead (shut), finds a way round those who stand there (plan), keeps clear of friends on the
+// move (avoid), slides along a body he meets all the same (stride), and stands and waits when there is no way at all.
 let DBG = null; // debug hook for tools/terrain-check
-// Ground units in 40 px columns, one set of columns per side (a unit only steers round friends), rebuilt every step. Kept
-// outside the game state (it holds unit references), so snapshots of the state stay plain data.
-// A crowded column also gets its units' rows sorted top to bottom (a.ys, a.ix), so avoid() looks only at the few near its
-// own row. Units move a little during the step after the columns are built (at most a few px), hence the columns' slack.
-const UB = 40, UBS = new WeakMap(), UB_SORT = 12;
-function bucket(s) {
-  const map = s.map; let ub = UBS.get(map); if (!ub) UBS.set(map, ub = [new Map(), new Map()]);
-  for (const side of ub) for (const a of side.values()) a.length = 0;
-  let vmax = 0;
-  for (const u of s.units) if (u.alive && !u.fly && !u.sea) { const cols = ub[u.side], k = (u.x / UB) | 0; let a = cols.get(k); if (!a) cols.set(k, a = []); a.push(u); if (u.spd > vmax) vmax = u.spd; }
-  ub[0].slack = ub[1].slack = 8 + 8 * vmax / 30; // four moves a step at twice the fastest speed, and some room
-  for (const side of ub) for (const a of side.values()) {
-    const n = a.length; if (n < UB_SORT) continue;
-    if (!a.ix || a.ix.length < n) { a.ix = new Int32Array(n * 2); a.ys = new Float64Array(n * 2); a.tmp = new Float64Array(n * 2); }
-    const ix = a.ix.subarray(0, n), tmp = a.tmp;
-    for (let i = 0; i < n; i++) { ix[i] = i; tmp[i] = a[i].y; }
-    ix.sort((p, q) => tmp[p] - tmp[q]);
-    for (let i = 0; i < n; i++) a.ys[i] = tmp[ix[i]];
+// Every body on the ground, in flat arrays and in a grid of GC px squares, taken down as the step begins and kept up to date with
+// every step a unit makes. Kept outside the game state: the state stays plain data. i: the unit's place in the step's list.
+const GC = 24, WALKS = 0, STANDS = 1, DUG = 2, NOBODY = 3; // (dug in: a crew in its trench or on its motte, which others walk over)
+let bN = 0, bNX = 1, bNY = 1, bTop = 0, bPlans = 0, bU = [], bLo = 0, bHi = 0, bEnd = 0;
+let bX = new Float64Array(0), bY = bX, bR = bX, bP = bX, bF = bX, bS = new Uint8Array(0), bH = bS, bC = new Int32Array(0), bNext = bC, bPrev = bC, bHead = bC, nb = new Int32Array(256);
+// how close two may pass each other on a way that leads between them, as a share of their radii (friends: SLIM, foes: a little
+// more room, FOE at least): men turn a shoulder, a walker steps over, a hull is solid
+const SLIM = [0.5, 0.65, 0.85, 0.85, 0.6], FOE = 0.75, FULL = 0.96;
+function bodies(s, list, W, H, lo, hi) { // list: every living unit, in the order they move in; lo, hi: the rows they may walk
+  const n = list.length; bLo = lo; bHi = hi; bEnd = W;
+  if (bX.length < n) {
+    const c = Math.max(n, bX.length * 2, 64); bX = new Float64Array(c); bY = new Float64Array(c); bR = new Float64Array(c); bP = new Float64Array(c); bF = new Float64Array(c);
+    bS = new Uint8Array(c); bH = new Uint8Array(c); bC = new Int32Array(c); bNext = new Int32Array(c); bPrev = new Int32Array(c);
+  }
+  bNX = ((W / GC) | 0) + 1; bNY = ((H / GC) | 0) + 1; bN = n; bU = list; bTop = 0; bPlans = 0;
+  if (bHead.length < bNX * bNY) bHead = new Int32Array(bNX * bNY);
+  bHead.fill(-1, 0, bNX * bNY);
+  for (let i = 0; i < n; i++) {
+    const u = list[i]; bS[i] = u.side;
+    if (u.fly || u.sea) { bH[i] = NOBODY; continue; }
+    const m = u.mob != null ? u.mob : (u.mob = mobOf(u.def)), v = 0.25 * u.spd * (u.terrK || 1), vx = u.vx || 0, vy = u.vy || 0;
+    bX[i] = u.x; bY[i] = u.y; bR[i] = u.r; bP[i] = u.r * (SLIM[m] || 1); bF[i] = u.r * Math.max(SLIM[m] || 1, FOE); if (u.r > bTop) bTop = u.r;
+    bH[i] = u.crewOf ? DUG : u.moving === false || u.stunT > s.t || (u.vx != null && vx * vx + vy * vy < v * v) ? STANDS : WALKS;
+    link(i);
   }
 }
-let NB_SEL = new Int32Array(64);
+const sq = (x, y) => clamp((y / GC) | 0, 0, bNY - 1) * bNX + clamp((x / GC) | 0, 0, bNX - 1);
+function link(i) { const c = sq(bX[i], bY[i]), h = bHead[c]; bC[i] = c; bNext[i] = h; bPrev[i] = -1; if (h >= 0) bPrev[h] = i; bHead[c] = i; }
+function put(i, u) { // the unit has moved: its body goes with it
+  bX[i] = u.x; bY[i] = u.y; if (sq(u.x, u.y) === bC[i]) return;
+  const p = bPrev[i], q = bNext[i]; if (p >= 0) bNext[p] = q; else bHead[bC[i]] = q; if (q >= 0) bPrev[q] = p;
+  link(i);
+}
+// the bodies whose middle is within reach of (x, y) along x and along y, into nb; i itself left out
+function around(i, x, y, reach) {
+  const c0 = Math.max(0, ((x - reach) / GC) | 0), c1 = Math.min(bNX - 1, ((x + reach) / GC) | 0), r0 = Math.max(0, ((y - reach) / GC) | 0), r1 = Math.min(bNY - 1, ((y + reach) / GC) | 0);
+  let n = 0;
+  for (let r = r0; r <= r1; r++) for (let c = c0, h = r * bNX + c0; c <= c1; c++, h++) for (let j = bHead[h]; j >= 0; j = bNext[j]) {
+    if (j === i) continue;
+    const dx = bX[j] - x, dy = bY[j] - y; if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
+    if (n === nb.length) { const g = new Int32Array(n * 2); g.set(nb); nb = g; }
+    nb[n++] = j;
+  }
+  return n;
+}
+// Does somebody stand in the way, on the straight line to (tx, ty), within L px? slip: they count only where one cannot slip past
+// them; give: how many px of a body may reach into the line (a way found on squares cuts a corner). The target itself (t) is
+// not in the way.
+function shut(i, tx, ty, L, slip, t, give) {
+  const x = bX[i], y = bY[i], R = bR[i], me = bS[i]; let dx = tx - x, dy = ty - y; const d = hyp(dx, dy); if (!(d > 1e-6)) return false;
+  if (L > d) L = d; dx /= d; dy /= d;
+  const n = around(i, x + dx * L / 2, y + dy * L / 2, L / 2 + R + bTop);
+  for (let k = 0; k < n; k++) {
+    const j = nb[k]; if (bH[j] !== STANDS || bU[j] === t) continue;
+    const px = bX[j] - x, py = bY[j] - y, al = px * dx + py * dy; if (al <= 0) continue;
+    const w = 0.92 * (slip ? bS[j] === me ? bP[i] + bP[j] : bF[i] + bF[j] : (R + bR[j]) * FULL) - give, la = px * dy - py * dx; if (la >= w || la <= -w) continue;
+    if (al - Math.sqrt(w * w - la * la) < L) return true;
+  }
+  return false;
+}
+// One step of sp px along (ex, ey), as far as the others leave room for it: straight on, else sliding round whoever is there, the
+// side it took last first. slip: between those who stand, shoulder to shoulder; straight: straight on or not at all. Two that
+// stand in each other walk apart.
+// Returns the px made good; the unit and its body are moved.
+const SLIDE = [20, 40, 60, 80], SL_C = SLIDE.map(a => dcos(a * PI / 180)), SL_S = SLIDE.map(a => dsin(a * PI / 180));
+let sX = new Float64Array(64), sY = new Float64Array(64), sM = new Float64Array(64);
+function free(n, vx, vy) { for (let k = 0; k < n; k++) { const dx = sX[k] - vx, dy = sY[k] - vy; if (dx * dx + dy * dy < sM[k] - 1e-9) return false; } return true; }
+function stride(s, i, u, ex, ey, sp, slip, straight) {
+  const x = bX[i], y = bY[i], R = bR[i], me = bS[i], map = s.map, q = around(i, x, y, (R + bTop) * FULL + sp);
+  let n = 0, ax = 0, ay = 0, first = 0, fd = Infinity;
+  if (sX.length < q) { sX = new Float64Array(q * 2); sY = new Float64Array(q * 2); sM = new Float64Array(q * 2); }
+  for (let k = 0; k < q; k++) {
+    const j = nb[k]; if (bH[j] === DUG) continue;
+    const w = slip && bH[j] === STANDS ? bS[j] === me ? bP[i] + bP[j] : bF[i] + bF[j] : (R + bR[j]) * FULL, dx = bX[j] - x, dy = bY[j] - y, d2 = dx * dx + dy * dy, w2 = w * w;
+    if (d2 >= (w + sp) * (w + sp)) continue;
+    if (d2 < w2) { const d = Math.sqrt(d2), f = 1 - d / w; if (d > 1e-6) { ax -= dx / d * f; ay -= dy / d * f; } else ay += u.id & 1 ? 1 : -1; }
+    if (d2 < fd && dx * ex + dy * ey > 0) { fd = d2; first = dx * ey - dy * ex > 0 ? 1 : -1; } // which side the nearest one ahead leaves open
+    sX[n] = dx; sY[n] = dy; sM[n] = d2 < w2 ? d2 : w2; n++;
+  }
+  if (!n) u.turnK = 0;
+  if (ax || ay) { ex += 2.4 * ax; ey += 2.4 * ay; const l = hyp(ex, ey); if (l > 1e-6) { ex /= l; ey /= l; } }
+  let vx = ex * sp, vy = ey * sp, ok = !n || free(n, vx, vy);
+  if (!ok && !straight) {
+    const m = u.mob, sdf = map && map.sdf[m], need = Math.min(R, GROUND_R) * 0.92, here = sdf ? Math.min(need, sdf[cellOf(map, x, y)]) : 0, side = u.turnK || first || 1;
+    for (let h = 0; h < 2 && !ok; h++) { const g = h ? -side : side; for (let k = 0; k < SLIDE.length; k++) {
+      vx = (ex * SL_C[k] - ey * SL_S[k] * g) * sp; vy = (ex * SL_S[k] * g + ey * SL_C[k]) * sp;
+      if (!free(n, vx, vy) || y + vy < bLo || y + vy > bHi || (sdf && sdf[cellOf(map, x + vx, y + vy)] < here)) continue;
+      ok = true; u.turnK = g; break;
+    } }
+    if (!ok) { vx = ex * sp * 0.3; vy = ey * sp * 0.3; ok = free(n, vx, vy); }
+  }
+  if (!ok) return 0;
+  u.x = x + vx; u.y = y + vy; put(i, u);
+  const l = hyp(vx, vy); if (l > 1e-9) { u.hx = vx / l; u.hy = vy / l; }
+  return l;
+}
 // Local avoidance among friends (sampled velocity obstacles): when the way ahead would run into a friend within about a
 // second, the unit tries a fan of headings and speeds and takes the one closest to where it wants to go that keeps clear of
 // friends (by their current velocities) and of ground it cannot enter. So fast units overtake slow ones, a whole line
 // abreast included, a crowd unpicks itself instead of shoving, and a unit with no way through slows down behind the one in
 // front instead of pushing into it. Choices are smoothed and the last one is favoured, so nobody wobbles between two ways.
 // (ex, ey): its way (unit vector); sp: this step's travel. Returns { x, y, sp } or null to carry straight on.
-const AV_T = 0.8, AV_ANG = [0, 0.26, -0.26, 0.52, -0.52, 0.79, -0.79, 1.13, -1.13, 1.57, -1.57], AV_SP = [1, 0.6];
+const AV_T = 0.8, AV_FAST = 30, AV_ANG = [0, 0.26, -0.26, 0.52, -0.52, 0.79, -0.79, 1.13, -1.13, 1.57, -1.57], AV_SP = [1, 0.6];
 const AV_C = AV_ANG.map(a => dcos(a)), AV_S = AV_ANG.map(a => dsin(a)), AV_MAX = 14;
 const NB_X = new Float64Array(AV_MAX), NB_Y = new Float64Array(AV_MAX), NB_VX = new Float64Array(AV_MAX), NB_VY = new Float64Array(AV_MAX), NB_R = new Float64Array(AV_MAX), NB_D = new Float64Array(AV_MAX);
 let NB_N = 0;
@@ -1364,36 +1443,23 @@ function ttc(vx, vy) { // seconds until the unit, moving at (vx, vy), touches th
   return t;
 }
 const avPen = t => t >= AV_T ? 0 : 1.6 * (1 - t / AV_T) * (1 - t / AV_T) + (t < 0.15 ? 2.5 : 0); // a bump soon is costly
-function avoid(s, u, ex, ey, sp, dt) {
+function avoid(s, i, u, ex, ey, sp, dt, slip) {
   if (DBG && DBG.noAvoid) return null;
-  const map = s.map, m = u.mob, ub = UBS.get(map) && UBS.get(map)[u.side];
-  if (m == null || m < 0 || !ub || sp <= 0 || u.x < map.x0 - 140 || u.x > map.x1 + 140) { u.avA = 0; u.avS = 1; return null; }
-  const R = u.r, v0 = sp / dt, reach = R + 22 + v0 * AV_T + 40;
-  // the nearest friends around (up to AV_MAX), relative to the unit
+  const map = s.map, m = u.mob;
+  if (m == null || m < 0 || sp <= 0) { u.avA = 0; u.avS = 1; return null; }
+  if (u.avS != null && ((Math.floor(s.t * 30 + 0.5) + u.id) & 1)) return kept(u, ex, ey, sp); // looked round every other step, his choice kept in between
+  const R = u.r, v0 = sp / dt, me = bS[i], x = bX[i], y = bY[i], q = around(i, x, y, R + bTop + (v0 + AV_FAST) * AV_T);
+  // the nearest friends (up to AV_MAX) whom he could touch within that second, relative to the unit; those behind him look out for themselves
   NB_N = 0;
-  const near = n => {
-    if (n === u || !n.alive) return;
-    const px = n.x - u.x, py = n.y - u.y; if (Math.abs(px) > reach || Math.abs(py) > reach) return;
-    const d = px * px + py * py; let j = NB_N < AV_MAX ? NB_N++ : -1;
-    if (j < 0) { let w = 0; for (let q = 1; q < AV_MAX; q++) if (NB_D[q] > NB_D[w]) w = q; if (NB_D[w] <= d) return; j = w; }
-    NB_X[j] = px; NB_Y[j] = py; NB_VX[j] = n.vx || 0; NB_VY[j] = n.vy || 0; NB_D[j] = d;
-    NB_R[j] = R + n.r + ((n.vx || 0) * ex + (n.vy || 0) * ey < v0 * 0.55 ? -1 : 1); // a much slower friend may be brushed past
-  };
-  for (let k = ((u.x - reach) / UB) | 0, k1 = ((u.x + reach) / UB) | 0; k <= k1; k++) {
-    const a = ub.get(k); if (!a) continue;
-    if (a.length < UB_SORT) { for (const n of a) near(n); continue; }
-    // a crowded column: only the units whose row (when the columns were built) is within reach, in the column's own order
-    const ys = a.ys, lo = u.y - reach - ub.slack, hi = u.y + reach + ub.slack, n = a.length;
-    let i0 = 0, i1 = n;
-    while (i0 < i1) { const mid = (i0 + i1) >> 1; if (ys[mid] < lo) i0 = mid + 1; else i1 = mid; }
-    if (NB_SEL.length < n) NB_SEL = new Int32Array(n * 2);
-    let m = 0;
-    for (let i = i0; i < n && ys[i] <= hi; i++) { // insertion sort back into the column's order (a handful each)
-      const v = a.ix[i]; let j = m++;
-      while (j > 0 && NB_SEL[j - 1] > v) { NB_SEL[j] = NB_SEL[j - 1]; j--; }
-      NB_SEL[j] = v;
-    }
-    for (let i = 0; i < m; i++) near(a[NB_SEL[i]]);
+  for (let k = 0; k < q; k++) {
+    const n = nb[k]; if (bS[n] !== me) continue;
+    const px = bX[n] - x, py = bY[n] - y, rs = R + bR[n]; if (px * ex + py * ey < -rs) continue;
+    const o = bU[n], vx = o.vx || 0, vy = o.vy || 0, d = px * px + py * py, far = rs + 1 + (v0 + (bH[n] === WALKS ? Math.abs(vx) + Math.abs(vy) : 0)) * AV_T; if (d > far * far) continue;
+    let j = NB_N < AV_MAX ? NB_N++ : -1;
+    if (j < 0) { let w = 0; for (let g = 1; g < AV_MAX; g++) if (NB_D[g] > NB_D[w]) w = g; if (NB_D[w] <= d) continue; j = w; }
+    NB_X[j] = px; NB_Y[j] = py; NB_VX[j] = vx; NB_VY[j] = vy; NB_D[j] = d;
+    // a much slower friend may be brushed past, and on a way that leads between friends who stand there, he passes them closely
+    NB_R[j] = slip && bH[n] !== WALKS ? bP[i] + bP[n] : rs + (vx * ex + vy * ey < v0 * 0.55 ? -1 : 1);
   }
   const prevA = u.avA || 0, prevS = u.avS == null ? 1 : u.avS;
   const tStraight = NB_N ? ttc(ex * v0, ey * v0) : Infinity;
@@ -1402,14 +1468,14 @@ function avoid(s, u, ex, ey, sp, dt) {
   let kLead = 0;
   for (let k = 0; k < NB_N; k++) {
     const al = NB_X[k] * ex + NB_Y[k] * ey, la = NB_Y[k] * ex - NB_X[k] * ey;
-    if (al > 0 && Math.abs(la) < NB_R[k] && al < reach) kLead = Math.max(kLead, clamp((NB_VX[k] * ex + NB_VY[k] * ey) / v0, 0, 0.98));
+    if (al > 0 && Math.abs(la) < NB_R[k]) kLead = Math.max(kLead, clamp((NB_VX[k] * ex + NB_VY[k] * ey) / v0, 0, 0.98));
   }
-  const sdf = map.sdf[m], need = Math.min(R + 1.5, CLEAR[m]), cx0 = clamp(prevA, -1.57, 1.57), look = Math.min(32, v0 * AV_T);
-  let best = Infinity, bA = 0, bS = 0;
+  const sdf = map && map.sdf[m], need = Math.min(R + 1.5, CLEAR[m]), cx0 = clamp(prevA, -1.57, 1.57), look = Math.min(32, v0 * AV_T);
+  let best = Infinity, bA = 0, bK = 0;
   const consider = (i, k, t) => {
     let c = 1 - k * AV_C[i] + 0.3 * k * Math.abs(AV_S[i]) + avPen(t); // lost progress, sideways drift, bumping into friends
     c += 0.1 * Math.abs(AV_ANG[i] - cx0) + 0.1 * Math.abs(k - prevS) + (AV_ANG[i] > 0 ? 0.02 : 0); // keep to its choice; pass on the right
-    if (c < best) { best = c; bA = AV_ANG[i]; bS = k; }
+    if (c < best) { best = c; bA = AV_ANG[i]; bK = k; }
   };
   // big armies (2026-12-18): a choice whose cost without any bump already loses to the best so far cannot win (the bump only adds),
   // so its ground and friends are not looked at; every choice that is looked at costs exactly what it did before
@@ -1420,20 +1486,181 @@ function avoid(s, u, ex, ey, sp, dt) {
     // ground it cannot enter along this heading (the route itself already keeps clear of it)
     let tTer = Infinity;
     if (i > 0) for (const f of [0.25, 0.6, 1]) {
-      const d = look * f, qx = u.x + dx * d, qy = u.y + dy * d;
-      if (qy < map.TOP || qy > map.BOT || sdf[cellOf(map, qx, qy)] < need) { tTer = d / v0; break; }
+      const d = look * f, qx = x + dx * d, qy = y + dy * d;
+      if (qy < bLo || qy > bHi || (sdf && sdf[cellOf(map, qx, qy)] < need)) { tTer = d / v0; break; }
     }
     for (let j = 0; j < AV_SP.length; j++) { const k = AV_SP[j]; if (i > 0 && lb(i, k) >= best) continue; consider(i, k, Math.min(tTer / k, i === 0 && j === 0 ? tStraight : ttc(dx * v0 * k, dy * v0 * k))); }
   }
   if (kLead > 0.05) consider(0, kLead, ttc(ex * v0 * kLead, ey * v0 * kLead)); // fall in behind at its pace
   const tStop = ttc(0, 0), cStop = 1 + avPen(tStop) + 0.1 * prevS; // waiting is the last resort
-  if (cStop < best) { bA = cx0; bS = 0; }
+  if (cStop < best) { bA = cx0; bK = 0; }
   // smooth: the heading swings at up to 3 rad/s, speed picks up at up to 1.5x a second (it may brake at once)
-  const A = prevA + clamp(bA - prevA, -3 * dt, 3 * dt), S = bS < prevS ? bS : Math.min(bS, prevS + 1.5 * dt);
+  const A = prevA + clamp(bA - prevA, -6 * dt, 6 * dt), S = bK < prevS ? bK : Math.min(bK, prevS + 3 * dt);
   u.avA = A; u.avS = S;
   if (S < 0.9 && S > 0) u.queue = s.t + 0.4; // moving slowly in a crowd is not a stall
-  const c = dcos(A), sn = dsin(A);
-  return { x: ex * c - ey * sn, y: ex * sn + ey * c, sp: sp * S };
+  return kept(u, ex, ey, sp);
+}
+function kept(u, ex, ey, sp) {
+  if (!u.avA && u.avS === 1) return null;
+  const c = dcos(u.avA), sn = dsin(u.avA); return { x: ex * c - ey * sn, y: ex * sn + ey * c, sp: sp * u.avS };
+}
+
+// The way round. A small search over the ground near the unit (PD x PD squares about as wide as he is), in which everybody who
+// stands there is in the way, as wide as he is, but he may slip between two of them where there is room for a shoulder, at the
+// price of a longer walk (CROWD), so he goes round where he can. It ends where he can stand with his target in reach: free ground,
+// and no place another friend is already on his way to. Hand to hand (hurts), any foe he can get at will do if the way to his own
+// is LOYAL px longer: he goes round a line of fighters to the archers behind it, but not round a whole army. A way that starts
+// against the way he faces counts as longer (TURN), so nobody wavers between left and right.
+// Returns the way as plain numbers, or null: no way, or no place left.
+const PW = 22, PD = PW * 2 + 1, PN = PD * PD, PLAN_WORK = 2400, CROWD = 2.5, CROWD_MARCH = 4, PLAN_STEPS = 900, LOYAL = 120, TURN = 20;
+const pO = new Uint8Array(PN), pZ = new Uint8Array(PN), pF = new Int32Array(PN), pT = new Float64Array(PN), pG = new Float64Array(PN), pP = new Int16Array(PN), pC = new Uint8Array(PN), pL = new Int16Array(PN), pHeap = new Heap(4096);
+let pX = 0, pY = 0, pS = 1;
+function disc(A, x, y, r, v) { // the squares whose middle lies within r of (x, y) get at least v
+  const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS));
+  for (let cy = r0; cy <= r1; cy++) { const dy = pY + cy * pS - y, w = r * r - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pX + cx * pS - x; if (dx * dx <= w && A[k] < v) A[k] = v; } }
+}
+function going(map, m, k, rad) { // what a square of the ground costs to cross; Infinity: he cannot
+  if (pT[k] > 0) return pT[k];
+  const x = pX + (k % PD) * pS, y = pY + ((k / PD) | 0) * pS; let v = 1;
+  if (y < bLo || y > bHi || x < 30 || x > bEnd - 30) v = Infinity;
+  else if (map) { const j = cellOf(map, x, y), c = map.cost[m][j]; v = c < Infinity ? c : map.sdf[m][j] >= rad ? zcost(map, m, j, -Infinity) : Infinity; }
+  return (pT[k] = v < 1 ? 1 : v);
+}
+function plan(s, i, u, gx, gy, need, t, march, walls, hurts) {
+  const map = s.map, m = u.mob, x = bX[i], y = bY[i], R = bR[i], rad = Math.min(R, GROUND_R) * 0.92, me = bS[i];
+  pS = clamp(R, 5, 9); pX = x - PW * pS; pY = y - PW * pS;
+  pO.fill(0); pZ.fill(0); pF.fill(0); pT.fill(0); pC.fill(0); pG.fill(Infinity);
+  const reach = hurts ? need - (t ? t.r || 0 : 0) : 0, n = around(i, x, y, PW * pS + R + bTop);
+  for (let k = 0; k < n; k++) {
+    const j = nb[k], o = bU[j], w = (R + bR[j]) * FULL;
+    if (bS[j] !== me) {
+      if (bH[j] === DUG) continue;
+      if (bH[j] === STANDS) { disc(pO, bX[j], bY[j], w, 1); disc(pO, bX[j], bY[j], bF[i] + bF[j], 2); }
+      if (hurts && o !== t && o.alive && hurts(s, u, o)) disc(pF, bX[j], bY[j], reach + bR[j] - 1.5, j + 1);
+    } else if (bH[j] !== WALKS) { disc(pO, bX[j], bY[j], w, 1); if (bH[j] === STANDS) disc(pO, bX[j], bY[j], bP[i] + bP[j], 2); }
+    else if (o.detour && o.detour.end) disc(pZ, o.detour.ex, o.detour.ey, w, 1);
+  }
+  if (walls) for (const b of walls) { // enemy walls: he goes round their ends
+    if (!b.alive || Math.abs(b.x - x) > PW * pS + 40 || Math.abs(b.y - y) > PW * pS + 60) continue;
+    const hw = 6 + R - 1, hh = 24 + Math.max(0, Math.min(R, 12) - 2);
+    for (let cy = Math.max(0, Math.ceil((b.y - hh - pY) / pS)); cy <= Math.min(PD - 1, Math.floor((b.y + hh - pY) / pS)); cy++) for (let cx = Math.max(0, Math.ceil((b.x - hw - pX) / pS)); cx <= Math.min(PD - 1, Math.floor((b.x + hw - pX) / pS)); cx++) pO[cy * PD + cx] = 2;
+  }
+  const flat = t && t.wall ? 21 : 0, near = Math.max(need - 1.5, 0.75 * pS), near2 = near * near;
+  const at = k => { // may he stop here? 2: his target is in reach, 1: another foe is
+    if (pO[k] || pZ[k]) return 0;
+    const dx = pX + (k % PD) * pS - gx; let dy = Math.abs(pY + ((k / PD) | 0) * pS - gy) - flat; if (dy < 0) dy = 0;
+    return dx * dx + dy * dy <= near2 ? 2 : pF[k] > 0 ? 1 : 0;
+  };
+  bPlans += 150; // (a step looks at so many squares and no more: the rest wait for the next one)
+  let any = false; for (let k = 0; k < PN && !any; k++) any = at(k) > 0;
+  if (!any) return null; // every place is taken
+  const K = march ? CROWD_MARCH : CROWD, k0 = PW * PD + PW, far = k => { const dx = pX + (k % PD) * pS - gx, dy = pY + ((k / PD) | 0) * pS - gy; return Math.max(0, hyp(dx, dy) - need - flat); };
+  const hx = u.hx || 0, hy = u.hy || 0, hl = u.moving === false ? 0 : hyp(hx, hy), turn = q => hl > 0.1 ? TURN * (1 - (NBX[q] * hx + NBY[q] * hy) / NBL[q] / hl) : 0;
+  pHeap.n = 0; pG[k0] = 0; pP[k0] = -1; pHeap.push(far(k0), k0);
+  let end = -1, out = -1, c = 0, alt = -1, altG = Infinity;
+  while (pHeap.n && c < PLAN_STEPS) {
+    const k = pHeap.pop(); if (pC[k]) continue; pC[k] = 1; c++;
+    if (pG[k] + far(k) >= altG) break; // (from here on his own foe is too far round)
+    const v = k !== k0 ? at(k) : 0; if (v === 2) { end = k; break; } if (v && pG[k] + LOYAL < altG) { alt = k; altG = pG[k] + LOYAL; }
+    const cx = k % PD, cy = (k / PD) | 0;
+    if (cx === 0 || cy === 0 || cx === PD - 1 || cy === PD - 1) { if (out < 0 && !pO[k]) out = k; continue; } // off the edge of what he sees: only if nothing nearer turns up
+    const g = pG[k], c0 = k === k0 ? 1 : going(map, m, k, rad), in0 = pO[k];
+    for (let q = 0; q < 8; q++) {
+      const j = k + NBY[q] * PD + NBX[q]; if (pC[j]) continue;
+      const o = pO[j]; if (o === 2 && !(in0 === 2 && c < 12)) continue; // (set down in the middle of others, he may leave)
+      const cj = going(map, m, j, rad); if (cj === Infinity) continue;
+      if (q > 3 && (pO[k + NBX[q]] === 2 || pO[k + NBY[q] * PD] === 2 || going(map, m, k + NBX[q], rad) === Infinity || going(map, m, k + NBY[q] * PD, rad) === Infinity)) continue;
+      const v = g + pS * NBL[q] * (c0 + cj) * 0.5 * (o === 2 ? 6 : o ? K : 1) + (k === k0 ? turn(q) : 0);
+      if (v < pG[j]) { pG[j] = v; pP[j] = k; pHeap.push(v + far(j), j); }
+    }
+  }
+  bPlans += c; if (end < 0) end = alt;
+  if (end < 0) { if (out < 0 || pG[out] > 4 * PW * pS) return null; end = out; }
+  let L = 0, tight = 0; for (let k = end; k >= 0; k = pP[k]) pL[L++] = k; // from the end back to him
+  for (let q = 0; q < L - 1; q++) if (pO[pL[q]]) tight++;
+  if (tight * pS > (march ? 36 : 60)) return null; // not through the thick of them
+  // pulled straight: from each corner to the furthest point that can be walked to
+  const p = []; let from = L - 1;
+  while (from > 0 && p.length < 10) {
+    let to = from - 1, worst = pO[pL[from - 1]], hard = going(map, m, pL[from - 1], rad);
+    for (let q = from - 2, w = worst, h = hard; q >= 0 && q >= from - 24; q--) { w = Math.max(w, pO[pL[q]]); h = Math.max(h, going(map, m, pL[q], rad)); if (sees(map, m, rad, pL[from], pL[q], w, h + 1e-6)) to = q; }
+    p.push(pX + (pL[to] % PD) * pS, pY + ((pL[to] / PD) | 0) * pS); from = to;
+  }
+  const ex = pX + (end % PD) * pS, ey = pY + ((end / PD) | 0) * pS, foe = end !== out && pF[end] && !(t && (ex - gx) * (ex - gx) + (ey - gy) * (ey - gy) <= near2) ? pF[end] - 1 : -1;
+  return { t: s.t + 3, m: march, n: p.length / 2, i: 0, p, gx, gy, end: end !== out && (t || foe >= 0) ? 1 : 0, ex, ey, slip: tight ? 1 : 0, foe };
+}
+function sees(map, m, rad, a, b, worst, hard) { // a straight walk between two squares, over nothing worse than the way itself crosses
+  const ax = a % PD, ay = (a / PD) | 0, dx = b % PD - ax, dy = ((b / PD) | 0) - ay, n = 2 * Math.max(Math.abs(dx), Math.abs(dy));
+  for (let q = 1; q < n; q++) { const k = Math.floor(ay + dy * q / n + 0.5) * PD + Math.floor(ax + dx * q / n + 0.5); if (pO[k] > worst || going(map, m, k, rad) > hard) return false; }
+  return true;
+}
+// One step of a unit on its way to (gx, gy): need: how near it has to come (its reach, to the target t); (wx, wy): the next corner of
+// the terrain's route there (steer); sp: how far it can walk in this step; walls: the enemy's; hurts: hand to hand, which foes will do.
+// Hand to hand, whoever goes round others on his way to a foe runs (RUN times his pace, RUN_MAX with all else that speeds him up).
+const LOOK_T = 0.25, WAIT_T = 0.5, RUN = 1.75, RUN_MAX = 2.45;
+function walk(s, i, u, gx, gy, need, t, march, wx, wy, sp, dt, walls, hurts) {
+  if (!(sp > 0)) return;
+  if (u.waitT > s.t) { wait(s, i, u, dt); return; }
+  const x = bX[i], y = bY[i], R = bR[i];
+  let way = u.detour || null, ox = gx, oy = gy, on = need;
+  if (!t || hyp(gx - x, gy - y) - need > PW * 0.85 * clamp(R, 5, 9)) { ox = wx; oy = wy; on = Math.max(12 + 2.5 * R, hyp(wx - x, wy - y) - 60 - 4 * R); t = null; } // too far to see the end of it: first get past those in the way (near a corner of the route will do: somebody may stand on it)
+  if (way && (s.t > way.t || way.m !== march || (!march && Math.abs(way.gx - gx) + Math.abs(way.gy - gy) > 30))) way = u.detour = null; // (old, or its goal has moved on)
+  if (!(s.t < u.lookT)) { // four times a second: is the way still open?
+    u.lookT = s.t + LOOK_T;
+    const L = Math.min(40 + 4 * R, hyp(ox - x, oy - y) - (t ? need : 0));
+    if (u.heldT > 0.5 || (way ? shut(i, way.p[way.i * 2], way.p[way.i * 2 + 1], Infinity, way.slip, null, 0.6 * clamp(R, 5, 9)) : L > 0 && shut(i, wx, wy, L, 0, t, 0))) {
+      if (bPlans >= PLAN_WORK) u.lookT = s.t; // (its turn comes in the next step)
+      else {
+        u.heldT = 0; way = u.detour = plan(s, i, u, ox, oy, on, t, march, walls, hurts); if (way) { way.gx = gx; way.gy = gy; }
+        if (!way) { u.waitT = s.t + WAIT_T + (u.id % 5) * 0.1; wait(s, i, u, dt); return; }
+        if (way.foe >= 0) { const o = bU[way.foe], st = u.ws[0]; if (t && t.id != null) u.avoid = { id: t.id, until: s.t + 3 }; st.target = o; st.retarget = 0.5; way.gx = o.x; way.gy = o.y; } // the one he can get at
+      }
+    }
+  }
+  if (way) for (;;) {
+    wx = way.p[way.i * 2]; wy = way.p[way.i * 2 + 1];
+    if (hyp(wx - x, wy - y) > Math.max(1.5, sp)) break;
+    if (++way.i >= way.n) { way = u.detour = null; u.lookT = null; if (hyp(gx - x, gy - y) > 1) { wx = gx; wy = gy; } break; }
+  }
+  const run = way && hurts && !march ? RUN : 1, hk = u.hurry || 1; u.hurry = run > hk ? Math.min(run, hk + 5 * dt) : Math.max(run, hk - 5 * dt); // (he gets going, and slows down, within a few steps)
+  if (u.hurry > 1) sp = Math.max(sp, Math.min(sp * u.hurry, u.spd * (u.terrK || 1) * RUN_MAX * dt));
+  const dx = wx - x, dy = wy - y, d = hyp(dx, dy); if (!(d > 1e-6)) return;
+  let ex = dx / d, ey = dy / d; if (sp > d) sp = d;
+  if (u.sideT > s.t) { ey += u.side_step * 0.8; const l = hyp(ex, ey) || 1; ex /= l; ey /= l; } // (stuck on the ground itself: the stall watch)
+  const slip = way ? way.slip : 0, a = avoid(s, i, u, ex, ey, sp, dt, slip), got = a ? a.sp > 0 ? stride(s, i, u, a.x, a.y, a.sp, slip) : 0 : stride(s, i, u, ex, ey, sp, slip);
+  u.standT = null; u.aside = 0;
+  if (got < sp * 0.25) { u.heldT = (u.heldT || 0) + dt; u.queue = s.t + 0.4; if (u.heldT > 0.3) u.moving = false; } else if (u.heldT) u.heldT = Math.max(0, u.heldT - 2 * dt);
+}
+function wait(s, i, u, dt) { u.moving = false; u.queue = s.t + 0.4; u.avS = 0; stand(s, i, u, dt); }
+// Whoever stands keeps his ground. Only where two have come to stand in each other (set down together, or let out of a wall) does
+// the one who came last walk aside, at half his pace, until he has room.
+function stand(s, i, u, dt) {
+  if (u.standT == null) u.standT = s.t;
+  if (u.hurry > 1) u.hurry = 1;
+  if (!u.aside && ((Math.floor(s.t * 30 + 0.5) + u.id) & 7)) return;
+  const x = bX[i], y = bY[i], R = bR[i], q = around(i, x, y, (R + bTop) * FULL), lim = u.aside ? 0.94 : 0.75;
+  let ax = 0, ay = 0, in_ = false;
+  for (let k = 0; k < q; k++) {
+    const j = nb[k], o = bU[j]; if (bH[j] !== STANDS || o.standT > u.standT || (o.standT === u.standT && o.id > u.id)) continue;
+    const dx = bX[j] - x, dy = bY[j] - y, w = (R + bR[j]) * FULL, d = hyp(dx, dy); if (d >= w * lim) continue;
+    in_ = true; const f = 1 - d / w; if (d > 1e-6) { ax -= dx / d * f; ay -= dy / d * f; } else ay += u.id & 1 ? 1 : -1;
+  }
+  if (!in_) { u.aside = 0; return; }
+  const l = hyp(ax, ay); if (l < 0.05) { ax += u.side ? -1 : 1; } // between two of them: on, toward the enemy
+  const g = hyp(ax, ay) || 1;
+  u.aside = stride(s, i, u, ax / g, ay / g, 0.5 * u.spd * (u.terrK || 1) * dt, 1) > 0 ? 1 : 0; if (u.aside) u.moving = true;
+}
+// Hand to hand he steps up to his foe, so near that the man behind him reaches the same foe over his shoulder: two rows fight where
+// the ground has room for one. Straight on or not at all, striking all the while. gap: how far off the foe is, edge to edge.
+function close(s, i, u, t, gap, reach, dt) {
+  const on = gap - Math.max(1, reach - 2 * bR[i] - 1); if (!(on > 0.5) || u.rootT > s.t) return false;
+  const dx = t.x - bX[i], dy = t.wall ? 0 : t.y - bY[i], d = hyp(dx, dy); if (!(d > 1e-6)) return false;
+  return stride(s, i, u, dx / d, dy / d, Math.min(on, 0.7 * u.spd * (u.terrK || 1) * dt), 0, true) > 0;
+}
+function tight(i) { // in between friends who stand there: no place to stop
+  const x = bX[i], y = bY[i], R = bR[i], q = around(i, x, y, (R + bTop) * 0.7);
+  for (let k = 0; k < q; k++) { const j = nb[k], w = (R + bR[j]) * 0.7, dx = bX[j] - x, dy = bY[j] - y; if (bH[j] === STANDS && bS[j] === bS[i] && dx * dx + dy * dy < w * w) return true; }
+  return false;
 }
 
 // Keep ground units out of what they cannot enter: push out along the distance field (they slide along edges).
@@ -1448,14 +1675,16 @@ function collide(s, u) {
   u.bump = (u.bump || 0) + 1; // counted by the pathing checks
 }
 
+function pace(u, dt) { // smoothed velocity: who is on the move, and how fast
+  if (u.ox != null && dt > 0) { u.vx = (u.vx || 0) * 0.6 + (u.x - u.ox) / dt * 0.4; u.vy = (u.vy || 0) * 0.6 + (u.y - u.oy) / dt * 0.4; }
+  u.ox = u.x; u.oy = u.y;
+}
 // After moving: terrain flags for combat and the view, speed for the next step, and crushing.
 function afterMove(s, u, dt) {
   const map = s.map, m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
   if (m < 0) return;
   const i = cellOf(map, u.x, u.y), t = map.type[i];
-  if (u.ox != null && dt > 0) { u.vx = (u.vx || 0) * 0.6 + (u.x - u.ox) / dt * 0.4; u.vy = (u.vy || 0) * 0.6 + (u.y - u.oy) / dt * 0.4; } // smoothed velocity (crowd flow)
-  u.ox = u.x; u.oy = u.y;
-  u.terr = t;
+  pace(u, dt); u.terr = t;
   u.cover = m === FOOT ? COVER[t] : 1;
   u.hide = m <= HORSE ? HIDE[m][t] : 1;
   const h = map.hgt[i];
@@ -1792,7 +2021,6 @@ function shotCover(s, b, dmg, type, fire) {
 // burst of destruction never stalls a frame; until then units use the old (more cautious) route.
 function update(s, dt) {
   const map = s.map; if (!map) return;
-  bucket(s);
   burn(s, dt || 1 / 30);
   if (map.dirty && s.t >= (map.rebuildAt || 0)) { map.dirty = false; map.rebuildAt = s.t + 0.75; derive(map); map.costVer = map.ver; }
   const k = staleField(map);
@@ -1925,7 +2153,7 @@ const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 21661
 const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
   seaType, seaDepth, seaHW, seaInn, backInn, seaFace, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
-  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, avoid, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, stride, tight, pace, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);

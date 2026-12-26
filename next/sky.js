@@ -105,7 +105,7 @@ export const skyNode = texture(skyTex);
 
 // ---------------------------------------------------------------- the day
 const LAT = 45 * Math.PI / 180, DEC = 8 * Math.PI / 180, RISE = 5.46, SET = 18.54;
-export const DAY = 15 * 60, NIGHT = 3 * 60, START = 7.4; // how long the sun is up and how long the stormy night lasts (seconds of battle), the hour a battle starts
+export const DAY = 10 * 60, NIGHT = 2 * 60, START = 7.4; // how long the sun is up and how long the night lasts (seconds of battle; 15 and 3 minutes until GEP's "increase the cycle speed by 50%"), the hour a battle starts
 const LOW = 9 * Math.PI / 180; // (lower than this the light would come level through every tree: it is held here while it fades)
 const DUSK = -0.02, MOON = [0.74, 0.98, 1.3], NIGHTSKY = [0.016, 0.03, 0.064]; // the height at which the moon takes over from the sun; the colour of its light and of the sky at night
 export function sunAt(hour, turn, out = new THREE.Vector3(), dec = DEC) { // toward the sun; turn: 1 for whoever looks from the other side
@@ -130,8 +130,20 @@ export function stormAt(t, seed = 1) {
 export function createSky() {
   if (!table) buildTable();
   const S = { hour: 9, storm: 0, night: 0, exposure: 1, dir: new THREE.Vector3(), up: 1, set: { hour: null, storm: null, wet: null }, rain: 0, wet: 0, base: new THREE.Vector3(), baseHue: new THREE.Vector3(1, 1, 1), gap: new THREE.Vector3(), gapHue: new THREE.Vector3(1, 1, 1), through: 1, rim: new THREE.Vector3(), white: 1 }; // (set: tests fix the hour or the weather)
-  const row = new Float32Array(SN * SN * 3), rgb = [0, 0, 0], sun = new THREE.Vector3(), true_ = new THREE.Vector3(), moon = new THREE.Vector3(), c0 = [0, 0, 0]; let at = 0, first = true, key = null, told = 0;
+  const row = new Float32Array(SN * SN * 3), rgb = [0, 0, 0], sun = new THREE.Vector3(), true_ = new THREE.Vector3(), moon = new THREE.Vector3(), c0 = [0, 0, 0]; let at = 0, first = true, key = null, told = 0, stormy = 0; // (stormy: the weather the light was last worked out for)
   const half = THREE.DataUtils.toHalfFloat, sh = Array.from({ length: 9 }, () => [0, 0, 0]);
+  // The light is worked out for one place of the sun after the other, half a degree apart. What is shown glides from each to the next
+  // in the time the sun took for the last step: at once, dusk and dawn went down in jerks of up to a twentieth of all the light there is.
+  // Numbers: S.base, the sky's nine, the two hues, the air, the rim, then exposure, white, night, storm
+  const NUM = 46, IN = NUM + SN * SN * 3, from = new Float32Array(IN), to = new Float32Array(IN), is = new Float32Array(IN); let u = 1, span = 1, since = 0, nth = 0; // u: how far from the one to the other
+  function show() {
+    for (let i = 0; i < NUM; i++) is[i] = mix(from[i], to[i], u);
+    S.base.fromArray(is, 0); for (let b = 0; b < 9; b++) SUN.sh[b].value.fromArray(is, 3 + b * 3); SUN.hueSky.value.fromArray(is, 30); S.baseHue.fromArray(is, 33); SUN.air.value.fromArray(is, 36); S.rim.fromArray(is, 39);
+    S.exposure = is[42]; S.white = is[43]; S.night = is[44]; SUN.storm.value = is[45];
+    if (u < 1 && nth++ % 3) return; // (the sky's picture every third time: that is smooth enough for a mirror)
+    for (let n = 0, i = NUM; n < SN * SN; n++) { for (let e = 0; e < 3; e++, i++) { is[i] = mix(from[i], to[i], u); skyData[n * 4 + e] = half(is[i]); } skyData[n * 4 + 3] = 15360; } skyTex.needsUpdate = true;
+  }
+  function glide(dt) { since += dt; if (u < 1 && dt > 0) { u = Math.min(1, u + dt / span); show(); } }
   // a few rows of the clear sky a call; true once it is all done
   function rows(n) {
     for (; n > 0 && at < SN; n--, at++) for (let i = 0; i < SN; i++) {
@@ -141,8 +153,9 @@ export function createSky() {
     return at >= SN;
   }
   // the whole light from the sun's place, the sky's picture and the weather
-  function settle() {
-    const w = S.storm, T = through(0.2, Math.max(0.02, true_.y), [0, 0, 0]), low = smooth(-0.02, 0.2, true_.y), dark = 1 - smooth(-0.13, 0.1, true_.y); S.night = dark;
+  function settle(now) { // now: shown at once
+    from.set(is); u = now ? 1 : 0; span = clamp(since, 0.1, 2.5); since = 0;
+    const w = S.storm, T = through(0.2, Math.max(0.02, true_.y), [0, 0, 0]), low = smooth(-0.02, 0.2, true_.y), dark = 1 - smooth(-0.13, 0.1, true_.y);
     // the sun through the air; behind storm clouds hardly any of it is left
     const K = 1.12, direct = low * mix(1, 0.05, smooth(0.25, 0.95, w)); for (let q = 0; q < 3; q++) c0[q] = mix(lum(T), T[q], 0.8) * K * direct;
     if (true_.y < DUSK) { const m = 0.12 * smooth(0.02, 0.22, moonAt(S.hour, 0, moon).y) * mix(1, 0.12, smooth(0.25, 0.95, w)); for (let q = 0; q < 3; q++) c0[q] = m * MOON[q]; } // (the sun is down: the moon)
@@ -161,25 +174,29 @@ export function createSky() {
     const flat = [0, 1, 2].map(e => c0[e] * y0 + skyUp(e)), soil = [0.16, 0.17, 0.09];
     for (let e = 0; e < 3; e++) { const g = flat[e] * soil[e]; sh[0][e] += g * 0.282095 * 6.283185; sh[1][e] -= g * 0.488603 * Math.PI; }
     // the eye: most of the way to the same brightness at any hour, a little darker in a storm and late in the day
-    const white = lum(flat), want = mix(0.92 * Math.pow(white / 1.0, 0.3), 0.46, dark) * mix(1, 0.8, w); S.exposure = want / white; S.white = want; const X = S.exposure;
-    S.base.set(c0[0] * X, c0[1] * X, c0[2] * X);
+    const white = lum(flat), want = mix(0.92 * Math.pow(white / 1.0, 0.3), 0.46, dark) * mix(1, 0.8, w), X = want / white; let i = 0; const put = (a, b, c) => { to[i++] = a; to[i++] = b; to[i++] = c; };
+    put(c0[0] * X, c0[1] * X, c0[2] * X);
     // (the usual constants fold the cosine lobe into the coefficients: light = sum of sh[i] x a polynomial of the normal; / pi)
     const F = [0.282095 * Math.PI, 0.488603 * 2.094395, 0.488603 * 2.094395, 0.488603 * 2.094395, 1.092548 * 0.785398, 1.092548 * 0.785398, 0.315392 * 0.785398, 1.092548 * 0.785398, 0.546274 * 0.785398];
-    for (let b = 0; b < 9; b++) SUN.sh[b].value.set(sh[b][0], sh[b][1], sh[b][2]).multiplyScalar(F[b] / Math.PI * X);
-    const sky = [0, 1, 2].map(e => skyUp(e) * X), ls = Math.max(1e-4, lum(sky)), l0 = Math.max(1e-4, lum(c0)); SUN.hueSky.value.set(sky[0] / ls, sky[1] / ls, sky[2] / ls); S.baseHue.set(c0[0] / l0, c0[1] / l0, c0[2] / l0);
-    SUN.air.value.set(sh[0][0], sh[0][1], sh[0][2]).multiplyScalar(0.282095 * X); // (the average of all round)
-    let edge = 0; S.rim.set(0, 0, 0); for (let j = 0; j < SN; j++) for (let i = 0; i < SN; i++) { const u = (i + 0.5) / SN * 2 - 1, v = (j + 0.5) / SN * 2 - 1, q = u * u + v * v, n = (j * SN + i) * 4; if (q > 0.72 && q < 1) { S.rim.x += skyF[n] * X; S.rim.y += skyF[n + 1] * X; S.rim.z += skyF[n + 2] * X; edge++; } } S.rim.multiplyScalar(1 / edge); // (the sky's glow low down, all round)
-    for (let n = 0; n < SN * SN; n++) { for (let e = 0; e < 3; e++) skyData[n * 4 + e] = half(Math.min(60, skyF[n * 4 + e] * X)); skyData[n * 4 + 3] = 15360; } skyTex.needsUpdate = true;
-    SUN.storm.value = w;
+    for (let b = 0; b < 9; b++) { const f = F[b] / Math.PI * X; put(sh[b][0] * f, sh[b][1] * f, sh[b][2] * f); }
+    const sky = [0, 1, 2].map(e => skyUp(e) * X), ls = Math.max(1e-4, lum(sky)), l0 = Math.max(1e-4, lum(c0)); put(sky[0] / ls, sky[1] / ls, sky[2] / ls); put(c0[0] / l0, c0[1] / l0, c0[2] / l0);
+    const A = 0.282095 * X; put(sh[0][0] * A, sh[0][1] * A, sh[0][2] * A); // (the average of all round)
+    let edge = 0; const R = [0, 0, 0]; for (let j = 0; j < SN; j++) for (let i = 0; i < SN; i++) { const u = (i + 0.5) / SN * 2 - 1, v = (j + 0.5) / SN * 2 - 1, q = u * u + v * v, n = (j * SN + i) * 4; if (q > 0.72 && q < 1) { for (let e = 0; e < 3; e++) R[e] += skyF[n + e]; edge++; } } put(R[0] * X / edge, R[1] * X / edge, R[2] * X / edge); // (the sky's glow low down, all round)
+    to[i++] = X; to[i++] = want; to[i++] = dark; to[i++] = stormy = w;
+    for (let n = 0; n < SN * SN; n++) for (let e = 0; e < 3; e++) to[i++] = Math.min(60, skyF[n * 4 + e] * X);
+    show();
   }
   // What falls through a gap in the clouds (they open over a fight: front.js). In fair weather that is the sun as it is. Behind a storm
   // hardly any sunlight is left: the low sun, or the moon, still finds the gap. A light at 9 degrees lights no ground at all (the whole
   // field lay flat and grey), so it stands higher than the true one early and late. `through`: how much of it the closed clouds let by,
-  // so the land round the gap is as dark as it was
-  function openUp(dark) { // dark: 0 day .. 1 night
-    const w = smooth(0.12, 0.7, S.storm), have = lum([S.base.x, S.base.y, S.base.z]), much = Math.max(have, 0.78 * w * (1 - 0.35 * dark), 0.42 * dark), own = much > 0 ? have / much : 1;
+  // so the land round the gap is as dark as it was. As the sun goes under, the moon comes up on the other side: for a moment nothing
+  // falls through, or every shadow in a fight would jump across from one picture to the next
+  function openUp(dark, gone) { // dark: 0 day .. 1 night; gone: how far the true sun is from where the moon takes over
+    const hand = smooth(0, 0.07, gone), w = smooth(0.12, 0.7, S.storm), have = lum([S.base.x, S.base.y, S.base.z]) * smooth(0, 0.03, gone), much = Math.max(have, hand * 0.78 * w * (1 - 0.35 * dark), hand * 0.42 * dark), own = much > 1e-4 ? have / much : 0;
     const h = [0, 1, 2].map(e => mix(mix([1.16, 0.97, 0.72][e], MOON[e], dark), S.baseHue.getComponent(e), own)), l = lum(h); S.gapHue.set(h[0] / l, h[1] / l, h[2] / l); S.gap.copy(S.gapHue).multiplyScalar(much); S.through = own;
-    const low = Math.sin(mix(24, 33, Math.max(w, dark)) * Math.PI / 180), flat = Math.hypot(S.dir.x, S.dir.z) || 1; if (S.dir.y < low) { const c = Math.sqrt(1 - low * low) / flat; S.dir.set(S.dir.x * c, low, S.dir.z * c); }
+  }
+  function lift(dark) {
+    const low = Math.sin(mix(24, 33, Math.max(smooth(0.12, 0.7, S.storm), dark)) * Math.PI / 180), flat = Math.hypot(S.dir.x, S.dir.z) || 1; if (S.dir.y < low) { const c = Math.sqrt(1 - low * low) / flat; S.dir.set(S.dir.x * c, low, S.dir.z * c); }
   }
   const skyF = new Float32Array(SN * SN * 4);
   // t: the battle's clock (seconds), dt: how much of it this frame brings, turn: which side looks on, seed: the match's own weather
@@ -191,14 +208,16 @@ export function createSky() {
     sunAt(S.hour, turn, sun); S.dir.copy(sun);
     if (sun.y < DUSK) moonAt(S.hour, turn, S.dir); S.up = S.dir.y; // (neither gives any light as the one takes over from the other)
     if (S.dir.y < Math.sin(LOW)) { const h = Math.hypot(S.dir.x, S.dir.z) || 1, c = Math.cos(LOW); S.dir.set(S.dir.x / h * c, Math.sin(LOW), S.dir.z / h * c); }
-    openUp(1 - smooth(-0.04, 0.12, sun.y)); SUN.dir.value.copy(S.dir);
+    const dark = 1 - smooth(-0.04, 0.12, sun.y); lift(dark); SUN.dir.value.copy(S.dir);
     // the clouds: fair weather's drift with the wind; before a front they close up
-    const C = SUN.cloud.value; C.x += dt * 15; C.y -= dt * 7.5; C.w = mix(0.27, 1, smooth(0.05, 0.75, S.storm)); SUN.dim.value = mix(0.42, 0.75, smooth(0.4, 1, S.storm)) * S.through;
+    const C = SUN.cloud.value; C.x += dt * 15; C.y -= dt * 7.5; C.w = mix(0.27, 1, smooth(0.05, 0.75, S.storm));
     // the sky is worked out again whenever the sun has gone half a degree or the weather has changed: over a dozen frames, or at once
-    const k = [Math.round(S.hour * 30), turn], jump = first || !key || Math.abs(k[0] - key[0]) > 6 || k[1] !== key[1];
-    if (jump || (at >= SN && k[0] !== key[0])) { at = 0; key = k; true_.copy(sun); if (jump) { rows(SN); settle(); first = false; } }
+    const k = [Math.round(S.hour * 30), turn], off = key ? Math.abs(k[0] - key[0]) : 0, jump = first || Math.min(off, 720 - off) > 9 || k[1] !== key[1] || Math.abs(S.storm - stormy) > 0.15;
+    glide(dt);
+    if (jump || (at >= SN && k[0] !== key[0])) { at = 0; key = k; true_.copy(sun); if (jump) { rows(SN); settle(true); first = false; } }
     else if (at < SN) { if (rows(3)) settle(); }
-    else if (Math.abs(S.storm - SUN.storm.value) > 0.012) settle();
+    else if (Math.abs(S.storm - stormy) > 0.012) settle();
+    openUp(dark, Math.abs(sun.y - DUSK)); SUN.dim.value = mix(0.42, 0.75, smooth(0.4, 1, S.storm)) * S.through;
   };
   return S;
 }
