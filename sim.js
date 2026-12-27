@@ -2071,7 +2071,7 @@ function modsFor(P, cls, arty, champ, melee) {
 const isArty = d => !!(d.weapons[0] && d.weapons[0].minRange);
 const isMelee = d => d.weapons.length > 0 && d.weapons.every(w => w.melee); // fights only hand to hand
 // Race traits that work like doctrines: Humanity and Dwarf income; Dwarf building speed, upgrade discount, defense reach and
-// health; Elf defense fire rate. Elf Material buildings (Living groves) grow from 85% to 125%
+// health; Elf defense fire rate. Elf Material buildings (Living groves) grow from 85% to 120%
 // of their income over 5 minutes from the moment they are finished (recalc runs every 5 s for Elves to keep up).
 const RACE_MODS = ['income', 'build', 'upCost', 'defRange', 'defHp', 'defRof'];
 function groveK(s, b, g) { return g.from + (g.to - g.from) * Math.min(1, Math.max(0, s.t - (b.doneT || 0)) / g.secs); }
@@ -2554,7 +2554,7 @@ const wt = (n, text, fx) => ({ n, text, fx });
 const WG_ALL = ['foot', 'mob', 'guns', 'air', 'ship', 'sup'];
 const DOCTRINES = {
   foot: { name: 'Infantry doctrine', tag: 'Soldiers', col: '#8fb35a', g: ['foot'], theme: 'Wars are won by the soldier who holds the ground, or takes it.',
-    core: wt('Close ranks', 'Soldiers are trained {20}% faster. With two others near them they deal +{20}% damage and take {20}% less', [{ g: ['foot'], rate: 0.2, massDmg: 0.2, massDr: 0.2 }]),
+    core: wt('Close ranks', 'Soldiers are trained {20}% faster. With two others near them they deal +{20}% damage and take {28}% less', [{ g: ['foot'], rate: 0.2, massDmg: 0.2, massDr: 0.28 }]),
     paths: [
       { n: 'Hold the line', t: [
         wt('Stand fast', 'Soldiers who have held their ground for 2 seconds take {24}% less damage', [{ g: ['foot'], digDr: 0.24 }]),
@@ -2573,7 +2573,7 @@ const DOCTRINES = {
         wt('Saints of the regiment', 'New soldiers start two more kills ahead, and every kill is worth {5}% more damage', [{ g: ['foot'], vet0: 2, vet: 0.05 }])] }
     ] },
   mob: { name: 'Mobile doctrine', tag: 'Riders and tanks', col: '#d08a3c', g: ['mob'], theme: 'Horse, wheel and track: hit one place hard, then be somewhere else.',
-    core: wt('Momentum', 'Riders, vehicles and tanks move {8}% faster, deal +{7}% damage, and +{30}% more in the first 3 seconds of a fight', [{ g: ['mob'], speed: 0.08, dmg: 0.07, first: 0.3 }]),
+    core: wt('Momentum', 'Riders, vehicles and tanks move {8}% faster, deal +{10}% damage, and +{30}% more in the first 3 seconds of a fight', [{ g: ['mob'], speed: 0.08, dmg: 0.1, first: 0.3 }]),
     paths: [
       { n: 'Spearhead', t: [
         wt('Wedge formation', 'With two others beside them they deal +{18}% damage', [{ g: ['mob'], massDmg: 0.18 }]),
@@ -2663,7 +2663,7 @@ const DOCTRINES = {
         wt('The gates open', 'Units near your works, and after, deal +{16}% damage and fire {12}% faster', [{ g: WG_ALL, nearDmg: 0.16, nearRof: 0.12 }])] }
     ] },
   lead: { name: 'Command doctrine', tag: 'Heroes', col: '#b98ad0', g: ['hero'], theme: 'One voice, one banner: armies follow the one in front.',
-    core: wt('Lead from the front', 'Commanders and champions cost {25}% less and train {30}% faster. Units within 190 of one deal +{16}% damage', [{ heroCost: 0.25, heroRate: 0.3, lead: 0.16 }]),
+    core: wt('Lead from the front', 'Commanders and champions cost {25}% less and train {30}% faster. Units within 190 of one deal +{13}% damage', [{ heroCost: 0.25, heroRate: 0.3, lead: 0.13 }]),
     paths: [
       { n: 'Banner and voice', t: [
         wt('Eyes on the banner', 'Units near your commander or champion take {12}% less damage', [{ leadDr: 0.12 }]),
@@ -2682,7 +2682,7 @@ const DOCTRINES = {
         wt('Household of the host', '3 levels more, and one more healer and banner bearer per building', [{ ret: 3, keep: 1 }])] }
     ] },
   arms: { name: 'Combined arms doctrine', tag: 'Every kind', col: '#5fb8a0', g: [], theme: 'Soldiers, riders and tanks, guns, wings and healers: each covers what the others cannot.',
-    core: wt('All arms', 'For every kind you field (soldiers, riders and tanks, artillery, aircraft, support, ships; five at most) all units deal +{2.5}% damage and take {2.5}% less', [{ kindDmg: 0.025, kindDr: 0.025 }]),
+    core: wt('All arms', 'For every kind you field (soldiers, riders and tanks, artillery, aircraft, support, ships; five at most) all units deal +{3}% damage and take {3}% less', [{ kindDmg: 0.03, kindDr: 0.03 }]),
     paths: [
       { n: 'Crossfire', t: [
         wt('Called shots', 'A foe hit by two kinds of unit within 3 seconds takes +{12}% damage', [{ cross: 0.12 }]),

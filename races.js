@@ -17,14 +17,14 @@
      Orcs      Thick hide: soldiers, riders and living beasts +30% health. Second wind: 2% health per second, all the
                time, in a fight too. Blood price: melee blows heal the striker by 10% of the damage. Bloodrush: Orc
                melee runs 40% faster over the last 100 before it strikes. Armor never above
-               Humanity's. Defenses and walls 10% cheaper. Units 5-17% dearer, more where nonstop
+               Humanity's. Scrap hoards: +5% income. Defenses and walls 10% cheaper. Units 5-17% dearer, more where nonstop
                healing tipped the fights (WIND_COST, Cleaver brute, Scattergunner, Ironmaw), and trained slower to match
                (fairCycle).
      Elves     Slight (15% less health), Swift (12% faster), Quick hands (15% faster attacks), Light-footed (10% of aimed
                shots miss elf soldiers and riders; blasts, splash, spells and blows always land), Long bows. Living
-               groves: Material buildings start at 85% and grow to 125% over 5 minutes. Defenses fire 15% faster.
+               groves: Material buildings start at 85% and grow to 120% over 5 minutes. Defenses fire 15% faster.
      Dwarves   Short legs (ground units 15% slower), Stout (8% less damage taken), Gunwrights (artillery and defenses reach
-               15% further), Deep mines (+5% income, 1 more Material building), Master builders (build 30% faster,
+               10% further), Deep mines (+5% income, 1 more Material building), Master builders (build 30% faster,
                upgrades 10% cheaper), defenses and walls +15% health, the Trade hall. Units 10-20% dearer,
                and trained slower to match (fairCycle).
    From World War on every melee unit of every race sprints the last 120 before contact at 1.6x speed.
@@ -60,17 +60,17 @@ const RACES = {
   human: { name: 'Humanity', adj: 'Human', income: 0.1, perkK: 0.8, docK: 0.85, musterK: 1.15, home: { dmg: 0.25 },
     eras: ['', 'Medieval', 'Gunpowder', 'World War', 'Modern', 'Techgothic'], hq: null,
     traits: ['Steady taxes: +10% income', 'Adaptable: perks 20% cheaper, doctrines 15% cheaper', 'Levy: HQ recruits cost 15% over the spawner price instead of 30%', 'Fighting for their home: +25% damage near their own base'] },
-  orc: { name: 'Orcs', adj: 'Orc', defCost: 0.9, musterK: 1.3, home: { hp: 0.25 },
+  orc: { name: 'Orcs', adj: 'Orc', income: 0.05, defCost: 0.9, musterK: 1.3, home: { hp: 0.25 },
     eras: ['', 'Warband', 'Blackpowder horde', 'Furnace', 'Steelhide', 'Bloodforge'], hq: ['', 'War camp', 'Powder camp', 'Furnace camp', 'Steelhide hold', 'Bloodforge throne'],
     traits: ['Thick hide: soldiers, riders and beasts +30% health', 'Second wind: heal 2% per second, even in a fight', 'Blood price: melee blows heal 10% of the damage',
-      'Bloodrush: melee runs 40% faster over the last stretch', 'Defenses and walls: 10% cheaper', 'Fighting for their home: +25% health near their own base'] },
-  elf: { name: 'Elves', adj: 'Elf', defRof: 0.15, musterK: 1.3, grove: { from: 0.85, to: 1.25, secs: 300 }, home: { rof: 0.25 },
+      'Bloodrush: melee runs 40% faster over the last stretch', 'Scrap hoards: +5% income', 'Defenses and walls: 10% cheaper', 'Fighting for their home: +25% health near their own base'] },
+  elf: { name: 'Elves', adj: 'Elf', defRof: 0.15, musterK: 1.3, grove: { from: 0.85, to: 1.2, secs: 300 }, home: { rof: 0.25 },
     eras: ['', 'Greenwood', 'Moonsilver', 'Aether', 'Lumen', 'Starweave'], hq: ['', 'Heart-tree', 'Moon-tree', 'Aether-tree', 'Lumen-tree', 'Star-tree'],
     traits: ['Swift: 12% faster', 'Quick hands: 15% faster attacks', 'Light-footed: 10% of aimed shots miss soldiers and riders', 'Slight: 15% less health',
-      'Living groves: Material buildings grow from 85% to 125% over 5 minutes', 'Defenses fire 15% faster', 'Fighting for their home: +25% attack speed near their own base'] },
-  dwarf: { name: 'Dwarves', adj: 'Dwarf', income: 0.05, incomeCap: 1, build: 0.3, upCost: 0.1, defRange: 0.15, defHp: 0.15, musterK: 1.3, home: { armor: 0.5 },
+      'Living groves: Material buildings grow from 85% to 120% over 5 minutes', 'Defenses fire 15% faster', 'Fighting for their home: +25% attack speed near their own base'] },
+  dwarf: { name: 'Dwarves', adj: 'Dwarf', income: 0.05, incomeCap: 1, build: 0.3, upCost: 0.1, defRange: 0.1, defHp: 0.15, musterK: 1.3, home: { armor: 0.5 },
     eras: ['', 'Stonehold', 'Blackpowder hold', 'Steam', 'Deepcore', 'Coreforge'], hq: ['', 'Hold gate', 'Powder gate', 'Steam gate', 'Deepcore gate', 'Coreforge gate'],
-    traits: ['Deep mines: +5% income, 1 more Material building', 'Master builders: build 30% faster, upgrades 10% cheaper', 'Gunwrights: artillery and defenses reach 15% further',
+    traits: ['Deep mines: +5% income, 1 more Material building', 'Master builders: build 30% faster, upgrades 10% cheaper', 'Gunwrights: artillery and defenses reach 10% further',
       'Stout: units take 8% less damage', 'Short legs: ground units 15% slower', 'Defenses and walls +15% health', 'Trade hall: caravans pay Material every second', 'Fighting for their home: +50% armor near their own base (20% less damage)'] }
 };
 const RACE_KEYS = ['human', 'orc', 'elf', 'dwarf'];
@@ -839,7 +839,7 @@ function derive(U, key, spec) {
   } else if (d.race === 'dwarf') {
     if (!d.fly) d.speed *= 0.85;
     d.stout = 0.92;
-    for (const w of d.weapons) if (w.minRange) w.range *= 1.15;
+    for (const w of d.weapons) if (w.minRange) w.range *= 1.1; // Gunwrights, as RACES.dwarf.defRange for the defenses
   }
   d.hp = Math.round(d.hp);
   return d;
