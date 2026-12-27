@@ -654,14 +654,6 @@ function draw3d() {
   actBars(k); // what each of your buildings works towards, under its health bar (GEP 2026-12-21)
   for (const o of g.units) if (o.alive && seeable(o) && (o.hp < o.maxHp || o.sh < o.shMax || o === sel)) bar(o, o.def.size ? 44 : o.cls === 'arm' || o.cls === 'veh' ? 26 : 16);
   kitMarks(k); // loadout diamonds beside the health bars
-  // your buildings of an older Age (GEP 2026-12-17: they stay in their Age until you upgrade them): a small tag over each one
-  const myAge = g.players[MEP] ? g.players[MEP].age : 1;
-  ctx.font = `800 ${Math.round(8 * k + 2)}px Inter,sans-serif`; ctx.textAlign = 'center';
-  for (const o of g.buildings) if (o.alive && mine(o) && !o.hq && o.cons == null && !o.up && o.age < myAge && o.def.next && seeable(o)) { // (one under way shows its work bar instead)
-    const p = View3D.toScreen(o.x, o.y, barH(o)); if (p.behind) continue;
-    const t = '▲ AGE ' + o.age, y = p.y - 6 - starH(o, k);
-    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(t, p.x, y); ctx.lineJoin = 'miter'; ctx.fillStyle = '#ffb04a'; ctx.fillText(t, p.x, y); needTag(o, t, p.x, y);
-  }
   if (!covered) needMarks(k); // "!" over my buildings that have something for me
   if (lines || sel) for (const u of g.units.concat(g.buildings)) {
     if (!u.alive || !u.ws || (!lines && u !== sel) || !seeable(u)) continue;
@@ -741,9 +733,9 @@ function actBars(k) {
 }
 // A small "!" over each of my buildings with something to choose or buy that I can pay for now (GEP 2026-12-24: "a small ! over it
 // to draw the attention"): Guide.needs says which (the HQ and support buildings), and the guide lists the same ones. It stands
-// centred over the health bar and rank, or at the end of the Age tag or work label where there is one (over it, it would reach
+// centred over the health bar and rank, or at the end of the work label where there is one (over it, it would reach
 // into the building behind). It hops once when it comes up and is still from then on. A click on it opens the building.
-const NEED = { g: null, t: -1e9, list: [], since: new Map(), tag: new Map(), at: [] }; // tag: where this frame's Age tags and work labels end
+const NEED = { g: null, t: -1e9, list: [], since: new Map(), tag: new Map(), at: [] }; // tag: where this frame's work labels end
 const needTag = (o, t, x, y) => { if (NEED.since.has(o.id)) NEED.tag.set(o.id, { x: x + ctx.measureText(t).width / 2, y }); }; // (its font is set)
 function needList() { // worked out a few times a second, not every frame
   const now = performance.now();
