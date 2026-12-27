@@ -2274,8 +2274,9 @@ function clearOfPanel(x, y) {
   const P = $('selpanel'); if (P.hidden || aim || aimBack || place || !g || g.mode !== 'match') return;
   const r = P.getBoundingClientRect(), c = cv.getBoundingClientRect(), m = 24;
   if (x > r.right + m || x < r.left - m || y < r.top - m || y > r.bottom + m) return;
-  const k = CW / c.width, sx = (x - c.left) * k, sy = (y - c.top) * k, to = (Math.min(c.right - 60, r.right + 110) - c.left) * k;
-  const start = to > sx && View3D.dragStart(sx, sy); if (!start) return;
+  const k = CW / c.width, sx = (x - c.left) * k, sy = (y - c.top) * k, far = r.left + r.right > c.left + c.right; // far: the player has moved the panel to the right half, so the way out is to the left
+  const to = ((far ? Math.max(c.left + 60, r.left - 110) : Math.min(c.right - 60, r.right + 110)) - c.left) * k;
+  const start = (far ? to < sx : to > sx) && View3D.dragStart(sx, sy); if (!start) return;
   const t0 = performance.now(), step = now => {
     const f = Math.min(1, (now - t0) / 380), ez = 1 - (1 - f) ** 3;
     View3D.dragTo(start, sx + (to - sx) * ez, sy); glide = f < 1 ? requestAnimationFrame(step) : 0;
@@ -2284,6 +2285,64 @@ function clearOfPanel(x, y) {
 }
 // The panel sits just above the build bar, however tall the bar is (it used to overlap the bar's tabs by a few pixels).
 if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', $('buildbar').offsetHeight + 'px')).observe($('buildbar'));
+
+// ---------- panels the player can move (GEP 2026-12-27: "Allow players to move panels around") ----------
+// Drag a panel by its header (the minimap by the grip in its corner) and it stays there, in later matches too (on this device).
+// A press that does not move is still a click on the header, so folding works as before. A moved panel leaves the automatic
+// layout: the others close up as if it were not there and it keeps the player's spot, held inside the window and under the top
+// bar however it grows or the window shrinks. A double-click on the header, or Reset panels in the Menu, puts it back.
+const MV_IDS = ['selpanel', 'guide', 'supups', 'ageups', 'testroom', 'timers', 'foes', 'minimap'], MV_SEL = MV_IDS.map(i => '#' + i).join(), MV_SCROLL = ['selpanel', 'guide', 'supups', 'ageups']; // MV_SCROLL: they scroll when the window is too low
+const MV_TIP = 'Drag to move this panel', MV_BACK = MV_TIP + ' · double-click puts it back';
+let MV = {}; // id -> { x, r, y }: x from the window's left edge, or from its right one (r), whichever was nearer; y from the top
+try { const o = JSON.parse(localStorage.getItem('lf.panels') || '{}'); for (const id of MV_IDS) { const p = o && o[id]; if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) MV[id] = { x: p.x, r: !!p.r, y: p.y }; } } catch (e) { MV = {}; /* storage blocked or spoilt: where they always were */ }
+const mvOut = id => !!MV[id];
+const mvBox = id => { const el = $(id); if (!el || el.hidden || mvOut(id)) return null; const r = el.getBoundingClientRect(); return r.width ? r : null; }; // a panel that is up and in its automatic place
+function mvPlace(id) { // a moved panel to its spot; false: it is not a moved one
+  const p = MV[id], el = $(id); if (!p || !el) return false;
+  el.classList.add('moved'); if (el.hidden) return true;
+  const top = topBottom(), vw = document.documentElement.clientWidth, s = el.style;
+  if (MV_SCROLL.includes(id)) s.maxHeight = Math.max(80, innerHeight - top - 8) + 'px';
+  const w = el.offsetWidth, h = el.offsetHeight, x = Math.max(4, Math.min(vw - w - 4, p.r ? vw - p.x - w : p.x)), y = Math.max(top, Math.min(innerHeight - h - 4, p.y));
+  s.left = Math.round(x) + 'px'; s.top = Math.round(y) + 'px'; s.right = s.bottom = 'auto';
+  return true;
+}
+function mvAll() { for (const id of MV_IDS) mvPlace(id); gdPlace(); suPlace(true); auPlace(true); if (!eaBox.hidden) eaPlace(); }
+function mvSave() {
+  try { if (Object.keys(MV).length) localStorage.setItem('lf.panels', JSON.stringify(MV)); else localStorage.removeItem('lf.panels'); } catch (e) { /* storage blocked: for this visit */ }
+  mvLabel();
+}
+function mvLabel() { document.querySelectorAll('[data-panels]').forEach(b => { b.hidden = !Object.keys(MV).length; }); }
+function mvReset(ids) {
+  for (const id of ids) { if (!mvOut(id)) continue; delete MV[id]; const el = $(id); el.classList.remove('moved'); for (const k of ['left', 'top', 'right', 'bottom', 'maxHeight', 'zIndex']) el.style[k] = ''; }
+  mvSave(); mvAll();
+}
+const mvGrip = e => { const h = e.target.closest && !e.target.closest('button') && e.target.closest('.hp-head,.gd-head,.mh,.mm-grip'), el = h && h.closest(MV_SEL); return el ? { h, el } : null; };
+let mvD = null; // the panel under the pointer's press; on: it is being moved
+document.addEventListener('pointerdown', e => {
+  const q = e.button === 0 && e.isPrimary && !mvD && mvGrip(e); if (!q) return;
+  const r = q.el.getBoundingClientRect(); mvD = { el: q.el, id: q.el.id, p: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, on: false };
+});
+window.addEventListener('pointermove', e => {
+  const d = mvD; if (!d || e.pointerId !== d.p) return;
+  if (!(e.buttons & 1)) { mvEnd(e); return; } // (let go where the page could not see it)
+  if (!d.on) {
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
+    d.on = true; d.el.classList.add('mv-on'); try { d.el.setPointerCapture(d.p); } catch (er) { /* fine: the window hears it too */ }
+    for (const id of MV_IDS) if ($(id)) $(id).style.zIndex = id === d.id ? 6 : ''; // the one moved last lies on top
+  }
+  const vw = document.documentElement.clientWidth, w = d.el.offsetWidth, x = Math.max(4, Math.min(vw - w - 4, e.clientX - d.dx)), right = x + w / 2 > vw / 2;
+  MV[d.id] = { x: Math.round(right ? vw - x - w : x), r: right, y: Math.round(Math.max(topBottom(), Math.min(innerHeight - d.el.offsetHeight - 4, e.clientY - d.dy))) };
+  mvPlace(d.id);
+});
+function mvEnd(e) {
+  const d = mvD; if (!d || e.pointerId !== d.p) return; mvD = null; if (!d.on) return;
+  d.el.classList.remove('mv-on'); mvSave(); mvAll();
+  const eat = v => { v.stopPropagation(); v.preventDefault(); }; window.addEventListener('click', eat, true); setTimeout(() => window.removeEventListener('click', eat, true), 0); // the click that ends a drag folds nothing
+}
+window.addEventListener('pointerup', mvEnd); window.addEventListener('pointercancel', mvEnd);
+document.addEventListener('dblclick', e => { const q = mvGrip(e); if (q && mvOut(q.el.id)) mvReset([q.el.id]); });
+document.addEventListener('pointerover', e => { const q = mvGrip(e); if (q) { const t = mvOut(q.el.id) ? MV_BACK : MV_TIP; if (q.h.title !== t) q.h.title = t; } });
+window.addEventListener('resize', mvAll);
 
 // ---------- new player guide (GEP 2026-12-17) ----------
 // "Guide them to build eco buildings first, but not fall off building unit buildings and etc, warn them if they have inefficient
@@ -2318,10 +2377,9 @@ function guideAct(a) { // the button for a tip's first step
 // Where it goes: under the top bar at the left (under the test room's panel, if that is up). An open building panel tall enough to
 // reach it keeps its place and the guide steps to its right, so neither ever covers the other.
 function gdPlace() {
-  const el = $('guide'); if (el.hidden) return;
-  const bar = topBottom(), tr = $('testroom'), sp = $('selpanel');
-  let top = tr && !tr.hidden ? Math.round(tr.getBoundingClientRect().bottom + 6) : bar, left = '';
-  const a = sp.hidden ? null : sp.getBoundingClientRect();
+  const el = $('guide'); if (el.hidden || mvPlace('guide')) return;
+  const bar = topBottom(), tr = mvBox('testroom'), a = mvBox('selpanel');
+  let top = tr ? Math.round(tr.bottom + 6) : bar, left = '';
   if (a && top + el.offsetHeight + 8 > a.top) { top = bar; left = Math.round(a.right + 8) + 'px'; }
   el.style.top = top + 'px'; el.style.left = left;
 }
@@ -2510,6 +2568,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.fit != null) { view = { z: FIT, x: 0, y: 0 }; clampView(); if (V3) View3D.fit(); }
   else if (b.dataset.home != null) goBase();
   else if (b.dataset.gfx != null && V3) { const st = View3D.gfx(), i = st.auto ? 0 : GFX_PICK.indexOf(st.level), nx = (Math.max(0, i) + 1) % GFX_PICK.length; if (nx === 0) View3D.gfx(st.level, true); else View3D.gfx(GFX_PICK[nx], false); gfxLabel(); }
+  else if (b.dataset.panels != null) mvReset(MV_IDS);
   else if (b.dataset.shake != null) { shaky = !shaky; try { localStorage.setItem('lf.shake', shaky ? '1' : '0'); } catch (er) { /* storage blocked: for this visit */ } shakeLabel(); }
 });
 $('pause').onclick = () => setPaused(!isPaused());
@@ -3046,10 +3105,11 @@ function eaBody(snap) {
 }
 // Where it goes: straight under the timers; if it would run into the minimap or the build bar, only its header shows.
 function eaPlace() {
-  const tm = $('timers'), top = tm && !tm.hidden ? tm.getBoundingClientRect().bottom + 6 : topBottom();
+  if (mvPlace('foes')) return innerHeight; // where the player put it
+  const tm = mvBox('timers'), top = tm ? tm.bottom + 6 : topBottom();
   eaBox.style.top = Math.round(top) + 'px';
   const left = window.innerWidth - eaBox.offsetWidth - 16; let floor = window.innerHeight - 8;
-  for (const id of ['guide', 'buildbar', 'minimap']) { const el = $(id); if (!el || el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width && r.right > left) floor = Math.min(floor, r.top - 6); }
+  for (const id of ['guide', 'buildbar', 'minimap']) { const r = mvBox(id); if (r && r.right > left) floor = Math.min(floor, r.top - 6); }
   return floor - top;
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (!eaBox.hidden) eaPlace(); }); for (const el of [$('topbar'), tmBox]) o.observe(el); } // at once when what it hangs under grows
@@ -3150,6 +3210,71 @@ trBox.addEventListener('click', e => {
 });
 setInterval(() => { if (g) trRender(); }, 250);
 
+// ---------- support choices (GEP 2026-12-27): my support buildings with something left to choose, on the left ----------
+// "Add a panel (the same way the upgrade panel works) for support buildings, it will only show the support buildings that you
+// have the option of getting new upgrades, for example "Church [Select]", when you click select it will open up the Church so you
+// can make your choice. If there are no options to make the panel is hidden."
+// One row for each building (in the build bar's order): what it has to offer (Guide.choices), the price of the first of it and
+// Select, which opens the building's own panel. Like the Age upgrades under it, a row stays when Material is short (its price
+// turns red), nothing moves under the pointer, and it folds to its header. It gives no orders, so online games stay in step.
+let suFold = false; try { suFold = localStorage.getItem('lf.supups') === '0'; } catch (e) { /* storage blocked: start open */ }
+const SU = { g: null, pl: -1, els: new Map(), over: false, press: -1e9, aside: false, placed: false }; // els: building id -> its row
+const suBox = document.createElement('div'); suBox.id = 'supups'; suBox.className = 'slate'; suBox.hidden = true; suBox.setAttribute('aria-label', 'Support choices');
+suBox.innerHTML = `<div class="hp-head" data-sufold><span>Support choices</span><b class="mono"></b><button class="x"></button></div><div class="au"></div>`;
+document.body.appendChild(suBox);
+const suList = suBox.querySelector('.au');
+function suScan() {
+  const at = b => { const d = b.def, c = catOf(d); return CAT_ORDER.indexOf(c) * 1e4 + ofCat(c, d.age).indexOf(b.key) * 10 + d.age; };
+  return window.Guide ? Guide.choices(S, g, MEP).map(r => ({ ...r, at: at(r.b) })).sort((x, y) => x.at - y.at || x.b.id - y.b.id) : [];
+}
+function suRow(b) {
+  const el = document.createElement('div'); el.className = 'ar'; el.dataset.id = b.id;
+  el.innerHTML = `<i></i><span class="an"></span><small></small><button data-su="${b.id}"><span>Select</span><em class="mono"></em></button>`;
+  return { el, key: '', i: el.querySelector('i'), n: el.querySelector('.an'), sub: el.querySelector('small'), btn: el.querySelector('button'), c: el.querySelector('em') };
+}
+function suFill(o, r) { // no r: nothing is left to choose there (its row waits for the pointer to leave)
+  o.el.classList.toggle('none', !r); auSay(o.sub, 'textContent', r ? r.items.join(', ') : 'Nothing left to choose'); auSay(o.c, 'textContent', r ? nfmt(r.costs[0]) : '✓'); auSay(o.btn, 'disabled', !r);
+  if (!r) return;
+  const d = r.b.def, poor = myMat() < r.costs[0];
+  if (o.key !== r.b.key) { o.key = r.b.key; o.i.innerHTML = icon(iconKey(d), AGE_COL[d.age]); o.n.textContent = d.name; } // (it can move to a new Age)
+  o.c.classList.toggle('poor', poor);
+  auSay(o.btn, 'title', `Open your ${d.name} to choose: ${r.items.map((t, i) => `${t} (${nfmt(r.costs[i])})`).join(', ')}`);
+}
+function suRender() {
+  const on = g && g.mode === 'match' && started && !g.winner && !g.result && !$('topbar').hidden && $('screen').hidden && !(innerWidth < 720 && !$('selpanel').hidden); // narrow screens: the building panel first
+  if (SU.g !== g || SU.pl !== MEP) { SU.g = g; SU.pl = MEP; SU.els.clear(); suList.textContent = ''; SU.over = false; SU.press = -1e9; }
+  const rows = on ? suScan() : [], hold = on && leftHold(SU), by = new Map(rows.map(r => [r.b.id, r]));
+  if (!hold) for (const [id, o] of SU.els) if (!by.has(id)) { o.el.remove(); SU.els.delete(id); }
+  suBox.hidden = !SU.els.size && !rows.length; if (suBox.hidden) { SU.over = SU.placed = false; return; }
+  let last = null;
+  for (const r of rows) {
+    let o = SU.els.get(r.b.id); if (!o) SU.els.set(r.b.id, o = suRow(r.b));
+    if (hold) { if (!o.el.isConnected) suList.appendChild(o.el); } // a new one goes last until the pointer leaves
+    else if (last ? last.nextSibling !== o.el : suList.firstChild !== o.el) suList.insertBefore(o.el, last ? last.nextSibling : suList.firstChild);
+    last = o.el;
+  }
+  for (const [id, o] of SU.els) suFill(o, by.get(id));
+  const hd = suBox.firstChild; auSay(hd.children[1], 'textContent', String(rows.length)); auSay(hd.children[1], 'title', `${rows.length} of your support buildings ${rows.length === 1 ? 'has' : 'have'} something to choose`);
+  suPlace(); const shut = suFold || SU.aside;
+  auSay(hd.children[2], 'textContent', shut ? '+' : '−'); auSay(hd.children[2], 'ariaLabel', `${shut ? 'Show' : 'Hide'} the support choices`);
+}
+const suPlace = now => leftPlace(suBox, SU, suFold, ['testroom', 'guide'], now);
+suBox.addEventListener('pointerenter', e => { SU.over = e.pointerType !== 'touch'; });
+suBox.addEventListener('pointerleave', () => { SU.over = false; });
+suBox.addEventListener('pointerdown', () => { SU.press = performance.now(); });
+addEventListener('resize', () => { SU.over = false; SU.press = -1e9; });
+suBox.addEventListener('click', e => {
+  if (!g) return; SU.press = performance.now();
+  if (e.target.closest('[data-sufold]')) {
+    if (SU.aside) { sel = null; closeMenu(); gdPlace(); } else { suFold = !suFold; try { localStorage.setItem('lf.supups', suFold ? '0' : '1'); } catch (er) { /* ignore */ } }
+    suPlace(true); suRender(); auPlace(true); return;
+  }
+  const q = e.target.closest('[data-su]'), b = q && g.buildings.find(x => x.id === +q.dataset.su && x.alive);
+  if (b) { lastTap = { id: -1, t: 0 }; openBuilding(b); suPlace(true); auPlace(true); } // (two quick presses are not a double-click on the building)
+});
+if (window.ResizeObserver) { const o = new ResizeObserver(suPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom']) o.observe($(id)); }
+setInterval(() => { if (g) suRender(); }, 250);
+
 // ---------- Age upgrades (GEP 2026-12-23): every kind of building of mine that can move to my Age, on the left ----------
 // "Make an upgrade menu on the interface on the left of the map with all buildings eligible for age upgrade, for example:
 // building name - number of buildings available to move to the next age and then an upgrade button"; "each click on the upgrade
@@ -3171,7 +3296,7 @@ auBox.innerHTML = `<div class="hp-head" data-aufold><span></span><b class="mono"
 document.body.appendChild(auBox);
 const auList = auBox.querySelector('.au'), auSay = (el, k, v) => { if (el[k] !== v) el[k] = v; };
 function auTo(k, age) { let t = k; while (S.BUILDINGS[t].next && S.BUILDINGS[S.BUILDINGS[t].next].age <= age) t = S.BUILDINGS[t].next; return t === k ? null : t; } // what this kind becomes in that Age
-const auHold = () => AU.over || performance.now() - AU.press < AU_HOLD;
+const leftHold = M => M.over || performance.now() - M.press < AU_HOLD, auHold = () => leftHold(AU);
 function auScan() { // [{ k, to, ready: [[price, building]...] cheapest first, going: how many are moving up, left: seconds, cons, lv }], in the build bar's order
   const P = g.players[MEP], rows = new Map(), now = performance.now();
   for (const [id, o] of AU.sent) if (now - o.t > AU_SENT) AU.sent.delete(id);
@@ -3222,23 +3347,29 @@ function auRender() {
   auPlace(); const shut = auFold || AU.aside;
   auSay(hd.children[2], 'textContent', shut ? '+' : '−'); auSay(hd.children[2], 'ariaLabel', `${shut ? 'Show' : 'Hide'} the Age upgrades`);
 }
-// Where it goes: down the left side, under the guide (or the test room's panel). While an open building panel leaves too little room
-// there, its header alone waits at that panel's right (a click on it closes the panel and opens the menu again): two full panels
-// side by side would cover the base. In a window too low for a few rows it stands beside the guide.
-function auPlace(now) { // now: whatever the pointer does
-  if (auBox.hidden || (AU.placed && !AU.aside && now !== true && auHold())) return; // (the guide's tips change as Material is spent: the button under the pointer stays put)
-  AU.placed = true;
-  const box = id => { const el = $(id); if (!el || el.hidden) return null; const r = el.getBoundingClientRect(); return r.width ? r : null; };
-  const bar = topBottom(), gd = box('guide'), tr = box('testroom'), sp = box('selpanel'), bb = box('buildbar');
-  const floor = (bb ? bb.top : innerHeight) - 8, w = auBox.offsetWidth, need = auFold ? 26 : Math.min(150, 30 + AU.els.size * 38); // (its header and up to three rows)
-  const under = l => { let t = bar; for (const q of [tr, gd]) if (q && q.left < l + w && q.right > l) t = Math.max(t, q.bottom + 8); return Math.round(t); }; // below whatever of those two stands in this column
-  let left = 12, top = under(left), room = (sp ? sp.top - 8 : floor) - top, head = auFold;
-  if (sp && room < need) { left = Math.round(sp.right + 8); top = under(left); room = floor - top; head = true; }
+// Where it goes: down the left side, under the guide (or the test room's panel) and the support choices (GEP 2026-12-27), which
+// go by the same rule. While an open building panel leaves too little room there, its header alone waits at that panel's right (a
+// click on it closes the panel and opens the menu again): two full panels side by side would cover the base. In a window too low
+// for a few rows it stands beside the guide. el: the menu; M: AU or SU; ids: what it goes under; now: whatever the pointer does.
+function leftPlace(el, M, fold, ids, now) {
+  if (el.hidden) return;
+  if (mvPlace(el.id)) { M.aside = false; M.placed = true; el.style.visibility = ''; el.classList.toggle('tight', fold); return; } // where the player put it
+  if (M.placed && !M.aside && now !== true && leftHold(M)) return; // (the guide's tips change as Material is spent: the button under the pointer stays put)
+  M.placed = true;
+  const bar = topBottom(), over = ids.map(mvBox), gd = mvBox('guide'), sp = mvBox('selpanel'), bb = mvBox('buildbar');
+  const floor = (bb ? bb.top : innerHeight) - 8, w = el.offsetWidth, need = fold ? 26 : Math.min(150, 30 + M.els.size * 38); // (its header and up to three rows)
+  const under = l => { let t = bar; for (const q of over) if (q && q.left < l + w && q.right > l) t = Math.max(t, q.bottom + 8); return Math.round(t); }; // below whatever of those stands in this column
+  let left = 12, top = under(left), room = (sp ? sp.top - 8 : floor) - top, head = fold;
+  if (sp && room < need) { left = Math.round(sp.right + 8); top = under(left); room = floor - top; head = true;
+    if (gd && room < 26) { // a very low window: past the guide, clear of what stands on the right; no room there either: it waits unseen
+      left = Math.round(Math.max(sp.right, gd.right) + 8); over.push(...['timers', 'foes'].map(mvBox)); top = under(left); room = left + w > innerWidth - 4 ? 0 : floor - top;
+    } }
   else if (gd && room < need && gd.right + 8 + w < innerWidth - 230) { const l = Math.round(gd.right + 8), t = under(l); if (floor - t > room) { left = l; top = t; room = floor - t; } }
-  AU.aside = head && !auFold;
-  auBox.style.left = left === 12 ? '' : left + 'px'; auBox.style.top = top + 'px'; auBox.style.maxHeight = Math.max(26, Math.floor(room)) + 'px';
-  auBox.classList.toggle('tight', head || room < Math.min(need, 80)); // (no room for a row and a half: its header alone)
+  M.aside = head && !fold; el.style.visibility = head && sp && room < 26 ? 'hidden' : '';
+  el.style.left = left === 12 ? '' : left + 'px'; el.style.top = top + 'px'; el.style.maxHeight = Math.max(26, Math.floor(room)) + 'px';
+  el.classList.toggle('tight', head || room < Math.min(need, 80)); // (no room for a row and a half: its header alone)
 }
+const auPlace = now => leftPlace(auBox, AU, auFold, ['testroom', 'guide', 'supups'], now);
 function auUp(k) { // one more of this kind moves up
   const r = auScan().find(x => x.k === k), q = r && r.ready[0]; if (!q) return;
   if (NET()) AU.sent.set(q[1].id, { c: q[0], t: performance.now() });
@@ -3250,10 +3381,10 @@ auBox.addEventListener('pointerdown', () => { AU.press = performance.now(); });
 addEventListener('resize', () => { AU.over = false; AU.press = -1e9; }); // another window size: its place is worked out anew, whatever the pointer does
 auBox.addEventListener('click', e => {
   if (!g) return; AU.press = performance.now();
-  if (e.target.closest('[data-aufold]')) { if (AU.aside) { sel = null; closeMenu(); gdPlace(); auPlace(true); auRender(); return; } auFold = !auFold; try { localStorage.setItem('lf.ageups', auFold ? '0' : '1'); } catch (er) { /* ignore */ } auPlace(true); auRender(); return; }
+  if (e.target.closest('[data-aufold]')) { if (AU.aside) { sel = null; closeMenu(); gdPlace(); suPlace(true); auPlace(true); auRender(); return; } auFold = !auFold; try { localStorage.setItem('lf.ageups', auFold ? '0' : '1'); } catch (er) { /* ignore */ } auPlace(true); auRender(); return; }
   const b = e.target.closest('[data-au]'); if (b) { auUp(b.dataset.au); auRender(); }
 });
-if (window.ResizeObserver) { const o = new ResizeObserver(auPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom']) o.observe($(id)); } // at once when a panel opens or grows (after gdPlace: it watches them too)
+if (window.ResizeObserver) { const o = new ResizeObserver(auPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom', 'supups']) o.observe($(id)); } // at once when a panel opens or grows (after gdPlace: it watches them too)
 setInterval(() => { if (g) auRender(); }, 250);
 
 // ---------- strike alerts ----------
@@ -3324,7 +3455,7 @@ const MM_PAD = 3, MM_EDGE = MM_PAD * 2 + 2, MM_GAP = 8, MM_FIT = 1.25; // MM_EDG
 let mmOn = true; try { mmOn = localStorage.getItem('lf.minimap') !== '0'; } catch (e) { /* storage blocked: on for this visit */ }
 const mmBox = document.createElement('div'); mmBox.id = 'minimap'; mmBox.className = 'slate'; mmBox.hidden = true;
 mmBox.setAttribute('aria-label', 'Minimap'); mmBox.title = 'Minimap: click or drag to look there · N hides it';
-mmBox.innerHTML = '<canvas></canvas><div class="mm-cap" role="status"></div>';
+mmBox.innerHTML = '<canvas></canvas><i class="mm-grip"></i><div class="mm-cap" role="status"></div>';
 document.body.appendChild(mmBox);
 const mmCv = mmBox.querySelector('canvas'), mmCtx = mmCv.getContext('2d'), mmCap = mmBox.querySelector('.mm-cap');
 const MM = { w: 0, h: 0, mx: 0, mw: 0, z: 1, dpr: 1, // w, h: the picture; mx, mw: where the map starts in it and how wide it is; z: how big its marks are
@@ -3798,6 +3929,7 @@ LF.keyOf = keyOf; // which letter a key is: the sound's M key (next/audio.js)
 // A battle runs behind the title screen; New match starts a fresh one.
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;
 if (V3 && View3D.gpu().soft && $('gfxNote')) { $('gfxNote').hidden = false; $('gfxNote').textContent = "This browser is drawing the game without your graphics card, so it will run slowly. Turn on graphics acceleration in the browser's settings (Chrome and Edge: Settings > System > Use graphics acceleration when available), restart the browser and open the game again."; }
-gfxLabel(); shakeLabel();
+gfxLabel(); shakeLabel(); mvLabel();
+if (window.ResizeObserver) { const o = new ResizeObserver(q => { for (const x of q) if (x.target.id === 'topbar') { for (const id of MV_IDS) mvPlace(id); } else mvPlace(x.target.id); }); for (const id of ['topbar', ...MV_IDS]) o.observe($(id)); } // a moved panel that opens or grows stays inside the window
 requestAnimationFrame(frame);
 }

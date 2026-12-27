@@ -330,7 +330,7 @@ export async function createView(host, overlay, S, opt = {}) {
     try {
       const cr = host.getBoundingClientRect(); if (!(cr.width > 0 && cr.height > 0)) return out;
       for (const id of ids) {
-        const e = document.getElementById(id); if (!e || e.hidden) continue; // (fixed boxes: no offsetParent to test)
+        const e = document.getElementById(id); if (!e || e.hidden || e.classList.contains('moved')) continue; // (fixed boxes: no offsetParent to test; one the player has put elsewhere does not shape the view)
         const r = e.getBoundingClientRect(), l = (r.left - cr.left) / cr.width - 0.01; if (!(r.height > 0 && r.width > 0) || l < 0.5) continue;
         out.push({ l, t: (r.top - cr.top) / cr.height - 0.01, b: (r.bottom - cr.top) / cr.height + 0.01 });
       }
@@ -340,7 +340,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // the guide at the top left, at its own place even while an open building panel has pushed it aside: { r, t, b }, or null
   function panelL() {
     try {
-      const cr = host.getBoundingClientRect(), e = document.getElementById('guide'); if (!e || e.hidden || !(cr.width > 0 && cr.height > 0)) return null;
+      const cr = host.getBoundingClientRect(), e = document.getElementById('guide'); if (!e || e.hidden || e.classList.contains('moved') || !(cr.width > 0 && cr.height > 0)) return null;
       const r = e.getBoundingClientRect(); if (!(r.height > 0 && r.width > 0)) return null;
       return { r: (12 + r.width) / cr.width + 0.01, t: (r.top - cr.top) / cr.height - 0.01, b: (r.bottom - cr.top) / cr.height + 0.01 };
     } catch (e) { return null; /* no page */ }

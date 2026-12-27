@@ -104,8 +104,8 @@ button:active:not(:disabled){transform:translateY(1px) scale(.95);filter:brightn
 body.ju-end.ju-won #stage{filter:brightness(.6) saturate(1.12) contrast(1.06)}
 body.ju-end.ju-lost #stage{filter:saturate(.28) brightness(.8) contrast(1.06)}
 #over > .ju-sky{position:absolute;z-index:-3;inset:0;width:100%;height:100%}
-body.ju-end :is(#topbar,#buildbar,#selpanel,#guide,#ageups,#testroom,#timers,#foes,#minimap,#bhint,#btip,#hkTag,.alert,#banner){opacity:0!important;pointer-events:none!important;transition:opacity .5s}
-body.ju-end :is(#topbar,#buildbar,#selpanel,#guide,#ageups,#testroom,#timers,#foes,#minimap) *{pointer-events:none!important}
+body.ju-end :is(#topbar,#buildbar,#selpanel,#guide,#supups,#ageups,#testroom,#timers,#foes,#minimap,#bhint,#btip,#hkTag,.alert,#banner){opacity:0!important;pointer-events:none!important;transition:opacity .5s}
+body.ju-end :is(#topbar,#buildbar,#selpanel,#guide,#supups,#ageups,#testroom,#timers,#foes,#minimap) *{pointer-events:none!important}
 body.ju-end #cv{opacity:0}
 #over > .ju-bar{position:absolute;z-index:-1;left:0;right:0;height:7vh;background:#040605}
 @media (max-height:560px){#over .ov-head{margin-top:9vh}#over .title{font-size:min(12vw,17vh)}#over > .slate{padding:8px 14px;gap:8px}}

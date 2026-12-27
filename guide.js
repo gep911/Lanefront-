@@ -268,6 +268,29 @@ function tips(S, g, pl, k, mem) {
   return out.filter(x => !(sn[x.id] > t)).sort((a, b) => b.pri - a.pri);
 }
 
+// Everything a finished support building of mine still has to give, whether I can pay for it now or not: [{ k, text, cost }].
+function offers(S, g, pl, b) {
+  const d = b.def, out = [], add = (k, text, cost) => { if (cost != null) out.push({ k, text, cost }); }, aging = b.up && b.up.k === 'age'; // (moving to a new Age: its doctrines wait until it is there)
+  const n = d.family && !aging ? S.docRoom(g, b) : 0; if (n) add('doc', `${n} ${plural(n, 'doctrine')}`, S.specCost(b));
+  const f = d.faith && S.faithOffer(g, pl), w = d.war && S.warOffer(g, pl, b);
+  if (f) add('faith', f.kind === 'pick' ? 'choose a religion' : `choose an Age ${f.age} tenet`, f.cost);
+  if (w) add('war', w.kind === 'pick' ? 'choose a war doctrine' : `choose an Age ${w.age} tactic`, w.cost);
+  const to = S.refitKey(g, b); if (to) add('age', `Age ${S.BUILDINGS[to].age} upgrade`, S.refitCost(g, b));
+  add('level', `level ${b.level + 1}`, S.upgradeCost(b));
+  return out;
+}
+// The support buildings with something left to choose (GEP 2026-12-27: a panel that "will only show the support buildings that you
+// have the option of getting new upgrades"): doctrines, a religion or tenet, a war doctrine or tactic, the next level. The move
+// to my Age is left to the Upgrade to Age N menu. Returns [{ b, items: [text...], costs: [the price of each] }], the choices before the level.
+function choices(S, g, pl) {
+  const out = []; if (!g.players[pl] || g.mode !== 'match') return out;
+  for (const b of g.buildings) {
+    if (!b.alive || b.hq || b.cons != null || b.def.cat !== 'support' || (b.pl != null ? b.pl : b.side) !== pl) continue;
+    const l = offers(S, g, pl, b).filter(x => x.k !== 'age'); if (l.length) out.push({ b, items: l.map(x => x.text), costs: l.map(x => x.cost) });
+  }
+  return out;
+}
+
 // What my buildings offer me right now (GEP 2026-12-24: "buildings who have available options for the player, for example support
 // buildings or the HQ, will have a small ! over it to draw the attention, the guide will also tell them what buildings need
 // attention"). One entry per building of mine with a choice I can pay for: my HQ (an Age-up, perks, upgrades for a hero I have),
@@ -287,20 +310,13 @@ function needs(S, g, pl) {
       if (n) items.push(`${n} ${plural(n, 'perk')}`);
       if (S.HERO_UP_KEYS.some(k => { const h = S.HERO_UPS[k].hero; return (S.heroOf(g, pl, h) || S.heroTraining(g, pl, h)) && !S.canHeroUp(g, pl, k); })) items.push('hero upgrades');
     } else if (b.def.cat === 'support') {
-      const d = b.def, aging = b.up && b.up.k === 'age'; // (moving to a new Age: its doctrines wait until it is there)
-      if (d.family && !aging && can(S.specCost(b))) { const n = S.docRoom(g, b); if (n) items.push(`${n} ${plural(n, 'doctrine')}`); }
-      const f = d.faith && S.faithOffer(g, pl), w = d.war && S.warOffer(g, pl, b);
-      if (f && can(f.cost)) items.push(f.kind === 'pick' ? 'choose a religion' : `choose an Age ${f.age} tenet`);
-      if (w && can(w.cost)) items.push(w.kind === 'pick' ? 'choose a war doctrine' : `choose an Age ${w.age} tactic`);
-      const to = S.refitKey(g, b);
-      if (to && can(S.refitCost(g, b))) items.push(`Age ${S.BUILDINGS[to].age} upgrade`);
-      if (can(S.upgradeCost(b))) items.push(`level ${b.level + 1}`);
+      for (const x of offers(S, g, pl, b)) if (can(x.cost)) items.push(x.text);
     }
     if (items.length) out.push({ id: b.id, hq: !!b.hq, name: b.hq ? 'Your HQ' : b.def.name, items });
   }
   return out.sort((a, b) => b.hq - a.hq || a.id - b.id);
 }
 
-root.Guide = { tips, needs, AGE_DUE, SNOOZE };
+root.Guide = { tips, needs, choices, AGE_DUE, SNOOZE };
 if (typeof module !== 'undefined' && module.exports) module.exports = root.Guide;
 })(typeof window !== 'undefined' ? window : globalThis);

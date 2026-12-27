@@ -209,7 +209,7 @@ const UNITS = {
   bazooka: { name: 'Bazooka team', age: 3, cls: 'inf', hp: 60, armor: 1, speed: 29, r: 5, cost: 110, cycle: 9, look: 'bazooka',
     weapons: [{ name: 'Rocket launcher', type: 'pen', dmg: 130, pen: 100, range: 110, cd: 4, proj: 'rocket' }], blurb: 'Shaped-charge rockets for tanks and bunkers.' },
   mortar: { name: 'Mortar team', age: 3, cls: 'inf', hp: 55, armor: 1, speed: 26, r: 5, cost: 170, cycle: 12, look: 'mortar', sight: 150,
-    weapons: [{ name: '81 mm mortar', type: 'blast', dmg: 45, pen: 25, range: 280, minRange: 50, cd: 4.5, splash: 24, proj: 'shell' }], blurb: 'Long-range splash. Needs spotters to see far targets.' },
+    weapons: [{ name: '81 mm mortar', type: 'blast', dmg: 45, pen: 25, range: 252, minRange: 50, cd: 4.5, splash: 24, proj: 'shell' }], blurb: 'Long-range splash. Needs spotters to see far targets.' },
   tank: { name: 'Medium tank', age: 3, cls: 'arm', hp: 850, armor: 60, speed: 22, r: 13, cost: 380, cycle: 18, look: 'tank',
     weapons: [{ name: '75 mm gun', type: 'pen', dmg: 150, pen: 85, range: 170, cd: 3.5, proj: 'shell' },
               { name: 'Coaxial MG', type: 'pierce', dmg: 5, pen: 8, range: 120, cd: 0.25, proj: 'bullet' }], blurb: '60 mm of steel. No pre-gunpowder weapon can penetrate it.' },
@@ -232,7 +232,7 @@ const UNITS = {
   atgm: { name: 'ATGM team', age: 4, cls: 'hinf', hp: 90, armor: 8, speed: 28, r: 5, cost: 260, cycle: 11, look: 'atgm',
     weapons: [{ name: 'Guided missile', type: 'pen', dmg: 600, pen: 700, range: 300, cd: 6, proj: 'rocket', vsInf: 0.15 }], blurb: 'Tandem warheads defeat modern composite armor.' },
   mlrs: { name: 'Self-propelled howitzer', age: 4, cls: 'veh', hp: 700, armor: 20, speed: 24, r: 11, cost: 700, cycle: 18, look: 'mlrs', sight: 160,
-    weapons: [{ name: '155 mm howitzer', type: 'blast', dmg: 125, pen: 80, range: 520, minRange: 90, cd: 8, splash: 50, proj: 'shell' }], blurb: 'A tracked 155 mm gun that shells an area from far behind the line. Needs spotters.' },
+    weapons: [{ name: '155 mm howitzer', type: 'blast', dmg: 125, pen: 80, range: 468, minRange: 90, cd: 8, splash: 50, proj: 'shell' }], blurb: 'A tracked 155 mm gun that shells an area from far behind the line. Needs spotters.' },
   mbt: { name: 'Main battle tank', age: 4, cls: 'arm', hp: 2600, armor: 500, speed: 26, r: 15, cost: 1000, cycle: 22, look: 'mbt',
     weapons: [{ name: '120 mm gun', type: 'pen', dmg: 650, pen: 700, range: 260, cd: 4, proj: 'shell' },
               { name: 'Coaxial MG', type: 'pierce', dmg: 10, pen: 12, range: 170, cd: 0.2, proj: 'bullet' }], blurb: 'Composite armor. Immune to everything from earlier Ages.' },
@@ -255,7 +255,7 @@ const UNITS = {
   lance: { name: 'Psalm-Lance bearer', age: 5, cls: 'hinf', hp: 220, armor: 60, speed: 28, r: 6, cost: 560, cycle: 12, look: 'lance',
     weapons: [{ name: 'Psalm-Lance', type: 'energy', dmg: 1500, pen: 1400, range: 210, cd: 6, proj: 'beam' }], blurb: 'Melts the heaviest armor in one hymn.' },
   choir: { name: 'Choir cannon', age: 5, cls: 'veh', hp: 1400, armor: 120, speed: 22, r: 13, cost: 1400, cycle: 20, look: 'choir', sight: 170,
-    weapons: [{ name: 'Choir shell', type: 'blast', dmg: 360, pen: 200, range: 600, minRange: 100, cd: 8, splash: 60, proj: 'shell' }], blurb: 'Cathedral artillery. Needs spotters.' },
+    weapons: [{ name: 'Choir shell', type: 'blast', dmg: 360, pen: 200, range: 540, minRange: 100, cd: 8, splash: 60, proj: 'shell' }], blurb: 'Cathedral artillery. Needs spotters.' },
   ossuary: { name: 'Ossuary tank', age: 5, cls: 'arm', hp: 6300, armor: 1200, speed: 22, r: 17, cost: 2400, cycle: 26, look: 'ossuary',
     weapons: [{ name: 'Reliquary cannon', type: 'energy', dmg: 1600, pen: 1400, range: 300, cd: 4, proj: 'beam' },
               { name: 'Censer flamer', type: 'energy', dmg: 60, pen: 100, range: 120, cd: 0.3, proj: 'beam', burn: true }], blurb: 'A rolling bone-and-iron shrine.' },
@@ -453,7 +453,7 @@ const BUILDINGS = {
                weapons: [{ name: 'Tower bows', type: 'pierce', dmg: 8, pen: 3, range: 150, cd: 0.8, proj: 'arrow' }] },
   pits:      { name: 'Spike pits', age: 1, cat: 'mine', cost: 60, next: 'fougasse', mine: { type: 'pierce', dmg: 210, pen: 6, splash: 22 } },
   trebuchet: { name: 'Trebuchet', age: 1, cat: 'defense', cost: 300, hp: 600, next: 'siegemortar', arty: true,
-               weapons: [{ name: 'Stone shot', type: 'blast', dmg: 70, pen: 10, range: 460, minRange: 80, cd: 5, splash: 32, proj: 'shell' }] },
+               weapons: [{ name: 'Stone shot', type: 'blast', dmg: 70, pen: 10, range: 414, minRange: 80, cd: 5, splash: 32, proj: 'shell' }] },
   castle:    { name: 'Castle tower', age: 1, cat: 'defense', cost: 700, hp: 2600, next: 'ravelin', fort: true,
                weapons: [{ name: 'Arrow slits', type: 'pierce', dmg: 10, pen: 3, range: 170, cd: 0.4, proj: 'arrow' },
                          { name: 'Ballista', type: 'pierce', dmg: 90, pen: 9, range: 200, cd: 3, proj: 'bolt' }] },
@@ -485,7 +485,7 @@ const BUILDINGS = {
   cannonbat: { name: 'Cannon battery', age: 2, cat: 'defense', cost: 300, hp: 900, next: 'atgun',
                weapons: [{ name: 'Battery guns', type: 'pen', dmg: 110, pen: 40, range: 230, cd: 3.2, proj: 'shell' }] },
   siegemortar: { name: 'Siege mortar', age: 2, cat: 'defense', cost: 450, hp: 750, next: 'howitzer', arty: true,
-               weapons: [{ name: 'Mortar bombs', type: 'blast', dmg: 90, pen: 22, range: 540, minRange: 90, cd: 5.5, splash: 36, proj: 'shell' }] },
+               weapons: [{ name: 'Mortar bombs', type: 'blast', dmg: 90, pen: 22, range: 486, minRange: 90, cd: 5.5, splash: 36, proj: 'shell' }] },
   ravelin:   { name: 'Ravelin fort', age: 2, cat: 'defense', cost: 1000, hp: 4000, next: 'fortbunker', fort: true,
                weapons: [{ name: 'Musket galleries', type: 'pierce', dmg: 12, pen: 8, range: 175, cd: 0.3, proj: 'bullet' },
                          { name: 'Embrasure cannon', type: 'pen', dmg: 130, pen: 40, range: 220, cd: 3, proj: 'shell' }] },
@@ -519,7 +519,7 @@ const BUILDINGS = {
   atgun:     { name: 'AT gun nest', age: 3, cat: 'defense', cost: 360, hp: 1000, next: 'atgmnest',
                weapons: [{ name: '57 mm AT gun', type: 'pen', dmg: 170, pen: 110, range: 230, cd: 2.8, proj: 'shell' }] },
   howitzer:  { name: 'Howitzer emplacement', age: 3, cat: 'defense', cost: 650, hp: 900, next: 'sph', arty: true,
-               weapons: [{ name: '105 mm howitzer', type: 'blast', dmg: 110, pen: 45, range: 640, minRange: 100, cd: 6, splash: 42, proj: 'shell' }] },
+               weapons: [{ name: '105 mm howitzer', type: 'blast', dmg: 110, pen: 45, range: 576, minRange: 100, cd: 6, splash: 42, proj: 'shell' }] },
   fortbunker:{ name: 'Bunker complex', age: 3, cat: 'defense', cost: 1400, hp: 6000, next: 'hardfort', fort: true,
                weapons: [{ name: 'Twin MGs', type: 'pierce', dmg: 8, pen: 8, range: 180, cd: 0.12, proj: 'bullet' },
                          { name: 'Casemate gun', type: 'pen', dmg: 200, pen: 110, range: 240, cd: 3, proj: 'shell' }] },
@@ -554,7 +554,7 @@ const BUILDINGS = {
   atgmnest:  { name: 'ATGM nest', age: 4, cat: 'defense', cost: 900, hp: 2200, next: 'lanceshrine',
                weapons: [{ name: 'Guided missiles', type: 'pen', dmg: 700, pen: 750, range: 340, cd: 4.5, proj: 'rocket' }] },
   sph:       { name: 'Artillery battery', age: 4, cat: 'defense', cost: 1600, hp: 2000, next: 'choirbat', arty: true,
-               weapons: [{ name: '155 mm guns', type: 'blast', dmg: 260, pen: 110, range: 860, minRange: 120, cd: 6, splash: 58, proj: 'shell' }] },
+               weapons: [{ name: '155 mm guns', type: 'blast', dmg: 260, pen: 110, range: 774, minRange: 120, cd: 6, splash: 58, proj: 'shell' }] },
   hardfort:  { name: 'Hardened fortress', age: 4, cat: 'defense', cost: 3200, hp: 14000, next: 'citadel', fort: true,
                weapons: [{ name: 'Weapon stations', type: 'pierce', dmg: 16, pen: 30, range: 230, cd: 0.1, proj: 'bullet' },
                          { name: 'Missile turret', type: 'pen', dmg: 700, pen: 750, range: 340, cd: 4, proj: 'rocket' },
@@ -591,7 +591,7 @@ const BUILDINGS = {
   lanceshrine: { name: 'Lance shrine', age: 5, cat: 'defense', cost: 2000, hp: 8000,
                weapons: [{ name: 'Shrine lance', type: 'energy', dmg: 2000, pen: 1500, range: 360, cd: 3.5, proj: 'beam' }] },
   choirbat:  { name: 'Choir battery', age: 5, cat: 'defense', cost: 3200, hp: 4000, arty: true,
-               weapons: [{ name: 'Choir salvo', type: 'blast', dmg: 520, pen: 260, range: 1100, minRange: 150, cd: 7, splash: 72, proj: 'shell' }] },
+               weapons: [{ name: 'Choir salvo', type: 'blast', dmg: 520, pen: 260, range: 990, minRange: 150, cd: 7, splash: 72, proj: 'shell' }] },
   citadel:   { name: 'Citadel bastion', age: 5, cat: 'defense', cost: 6400, hp: 32000, fort: true,
                weapons: [{ name: 'Litany batteries', type: 'energy', dmg: 70, pen: 160, range: 260, cd: 0.15, proj: 'beam' },
                          { name: 'Judgement lance', type: 'energy', dmg: 1700, pen: 1500, range: 360, cd: 4, proj: 'beam' }] },
@@ -913,7 +913,7 @@ const NAVAL_UNITS = {
               { name: 'Bronze ram', type: 'pen', dmg: 80, pen: 10, range: 16, cd: 4, melee: true, sea: true, seaOnly: true }],
     blurb: 'Oars, a deck ballista and a bronze ram: wins the fight against other ships. Cannot reach the land, nor the swimmers under the water.' },
   catbarge: { name: 'Catapult barge', age: 1, cls: 'ship', sea: true, hp: 340, armor: 3, speed: 26, r: 15, cost: 300, cycle: 18, look: 'catbarge', sight: 170,
-    weapons: [{ name: 'Onager', type: 'blast', dmg: 64, pen: 10, range: 400, minRange: 80, cd: 5, splash: 30, proj: 'shell', sea: true }],
+    weapons: [{ name: 'Onager', type: 'blast', dmg: 64, pen: 10, range: 360, minRange: 80, cd: 5, splash: 30, proj: 'shell', sea: true }],
     blurb: 'A broad barge with an onager on deck: hurls stones at soldiers, ships and buildings along the coast from far out. The only ship that reaches the land; galleys and hull-borers sink it.' },
   cog: { name: 'Chaplain\'s cog', age: 1, cls: 'ship', sea: true, hp: 400, armor: 3, speed: 30, r: 14, cost: 240, cycle: 18, look: 'cog', sonar: 130,
     fleet: { repair: { amt: 40, cd: 2.5, range: 130, n: 1 }, buff: { r: 130, rof: 0.15 }, shield: { amt: 60, cd: 10, r: 130, t: 6 } },
@@ -931,7 +931,7 @@ const NAVAL_UNITS = {
               { name: 'Swivel guns', type: 'aa', dmg: 13, pen: 10, range: 130, cd: 1, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'A fast three-master with a gun deck: its broadsides win the fight against other ships, and swivel guns in the tops shoot at balloons and airships. Cannot reach the land or the diving boats.' },
   bombketch: { name: 'Bomb ketch', age: 2, cls: 'ship', sea: true, hp: 720, armor: 10, speed: 27, r: 15, cost: 480, cycle: 20, look: 'bombketch', sight: 170,
-    weapons: [{ name: 'Sea mortars', type: 'blast', dmg: 90, pen: 24, range: 460, minRange: 90, cd: 5.5, splash: 36, proj: 'shell', sea: true }],
+    weapons: [{ name: 'Sea mortars', type: 'blast', dmg: 90, pen: 24, range: 414, minRange: 90, cd: 5.5, splash: 36, proj: 'shell', sea: true }],
     blurb: 'A stout two-master built round two great mortars: lobs bombs into soldiers, ships and buildings along the coast. The only ship that reaches the land; frigates and diving boats sink it.' },
   sloop: { name: 'Surgeon sloop', age: 2, cls: 'ship', sea: true, hp: 850, armor: 12, speed: 34, r: 14, cost: 380, cycle: 18, look: 'sloop', sonar: 170,
     fleet: { repair: { amt: 90, cd: 2.5, range: 140, n: 2 }, buff: { r: 140, rof: 0.15, dmg: 0.1 }, shield: { amt: 140, cd: 10, r: 140, t: 6 }, screen: { r: 150, cd: 16 } },
@@ -949,7 +949,7 @@ const NAVAL_UNITS = {
               { name: 'AA guns', type: 'aa', dmg: 9, pen: 16, range: 230, cd: 0.25, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'Fast and heavily gunned: wins the fight against other ships and fills the sky over it with flak. Its sonar finds submarines close by for the escorts to hunt. Cannot reach the land.' },
   battleship: { name: 'Battleship', age: 3, cls: 'ship', sea: true, hp: 3400, armor: 90, speed: 24, r: 21, cost: 1400, cycle: 26, look: 'battleship', sight: 190,
-    weapons: [{ name: '16-inch guns', type: 'blast', dmg: 320, pen: 130, range: 560, minRange: 120, cd: 7, splash: 52, proj: 'shell', sea: true },
+    weapons: [{ name: '16-inch guns', type: 'blast', dmg: 320, pen: 130, range: 504, minRange: 120, cd: 7, splash: 52, proj: 'shell', sea: true },
               { name: 'Secondary battery', type: 'pen', dmg: 90, pen: 95, range: 260, cd: 3, proj: 'shell', sea: true, seaOnly: true }],
     blurb: 'Three turrets of 16-inch guns that shell the land well inland, and anything on the sea. Less accurate the further it fires. The only ship that reaches the land. Needs spotters for far targets; destroyers, submarines and bombers sink it.' },
   corvette: { name: 'Escort corvette', age: 3, cls: 'ship', sea: true, hp: 1500, armor: 60, speed: 40, r: 15, cost: 560, cycle: 20, look: 'corvette', sonar: 230,
@@ -970,7 +970,7 @@ const NAVAL_UNITS = {
               { name: 'CIWS', type: 'aa', dmg: 30, pen: 60, range: 220, cd: 0.15, proj: 'bullet', air: true, airOnly: true }],
     blurb: 'Stealthy hull, anti-ship missiles, a SAM launcher and a CIWS: wins the fight against other ships and clears the sky over the fleet. Its sonar finds submarines for the escorts to hunt. Cannot reach the land.' },
   arsenalship: { name: 'Arsenal ship', age: 4, cls: 'ship', sea: true, hp: 5200, armor: 480, speed: 26, r: 20, cost: 2800, cycle: 26, look: 'arsenalship', sight: 190,
-    weapons: [{ name: 'Guided naval shells', type: 'blast', dmg: 440, pen: 190, range: 760, minRange: 140, cd: 7, splash: 62, proj: 'shell', sea: true },
+    weapons: [{ name: 'Guided naval shells', type: 'blast', dmg: 440, pen: 190, range: 684, minRange: 140, cd: 7, splash: 62, proj: 'shell', sea: true },
               { name: '57 mm gun', type: 'pen', dmg: 260, pen: 520, range: 300, cd: 2.6, proj: 'shell', sea: true, seaOnly: true }],
     blurb: 'A low hull packed with long-range guns: guided shells fall on soldiers, armor and buildings deep inland, less surely the further they go. The only ship that reaches the land. Needs spotters; frigates, submarines and strike jets sink it.' },
   cmdcruiser: { name: 'Command cruiser', age: 4, cls: 'ship', sea: true, hp: 4200, armor: 460, speed: 36, r: 18, cost: 1900, cycle: 22, look: 'cmdcruiser', sonar: 340,
@@ -990,7 +990,7 @@ const NAVAL_UNITS = {
               { name: 'Halo flak', type: 'aa', dmg: 650, pen: 480, range: 440, cd: 3, proj: 'beam', air: true, airOnly: true }],
     blurb: 'A gilded warship of chanting lance batteries: wins the fight against other ships and burns aircraft out of the sky. Its choir hears what lurks below for the barques to hunt. Cannot reach the land.' },
   monitor: { name: 'Cathedral monitor', age: 5, cls: 'ship', sea: true, hp: 12500, armor: 1200, speed: 22, r: 23, cost: 5600, cycle: 28, look: 'monitor', sight: 200,
-    weapons: [{ name: 'Choir guns', type: 'blast', dmg: 720, pen: 320, range: 960, minRange: 160, cd: 7, splash: 74, proj: 'shell', sea: true },
+    weapons: [{ name: 'Choir guns', type: 'blast', dmg: 720, pen: 320, range: 864, minRange: 160, cd: 7, splash: 74, proj: 'shell', sea: true },
               { name: 'Censer lances', type: 'energy', dmg: 600, pen: 1300, range: 320, cd: 2.8, proj: 'beam', sea: true, seaOnly: true }],
     blurb: 'A floating cathedral with a choir of great guns: shells far inland from the sea, less surely the further it fires. The only ship that reaches the land. Needs spotters; Psalter frigates, leviathans and Requiem bombers sink it.' },
   sanctumbarque: { name: 'Sanctum barque', age: 5, cls: 'ship', sea: true, hp: 10000, armor: 1100, speed: 34, r: 18, cost: 4000, cycle: 26, look: 'sanctumbarque', sonar: 380,
@@ -1088,7 +1088,7 @@ const NAVAL_BUILDINGS = {
   basilicabasin:{ name: 'Basilica basin', age: 5, cat: 'spawner', sea: true, unit: 'basilicacarrier', keep: 1, cost: 6200, draw: 11 },
   // sea defenses (GEP 2026-12-25: "should be able to hit all sea units of its age, including submarines and artillery ships, but it
   // cant attack land units"): every gun is for the water alone (seaOnly). The first one is the main battery against ships; the long
-  // gun reaches a little further than the artillery ship of its Age (400, 460, 560, 760, 960), so none of them can shell it from out
+  // gun reaches a little further than the artillery ship of its Age (360, 414, 504, 684, 864), so none of them can shell it from out
   // of its reach; and one weapon hunts submarines (asw), a little beyond their torpedoes and within its own sonar. It spots ships on
   // the open water, and the submarines its sonar finds, out to its longest gun (updateVision).
   harbortower:  { name: 'Harbor tower', age: 1, cat: 'defense', sea: true, cost: 240, hp: 900, sonar: 140, next: 'seafort',
@@ -4592,7 +4592,10 @@ function xOrder(list) {
 // own shot already cover the target's health, so two guns never both drop a target and two guns never both overkill it.
 const LOCK_WIN = 1.2; // seconds: a weapon this close to firing counts as committed
 const PROJ_SPEED = { arrow: 260, bolt: 320, bullet: 900, rocket: 300, shell: 700, bomb: 160, flak: 600, beam: 1400, plasma: 440, torpedo: 170 };
-function projSpeed(w) { return w.proj === 'shell' && w.splash ? 240 : PROJ_SPEED[w.proj] || 400; }
+// Artillery shells (shellOf) fly 276: 240 and 15% more (GEP 2026-12-27: "reduce the base artillery range by 10% but increase the shell
+// traveling speed by 15%"; the ranges in the tables are the cut ones). Any other bursting shell, a tank's or a grenade, stays at 240.
+const ARTY_SHELL_V = 276;
+function projSpeed(w) { return shellOf(w) ? ARTY_SHELL_V : w.proj === 'shell' && w.splash ? 240 : PROJ_SPEED[w.proj] || 400; }
 function etaOf(u, w, st, t) { return Math.max(0, st.cd) + (w.melee ? 0 : dist(u, t) / projSpeed(w)); }
 function committed(e, st, eta) {
   let c = e.incoming;
@@ -5768,7 +5771,7 @@ function fleetScreen(s, u) {
 // too (blast). An Orc howl (howl) goes at all the shells over its ring at once: it waits for the volley, RAM_HOLD seconds before
 // the first one lands. A shell an Aegis veil would catch counts by the spot it was aimed at.
 const RAM_NEAR = 1.5, RAM_BURST = 0.3, RAM_RISE = 0.2, RAM_HOLD = 0.85; // RAM_RISE: it has to be out of the barrel for this long
-const shellOf = w => !!(w && w.minRange && w.splash);
+function shellOf(w) { return !!(w && w.minRange && w.splash); }
 function shellAt(p) { const f = 1 - p.life / p.max; return { x: p.sx + (p.tx - p.sx) * f, y: p.sy + (p.ty - p.sy) * f }; }
 function ramStep(s, dt) { // true: a shell went (p.done)
   let guns = null, near = null, hits = false;
