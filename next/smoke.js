@@ -5,10 +5,10 @@
 // finish.js reads the map once for every pixel, where it works out the sun, so a hundred columns cost as much as one; nothing is drawn
 // or read while there is no smoke. View only.
 import * as THREE from 'three/webgpu';
-import { Fn, If, abs, attribute, clamp, dot, exp, float, max, mix, positionGeometry, renderGroup, smoothstep, texture, uniform, varying, varyingProperty, vec2, vec4 } from 'three/tsl';
+import { Fn, If, abs, attribute, clamp, dot, exp, float, max, mix, positionGeometry, renderGroup, smoothstep, step, texture, uniform, varying, varyingProperty, vec2, vec4 } from 'three/tsl';
 import { SHADE, inShade } from './light.js';
 
-const SIZE = 512, THICK = 0.62, LEAST = 0.2; // the map; how much light one full card takes; as dark as it gets
+const SIZE = 512, THICK = 0.62, LEAST = 0.38; // the map; how much light one full card takes; as dark as it gets (whoever fights under it is still seen)
 const rt = new THREE.RenderTarget(SIZE, SIZE, { depthBuffer: false, type: THREE.HalfFloatType, format: THREE.RGBAFormat, generateMipmaps: false }); rt.texture.name = 'SmokeShade'; rt.texture.minFilter = rt.texture.magFilter = THREE.LinearFilter;
 const map = texture(rt.texture);
 export const SMOKE = { on: uniform(0).setGroup(renderGroup) };
@@ -25,11 +25,11 @@ export const throughSmoke = s => {
 export function createSmokeShade(renderer) {
   const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); let cards = null, mesh = null;
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }); m.name = 'SmokeShade'; m.fog = false; m.forceSinglePass = true;
-  // (toon.js: A where and how high, B.w how solid, C.y how wide for its height, C.z how hot, C.w how far eaten away, F.y where it hangs on its point)
-  const A = attribute('tA', 'vec4'), B = attribute('tB', 'vec4'), C = attribute('tC', 'vec4'), G = attribute('tF', 'vec4'), k = varyingProperty('float', 'vSmK'), z = varyingProperty('float', 'vSmZ');
+  // (toon.js: G.x what it is made of, x 2: only smoke, dust and blasts throw a shade, no flame, flash or spark. A where and how high, B.w how solid, C.y how wide for its height, C.z how hot, C.w how far eaten away, F.y where it hangs on its point)
+  const A = attribute('tA', 'vec4'), B = attribute('tB', 'vec4'), C = attribute('tC', 'vec4'), G = attribute('tF', 'vec4'), Q = attribute('tG', 'vec4'), k = varyingProperty('float', 'vSmK'), z = varyingProperty('float', 'vSmZ');
   m.vertexNode = Fn(() => {
     const s = inShade(A.xyz.add(vec4(0, G.y.mul(A.w), 0, 0).xyz)).toVar(), wide = A.w.mul(clamp(abs(C.y), 0.6, 1.6));
-    z.assign(s.z); k.assign(B.w.mul(smoothstep(1.02, 0.4, C.w)).mul(clamp(C.z.mul(1.6).oneMinus(), 0, 1)).mul(THICK)); // (fire gives light, it takes none)
+    z.assign(s.z); k.assign(B.w.mul(smoothstep(1.02, 0.4, C.w)).mul(clamp(C.z.mul(1.6).oneMinus(), 0, 1)).mul(THICK).mul(step(Q.x, 3.99).add(step(10, Q.x).mul(step(Q.x, 15.99))))); // (fire gives light, it takes none)
     const p = s.xy.add(positionGeometry.xy.mul(wide).div(SHADE.size.xy)); return vec4(p.x.mul(2).sub(1), p.y.mul(-2).add(1), 0.5, 1);
   })();
   const e = varying(positionGeometry.xy.mul(2), 'vSmE');

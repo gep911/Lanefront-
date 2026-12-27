@@ -15,6 +15,7 @@
 //
 // A model's row may say how it breaks when the building is destroyed (breakup.js): stuff: 'stone' | 'wood' | 'metal' | 'crystal', or
 // a pair of them (the walls, and what lies above 55% of its height), and core: [r, g, b] (linear), or a pair: the colour of a fresh break.
+//
 // A race may have its buildings to itself, in all five Ages (race-packs.js blds): blds-index-<race>.json, laid out like
 // blds-index.json, names its packs, blds-a<age>-<race>.json (on land, the HQ too: a3:elf:hq) and blds-a<age>-<race>-sea.json (on the
 // shore). A pack named there takes the place of the whole row of that name in blds-index.json, and its models are drawn before
@@ -39,6 +40,12 @@ import { RACE_PACKS } from './race-packs.js';
 export const BLD = { ready: false, failed: false, models: new Map(), mat: null, matSmooth: null, matLeaf: null, onReady: [], index: new Map(), own: new Set(), packs: new Map(), url: null }; // (index: model key -> its pack; own: the keys in packs of a race's own)
 const lin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
 
+// how a pack's buildings weather and what their walls are of (patina.js wear, o): wall: which scan lies on grey walls (0 rough blocks, 1 large ashlar, 2 brick, 6 broken plaster), size: how much larger, laid: how much of it
+// shows; moss: how much of it on the roofs; lift: how far dark stone is lifted; gain: how much lighter all of it
+const LATE = { wall: 6, size: 1.5, laid: 0.7 }, SCRAP = { wall: 7, moss: 0.2, laid: 0.85 };
+const WEAR = { a1: { wall: 0 }, a2: { wall: 1 }, a3: { wall: 6 }, a4: LATE, a5: { wall: 1, lift: 1, grey: 0.52 }, 'a3-hq': { wall: 1, grey: 0.55 }, 'a2-hq': { wall: 1, grey: 0.5 }, 'a5-hq': { wall: 1, lift: 1, gain: 1.06 }, dwf: { wall: 1, size: 1.12, moss: 0.25, grey: 0.62 }, orc: { wall: 0, size: 1.2, moss: 0.35 }, elf: { wall: 1, size: 1.25, laid: 0.6 }, 'a3-orc': SCRAP, 'a4-orc': SCRAP, 'a5-orc': SCRAP };
+const wearOf = name => { const [a, r] = name.split('-'); return WEAR[a + '-' + r] || WEAR[r] || WEAR[a] || {}; }; // (a5-hum-sea: a race's own shore buildings are built like the rest of its town)
+
 // which pack holds which model (none to be had: those Ages keep their low-poly buildings)
 async function readIndex(url) {
   const get = (f) => fetch(new URL(f, url)).then(r => r.ok ? r.json() : null).catch(() => null);
@@ -58,7 +65,7 @@ export async function loadBlds(url) {
     const atlas = await atlasPage(P.atlas, { fixed: true }); // (its leaf cards count on the page's size)
     const white = BLD.white = P.white || [0, 0]; // (each material that can break knows its page's white square: rig.js, breakup.js)
     BLD.mat = rigMaterial({ map: atlas, grain: 0.2, white });  // flat-coloured models: faceted, like the low-poly ones, with a faint mottle
-    BLD.matSmooth = rigMaterial({ map: atlas, normals: true, painted: true, white }); // painted models: their own smooth normals
+    BLD.matSmooth = rigMaterial({ map: atlas, normals: true, painted: true, wear: true, white }); // painted models: their own smooth normals
     BLD.matLeaf = rigMaterial({ map: atlas, normals: true, leafMip: Math.max(P.aw || 4096, P.ah || 4096), white }); // trees: leaf cards that stay full far off
     // the same three for scenery in a race's land (rig.js o.land): tinted by the instance colour, snow by its act; houses keep
     // their roof (team) colour and only take the snow
@@ -68,7 +75,7 @@ export async function loadBlds(url) {
     // (tools/next-blds/paint-kit.py): multiplied over the colours, so every race's recolour shares it
     const K = P.kit, kit = !K ? [] : (await painting).map(({ map, relief }, i) => {
       const of = (o) => rigMaterial({ map, relief, normals: true, gain: K.gain, ...o }); let tint = null, snow = null; // (made when first asked for)
-      return { mat: of({ white: K.white[i] }), get tint() { return tint || (tint = of({ land: 'tint' })); }, get snow() { return snow || (snow = of({ land: 'snow' })); }, white: K.white[i] };
+      return { mat: of({ wear: true, white: K.white[i] }), get tint() { return tint || (tint = of({ land: 'tint' })); }, get snow() { return snow || (snow = of({ land: 'snow' })); }, white: K.white[i] };
     });
     for (const [k, d] of Object.entries(P.models)) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pg: d.kit != null ? kit[d.kit] : undefined });
     await index;
@@ -88,7 +95,8 @@ function loadPack(name) {
       // one atlas page, or (a pack whose sharper textures need more room) several, each model naming its page: a page = its two
       // materials (with the page's relief) and its white square
       const P = await fetchPack(new URL('blds-' + name + '.json', BLD.url)), many = Array.isArray(P.atlas);
-      const look = P.gain ? { gain: P.gain } : { painted: true, solid: true, thin: !!P.thin, gem: !!P.gem, glass: P.glass || 0, tall: 26 }; // (gain: plain colours under a painted page, like the kit's: works.py)
+      const wear = wearOf(name); // (how it weathers: patina.js)
+      const look = P.gain ? { gain: P.gain, wear } : { painted: true, solid: true, wear, thin: !!P.thin, gem: !!P.gem, glass: P.glass || 0, tall: 26 }; // (gain: plain colours under a painted page, like the kit's: works.py)
       const pages = (await atlasPages(P)).map(({ map, relief }, i) => { const white = (many ? P.white && P.white[i] : P.white) || [0, 0]; return { mat: rigMaterial({ map, relief, normals: true, white, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true, white }), white }; });
       Object.assign(pk, pages[0]); pk.pages = pages;
       // (not what the index has in another pack: a shared pack may still hold the old model of what a race has a new one for)

@@ -370,7 +370,7 @@ function drawBuilding(b, ghost) {
   if (cat === 'intel') { ctx.strokeStyle = '#ddd'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y - tall - 12, 6, Math.PI * 1.1 + g.t, Math.PI * 1.9 + g.t); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y - tall - 6); ctx.lineTo(x, y - tall - 12); ctx.stroke(); }
   if (cat === 'support') { ctx.fillStyle = '#ffd35c'; ctx.beginPath(); ctx.arc(x, y - 4, 4, 0, 7); ctx.fill(); if (b.picks && b.picks.length) { ctx.fillStyle = '#fff'; ctx.fillRect(x - 10, y - tall - 2, 20, 3); } }
   drawStars(b.level || 1, x, y + 16, 4, 2);
-  ctx.fillStyle = '#fff'; ctx.font = '600 9px Inter,sans-serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff'; ctx.font = '600 10px ' + F_UI; ctx.textAlign = 'center';
   if (view.z > 1.1) ctx.fillText(b.def.name.split(' ')[0].slice(0, 10), x, y + 24);
   if (b.def.unit && !ghost) {
     ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y - tall - 16, 5, 0, 7); ctx.stroke();
@@ -483,7 +483,7 @@ function draw() {
   for (const f of g.fx) drawFx(f);
   FX.drawTop(ctx);
   ctx.textAlign = 'center';
-  for (const t of g.texts) { if (t.own != null && t.own !== ME) continue; ctx.globalAlpha = Math.min(1, t.life / t.max * 1.5); ctx.font = `700 ${t.size}px Inter,sans-serif`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(t.str, t.x, t.y + OY); ctx.fillStyle = t.color; ctx.fillText(t.str, t.x, t.y + OY); }
+  for (const t of g.texts) { if (t.own != null && t.own !== ME) continue; ctx.globalAlpha = Math.min(1, t.life / t.max * 1.5); ctx.font = `700 ${t.size}px ${F_UI}`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(t.str, t.x, t.y + OY); ctx.fillStyle = t.color; ctx.fillText(t.str, t.x, t.y + OY); }
   ctx.globalAlpha = 1;
   ctx.setTransform(bs, 0, 0, bs, 0, 0);
   if (g.fog && g.reveal[ME].all > 0) { ctx.fillStyle = '#9cd2ff'; ctx.font = '15px "Share Tech Mono",monospace'; ctx.textAlign = 'center'; ctx.fillText(`SATELLITE VISION ${Math.ceil(g.reveal[ME].all)}s`, CW / 2, 92); }
@@ -572,7 +572,7 @@ function drawCovers2d() {
 }
 
 // ---------- 3D view: overlay (bars, text, lines) and picking ----------
-function objH(o) { return S.altOf(o) * 1.4 + (!o.fly && o.kind === 'unit' && View3D.groundAt ? View3D.groundAt(o.x, o.y) : 0); } // units on hills
+function objH(o) { return (o.fly && View3D.height ? View3D.height(o) : S.altOf(o) * 1.4) + (!o.fly && o.kind === 'unit' && View3D.groundAt ? View3D.groundAt(o.x, o.y) : 0); } // units on hills, aircraft where the view draws them
 function topH(o) {
   if (o.kind === 'unit') return objH(o) + (o.def.look === 'colossus' ? 52 : o.def.look === 'goliath' ? 28 : o.cls === 'arm' || o.cls === 'veh' ? 22 : o.def.look === 'warden' || o.def.look === 'litany' || o.def.look === 'lance' ? 26 : o.cls === 'cav' ? 30 : 22) * (o.def.scale || 1) + (o.def.look === 'marshal' ? 14 : o.def.look === 'hierarch' ? 10 : 0);
   if (o.hq) return o.age === 5 ? 100 : o.age <= 2 ? 120 : 60; // keep and star fort, bunker or command center, basilica citadel
@@ -583,7 +583,7 @@ function topH(o) {
 // drawn model (View3D.top), never higher than the old fixed height for its kind (the bars of a low building floated well over
 // it and, seen from above, under the building behind it).
 function barH(o) {
-  if (o.kind !== 'building') { const g = objH(o); return g + (topH(o) - g) * View3D.barLift(o) + 4; }
+  if (o.kind !== 'building') { const hd = View3D.head ? View3D.head(o) : null; if (hd != null) return hd + 2.2; const g = objH(o); return g + (topH(o) - g) * View3D.barLift(o) + 4; }
   const t = View3D.top ? View3D.top(o) : null, h = topH(o) + 4;
   return t != null ? Math.min(h, t + 7) : h;
 }
@@ -612,13 +612,81 @@ function starPic(lv, R) { // R: a star's outer radius in the canvas's own pixels
   }
   starPics.set(key, c); return c;
 }
-const starSpan = lv => { const { n, tier } = starsOf(lv); return `<span class="lvs t${tier}">${(tier === 3 ? '◆' : '★').repeat(n)}</span>`; }; // the same in a panel's text
+const starSpan = lv => { const { n, tier } = starsOf(lv); return `<span class="lvs t${tier}" style="--n:${n}">${(tier === 3 ? '◆' : '★').repeat(n)}</span>`; }; // the same in a panel's text
 function drawStars(lv, x, y, r, px) { // centred on x, standing on y; px: canvas pixels to one unit here
   const c = starPic(lv, Math.max(2, Math.round(r * px * 2) / 2)), w = c.width / px, h = c.height / px;
   ctx.drawImage(c, Math.round((x - w / 2) * px) / px, Math.round((y - h) * px) / px, w, h);
 }
 const starR = k => 1.9 + 2.1 * k; // (k: how near the view is, 0.55 to 1.3)
 let marked = new Set(); // the buildings of a group selection, this frame
+// ---------- what is written over the battle ----------
+// A blow that glances off, a ward, a man who gets up again: a small sign on a dark plate, not a word (three "DEFLECTED" on top of each
+// other hid the fight). One of a kind in one spot; the factor of a well countered hit stays a number. News (AGE 3, LEVEL 4, VEIL
+// BROKEN) stays in words, in the interface's own letters.
+const F_UI = '"Barlow Condensed","Arial Narrow",system-ui,sans-serif';
+const SHIELD = 'M12 2.5l7.5 2.700v5.400c0 4.900-3.100 8.5-7.5 10.900-4.400-2.4-7.5-6-7.5-10.900V5.200z';
+const SIGNS = { // word: [colour, filled, drawn as a line, dark line on top]
+  DEFLECTED: ['#cfd7e0', SHIELD, '', 'M7.5 15.5l9-9'], WARDED: ['#ffe2a0', SHIELD, '', 'M12 7v9M8 11h8'],
+  MISS: ['#e8b0a6', '', 'M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0M4 20L20 4', ''], EVADED: ['#cfe8b0', '', 'M4.5 18c1-6.5 5-10 12-10M12.5 3.5l5 4.5-5 4.5', ''],
+  'RISES AGAIN': ['#bff3ea', 'M12 2.5l7.5 8.5h-4.300v9.5h-6.400V11H4.5z', '', ''], REVIVED: ['#fff1b8', 'M12 2.5l2.300 7.200 7.200 2.300-7.200 2.300L12 21.5l-2.300-7.200L2.5 12l7.200-2.300z', '', ''],
+  STUNNED: ['#9cd2ff', 'M14 1.800L4.800 13.600h5.600L9 22.200 19.400 9.700h-6z', '', ''], ROOTED: ['#a8e27f', 'M11.5 21.5C5 17.5 3.700 10.5 5.700 3.5c7.400 1 12.6 5.300 12.6 11-1.5-2.300-3.900-4.700-7.300-6.300 2.700 3.700 3 8.300.5 13.300z', '', ''],
+  UNDYING: ['#ffd35c', 'M12.300 1.800c.6 4.300 5.700 6.300 5.700 12A6 6 0 0 1 12 20a6 6 0 0 1-6-6.200c0-2.800 1.5-4.300 2.6-5.700.3 1.700 1.100 2.5 2 2.900-.6-3.200.2-6.200 1.700-9.200z', '', ''], IMPALED: ['#ff9a5c', 'M12 1.5l3.600 13h-2.200v8h-2.800v-8H8.400z', '', '']
+};
+const signPics = new Map();
+function signPic(kind, r, px) { // r: the plate's radius; px: canvas pixels to one unit
+  const R = Math.max(5, Math.round(r * px)), id = kind + R; let c = signPics.get(id); if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = R * 2 + 6; const t = c.getContext('2d'), [col, fill, line, over] = SIGNS[kind], m = R + 3;
+  t.beginPath(); t.arc(m, m, R, 0, 7); t.fillStyle = 'rgba(10,13,19,.8)'; t.shadowColor = 'rgba(0,0,0,.6)'; t.shadowBlur = 3; t.fill(); t.shadowBlur = 0; t.lineWidth = Math.max(1, R * 0.13); t.strokeStyle = col; t.globalAlpha = 0.62; t.stroke(); t.globalAlpha = 1;
+  const z = R * 1.34 / 24; t.translate(m - 12 * z, m - 12 * z); t.scale(z, z); t.lineCap = t.lineJoin = 'round'; t.fillStyle = t.strokeStyle = col;
+  if (fill) t.fill(new Path2D(fill)); if (line) { t.lineWidth = 3; t.stroke(new Path2D(line)); } if (over) { t.lineWidth = 2.6; t.strokeStyle = '#141922'; t.stroke(new Path2D(over)); }
+  signPics.set(id, c); return c;
+}
+// The factor of a well countered hit, cast in the interface's gold: lit at its top, darker under its middle, a fine dark edge. Drawn once.
+const castPics = new Map();
+function castPic(str, size, bs) {
+  const px = Math.max(9, Math.round(size * bs)), id = str + px; let c = castPics.get(id); if (c) return c;
+  c = document.createElement('canvas'); let t = c.getContext('2d'); const font = `700 ${px}px ${F_UI}`; t.font = font; const w = Math.ceil(t.measureText(str).width) + 8, h = Math.ceil(px * 1.1) + 6; c.width = w; c.height = h;
+  t = c.getContext('2d'); t.font = font; t.textAlign = 'center'; t.textBaseline = 'alphabetic'; t.lineJoin = 'round'; const y = h - 4 - px * 0.12;
+  t.lineWidth = Math.max(2.5, px * 0.2); t.strokeStyle = 'rgba(14,8,3,.9)'; t.strokeText(str, w / 2, y);
+  const q = t.createLinearGradient(0, y - px * 0.74, 0, y); q.addColorStop(0, '#fff1c8'); q.addColorStop(0.42, '#f6cd72'); q.addColorStop(0.56, '#dca045'); q.addColorStop(1, '#f6cb78'); t.fillStyle = q; t.fillText(str, w / 2, y);
+  if (castPics.size > 120) castPics.clear(); castPics.set(id, c); return c;
+}
+const WORDS = { num: 6, sign: 10 }; // so many at once: more would hide the fight
+function battleWords(k) {
+  const bs = cv.width / CW, r = 4.4 * k + 3, put = [], left = { num: WORDS.num, sign: WORDS.sign }; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  for (let i = g.texts.length - 1; i >= 0; i--) { // (the newest first: it is the one that is kept)
+    const t = g.texts[i]; if (t.own != null && t.own !== ME) continue;
+    const num = /^(?:CHARGE )?x(\d[\d.]*)$/.exec(t.str), kind = num ? 'x' : SIGNS[t.str] ? t.str : null, q = 1 - t.life / t.max, end = num ? 0.55 : 0.75; if (kind && q > end) continue; // (gone fast)
+    const p = View3D.toScreen(t.x, t.y + 14, 30 * View3D.barLift()); if (p.behind || p.x < -80 || p.y < -40 || p.x > CW + 80) continue;
+    const y = p.y - q * 14 - (kind ? 7 : 0);
+    if (kind) { if (put.some(o => Math.abs(o.x - p.x) < (o.kind === kind ? 58 : 17) && Math.abs(o.y - y) < (o.kind === kind ? 40 : 15))) continue; if (left[num ? 'num' : 'sign']-- <= 0) continue; put.push({ x: p.x, y, kind }); }
+    ctx.globalAlpha = kind ? Math.min(1, (end - q) / 0.2) : Math.min(1, t.life / t.max * 1.5);
+    if (kind) {
+      const c = num ? castPic('\u00d7' + num[1], 5.6 * k + 4.6, bs) : signPic(kind, r, bs), z = CALM ? 1 : 1 + 0.28 * Math.max(0, 1 - q * 8), w = c.width / bs * z, h = c.height / bs * z;
+      ctx.drawImage(c, p.x - w / 2, y - h / 2, w, h); continue;
+    }
+    ctx.font = `700 ${t.size + 4}px ${F_UI}`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(8,10,15,.85)'; ctx.strokeText(t.str, p.x, y); ctx.fillStyle = t.color; ctx.fillText(t.str, p.x, y);
+  }
+  ctx.globalAlpha = 1;
+}
+// The bars over the battle: a fine line on a dark ground of the same colour, in a dark frame of one pixel. An enemy
+// building's is red; a building of mine goes from green to amber to red, because the bar under it, what it works at, is blue.
+const BAR_COL = { own: ['#62b0ff', '#0f2338'], foe: ['#ff6b52', '#39120d'], veil: ['#aeeeff', '#17323b'], good: ['#74d160', '#12270e'], mid: ['#f2c23a', '#32260a'], low: ['#ff6b52', '#39120d'], gold: ['#f5c25c', '#2b1e0b'] };
+function lifeBar(x, y, w, f, col, bs, h = 2.1) { // x: its middle, y: its top; bs: canvas pixels to one unit
+  const W = Math.max(6, Math.round(w * bs)), H = Math.max(2, Math.round(h * bs)), X = Math.round(x * bs - W / 2), Y = Math.round(y * bs), u = 1 / bs;
+  ctx.fillStyle = 'rgba(5,8,13,.86)'; ctx.fillRect((X - 1) * u, (Y - 1) * u, (W + 2) * u, (H + 2) * u);
+  ctx.fillStyle = col[1]; ctx.fillRect(X * u, Y * u, W * u, H * u);
+  if (f > 0) { ctx.fillStyle = col[0]; ctx.fillRect(X * u, Y * u, Math.max(1, Math.round(W * f)) * u, H * u); }
+}
+// A man's bar is quieter: three pixels in a dark rim, its colour dull enamel, lit on top, so that it never outshines the man under it (critics:
+// "bright sticks everywhere"); what he has lost is a dark tint of his side's colour, so that a hurt man is still told at a glance. It comes with a
+// real wound, not with a scratch.
+const MAN_COL = [['#8abdee', '#4a7bab', 'rgba(12,27,45,.86)'], ['#ec8268', '#a34632', 'rgba(46,14,9,.86)']], MAN_HURT = 0.88;
+function manBar(x, y, w, f, col, bs) {
+  const W = Math.max(5, Math.round(w * bs)), H = Math.max(2, Math.round(1.9 * bs)), T = Math.ceil(H / 2), X = Math.round(x * bs - W / 2), Y = Math.round(y * bs), u = 1 / bs, F = f > 0 ? Math.max(1, Math.round(W * f)) : 0;
+  ctx.fillStyle = 'rgba(4,6,10,.72)'; ctx.fillRect((X - 1) * u, (Y - 1) * u, (W + 2) * u, (H + 2) * u); if (col[2]) { ctx.fillStyle = col[2]; ctx.fillRect(X * u, Y * u, W * u, H * u); } if (!F) return;
+  ctx.fillStyle = col[0]; ctx.fillRect(X * u, Y * u, F * u, T * u); ctx.fillStyle = col[1]; ctx.fillRect(X * u, (Y + T) * u, F * u, (H - T) * u);
+}
 const barShows = o => o.hp < o.maxHp || o === sel || marked.has(o) || (o.kind === 'building' && o.level > 1); // its health bar, and with it its stars
 const starH = (o, k) => !o.hq && barShows(o) ? 2 * starR(k) + 3 : 0; // how far a building's stars reach over its bar, for what is written above them
 function draw3d() {
@@ -632,10 +700,9 @@ function draw3d() {
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
   const bar = (o, wd) => {
     const q = o.kind !== 'building' && View3D.drawn ? View3D.drawn(o) : o, p = View3D.toScreen(q.x, q.y, barH(o)); if (p.behind) return; // (units glide between sim steps)
-    const f = Math.max(0, o.hp / o.maxHp), W2 = wd * k;
-    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(p.x - W2 / 2 - 1, p.y - 1, W2 + 2, 5);
-    ctx.fillStyle = o.side !== ME ? (f > 0.5 ? '#f07a5a' : '#f05a3a') : (f > 0.5 ? '#6fd35a' : f > 0.25 ? '#f2c23a' : '#f05a3a'); ctx.fillRect(p.x - W2 / 2, p.y, W2 * f, 3);
-    if (o.kind === 'unit' && o.shMax) { ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(p.x - W2 / 2 - 1, p.y + 4, W2 + 2, 4); ctx.fillStyle = ACT_COL.veil; ctx.fillRect(p.x - W2 / 2, p.y + 4, W2 * Math.max(0, Math.min(1, o.sh / o.shMax)), 3); } // the veil he carries
+    const f = Math.max(0, o.hp / o.maxHp), W2 = wd * k, whole = o.kind === 'building' && o.hp >= o.maxHp && o !== sel && !marked.has(o); // (a whole building shows its stars alone: a row of full bars hid what was hurt)
+    if (o.kind !== 'building') { manBar(p.x, p.y, W2, f, MAN_COL[o.side !== ME ? 1 : 0], bs); if (o.shMax) manBar(p.x, p.y + 2.8, W2, Math.max(0, Math.min(1, o.sh / o.shMax)), ['#a6dcec', '#5f94a6'], bs); } // (under it the veil he carries)
+    else if (!whole) lifeBar(p.x, p.y, W2, f, o.side !== ME ? BAR_COL.foe : f > 0.5 ? BAR_COL.good : f > 0.25 ? BAR_COL.mid : BAR_COL.low, bs);
     if (o.kind === 'building' && !o.hq) drawStars(o.level || 1, p.x, p.y - 1.5, starR(k) * (JU('starAt', o) || 1), bs);
   };
   if (!covered) reachLabels(reach, k);
@@ -643,16 +710,14 @@ function draw3d() {
   for (const o of g.buildings) if (o.alive && seeable(o) && o.cons == null && barShows(o)) bar(o, o.hq ? 70 : 36);
   for (const o of marked) selMark(o, k);
   // construction progress: an amber bar with the percentage over each building that is still going up
-  ctx.font = `700 ${Math.round(9 * k + 1)}px Inter,sans-serif`; ctx.textAlign = 'center';
+  ctx.font = `700 ${Math.round(8 * k + 4)}px ${F_UI}`; ctx.textAlign = 'center';
   for (const o of g.buildings) if (o.alive && o.cons != null && seeable(o)) {
     const p = View3D.toScreen(o.x, o.y, 30); if (p.behind) continue;
-    const W2 = 46 * k;
-    ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(p.x - W2 / 2 - 1.5, p.y - 1.5, W2 + 3, 7);
-    ctx.fillStyle = '#ffc94a'; ctx.fillRect(p.x - W2 / 2, p.y, W2 * o.cons, 4);
+    lifeBar(p.x, p.y, 44 * k, o.cons, BAR_COL.gold, bs, 2.6);
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)'; const t = Math.floor(o.cons * 100) + '%'; ctx.strokeText(t, p.x, p.y - 4); ctx.fillStyle = '#ffe9a8'; ctx.fillText(t, p.x, p.y - 4);
   }
   actBars(k); // what each of your buildings works towards, under its health bar (GEP 2026-12-21)
-  for (const o of g.units) if (o.alive && seeable(o) && (o.hp < o.maxHp || o.sh < o.shMax || o === sel)) bar(o, o.def.size ? 44 : o.cls === 'arm' || o.cls === 'veh' ? 26 : 16);
+  for (const o of g.units) if (o.alive && seeable(o) && (o.hp < o.maxHp * MAN_HURT || o.sh < o.shMax * MAN_HURT || o === sel)) bar(o, o.def.size ? 40 : o.cls === 'arm' || o.cls === 'veh' ? 23 : o.cls === 'cav' ? 15 : 11.5);
   kitMarks(k); // loadout diamonds beside the health bars
   if (!covered) needMarks(k); // "!" over my buildings that have something for me
   if (lines || sel) for (const u of g.units.concat(g.buildings)) {
@@ -665,7 +730,7 @@ function draw3d() {
     });
   }
   ctx.textAlign = 'center';
-  for (const t of g.texts) { if (t.own != null && t.own !== ME) continue; const p = View3D.toScreen(t.x, t.y + 14, 30 * View3D.barLift()); ctx.globalAlpha = Math.min(1, t.life / t.max * 1.5); ctx.font = `700 ${t.size + 1}px Inter,sans-serif`; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(t.str, p.x, p.y - (1 - t.life / t.max) * 14); ctx.fillStyle = t.color; ctx.fillText(t.str, p.x, p.y - (1 - t.life / t.max) * 14); }
+  battleWords(k);
   ctx.globalAlpha = 1;
   if (!covered) JU('draw', ctx, k); // what was paid, earned and sold, where it happened
   if (g.fog && g.reveal[ME].all > 0) { ctx.fillStyle = '#9cd2ff'; ctx.font = '15px "Share Tech Mono",monospace'; ctx.textAlign = 'center'; ctx.fillText(`SATELLITE VISION ${Math.ceil(g.reveal[ME].all)}s`, CW / 2, 92); }
@@ -710,7 +775,7 @@ function actOf(o) {
   return null;
 }
 function actBars(k) {
-  ctx.font = `800 ${Math.round(7 * k + 3)}px Inter,sans-serif`; ctx.textAlign = 'center';
+  const bs = cv.width / CW; ctx.font = `800 ${Math.round(8 * k + 5)}px ${F_UI}`; ctx.textAlign = 'center';
   for (const o of g.buildings) {
     if (!o.alive || o.cons != null || !seeable(o)) continue;
     const own = o.side === ME, a = own ? actOf(o) : null;
@@ -718,15 +783,12 @@ function actBars(k) {
     const p = View3D.toScreen(o.x, o.y, barH(o)); if (p.behind) continue;
     const W2 = (o.hq ? 70 : 36) * k;
     if (a) { // under the health bar's place (the bar shows when hurt, levelled or selected)
-      const y = p.y + 6, f = Math.max(0, Math.min(1, a.f));
-      ctx.fillStyle = 'rgba(0,0,0,.62)'; ctx.fillRect(p.x - W2 / 2 - 1, y - 1, W2 + 2, 5);
-      ctx.fillStyle = a.c; ctx.fillRect(p.x - W2 / 2, y, W2 * f, 3);
-      if (!a.hold && f > 0.02) { ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(p.x - W2 / 2 + W2 * f - 1, y, 1, 3); } // a bright tip: it moves
+      const f = Math.max(0, Math.min(1, a.f)); lifeBar(p.x, p.y + 6.3, W2, f, [a.c, '#0d1521'], bs, 2.4);
+      if (!a.hold && f > 0.02) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(p.x - W2 / 2 + W2 * f - 1, p.y + 6.3, 1, 2.4); } // a bright tip: it moves
     }
     if (o.up) { // a level or an Age refit under way, above the level's stars: everyone who can see the building sees the work, as with construction
       const u = o.up, f = Math.max(0, Math.min(1, u.p)), y = p.y - 7 - starH(o, k), age = u.k === 'age', W3 = 40 * k;
-      ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(p.x - W3 / 2 - 1.5, y - 1.5, W3 + 3, 6);
-      ctx.fillStyle = age ? '#ffb04a' : '#ffd35c'; ctx.fillRect(p.x - W3 / 2, y, W3 * f, 3);
+      lifeBar(p.x, y, W3, f, age ? ['#ffb04a', '#2e1b07'] : BAR_COL.gold, bs, 2.4);
       if (own) { const t = `${age ? '▲ AGE ' + S.BUILDINGS[u.to].age : '▲ LV ' + (o.level + 1)} · ${Math.ceil(S.upLeft(g, o))}s`; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(t, p.x, y - 4); ctx.lineJoin = 'miter'; ctx.fillStyle = age ? '#ffc77a' : '#ffe9a8'; ctx.fillText(t, p.x, y - 4); needTag(o, t, p.x, y - 4); } // (round joins: no spike over the A)
     }
   }
@@ -888,7 +950,7 @@ function reachRings() {
 }
 // what the circles say, written on each where it shows best: ahead of the building, else the nearest part of it in view
 function reachLabels(list, k) {
-  ctx.font = `700 ${Math.max(12, Math.round(10 * k + 2))}px Inter,sans-serif`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  ctx.font = `700 ${Math.max(14, Math.round(11 * k + 4))}px ${F_UI}`; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
   list.forEach((q, n) => {
     for (let i = 0; i < 24; i++) {
       const a = (ME ? Math.PI : 0) + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 12 + (n ? 0.2 : -0.2), x = q.x + Math.cos(a) * q.r, y = q.y + Math.sin(a) * q.r;
@@ -947,34 +1009,49 @@ function tap3d(e) {
 const pct = (a, b) => Math.max(0, Math.min(100, a / b * 100));
 function hudSide(side, enemy) {
   const P = g.players[side], hq = g.buildings.find(b => b.hq && (b.pl != null ? b.pl : b.side) === side); // (side: my player, or the enemy side)
-  if (g.mode !== 'match') return side ? `<span class="k">Red</span><b class="mono" style="color:var(--foe)">${g.units.filter(u => u.alive && u.side === 1).length} units</b>`
-    : `<span class="agechip">Sandbox</span><div class="stat"><span class="k">Blue</span><b>${g.units.filter(u => u.alive && u.side === 0).length} <small>units</small></b></div>${scenario ? `<div class="stat"><span class="k">Scenario</span><b style="color:var(--text)">${esc(scenario.n)}</b></div>` : ''}`;
+  if (g.mode !== 'match') return side ? `<i class="ic ic-foe"></i><span class="k">Red</span><b class="mono">${g.units.filter(u => u.alive && u.side === 1).length} units</b>`
+    : `<span class="agechip"><span class="ag"><b>Sandbox</b></span></span><div class="stat army"><i class="ic ic-army"></i><span class="k">Blue</span><b>${g.units.filter(u => u.alive && u.side === 0).length} <small>units</small></b></div>${scenario ? `<div class="stat"><i class="ic ic-kills"></i><span class="k">Scenario</span><b>${esc(scenario.n)}</b></div>` : ''}`;
   if (enemy) { // one entry per enemy base (two on the island map)
     const hqs = g.players.length > 2 ? S.teamOf(g, side).map(Q => g.buildings.find(b => b.hq && b.pl === Q.id)) : [hq], two = hqs.length > 1;
     return hqs.map((hq, i) => {
-      if (two && (!hq || !hq.alive)) return `<span class="k">Enemy ${i ? 'south' : 'north'}</span><span class="k" style="color:var(--dim)">base fallen</span>`;
+      const name = `<i class="ic ic-foe"></i><span class="k">${two ? 'Enemy ' + (i ? 'south' : 'north') : 'Enemy'}</span>`;
+      if (two && (!hq || !hq.alive)) return name + '<span class="q">base fallen</span>';
       const known = hq && (S.visible(g, ME, hq) || g.seen[ME].has(hq.id));
       const m = hq && g.seen[ME].get(hq.id);
       const f = hq && S.visible(g, ME, hq) ? hq.hp / hq.maxHp : m ? m.hp / m.maxHp : null;
-      return `<span class="k">${two ? 'Enemy ' + (i ? 'south' : 'north') : 'Enemy'}</span>${known ? `<b class="mono" style="color:${COL[side]}">AGE ${m ? m.age : hq.age}</b>` : '<span class="k" style="color:var(--dim)">base not scouted</span>'}${f != null ? `<span class="bar" title="Enemy HQ, last seen"><i style="width:${pct(f, 1)}%;background:linear-gradient(90deg,${DARK[side]},${COL[side]})"></i></span>` : ''}`;
+      return `${name}${known ? `<b class="mono">Age ${m ? m.age : hq.age}</b>` : '<span class="q">Base not scouted</span>'}${f != null ? `<span class="bar" title="Enemy HQ, last seen"><i style="width:${pct(f, 1)}%"></i></span>` : ''}`;
     }).join(two ? '<span class="sep"></span>' : '');
   }
-  const pow = P.age <= 2 ? 'Manpower' : 'Energy';
-  const res = P.research ? `<div class="stat"><span class="k">Researching</span><b>Age ${P.age + 1} <small>${Math.ceil(P.research)}s</small></b></div>` : '';
-  const RN = S.RACES && S.RACES[P.race];
-  return `<span class="agechip" title="${esc((RN ? RN.name + ': ' : '') + S.AGES[P.age])}">Age ${P.age} · ${esc(eraOf(P.age, P))}</span>
-    <div class="stat mat"><span class="k">Material</span><b class="num">${Math.floor(myMat())}<small>+${+P.income.toFixed(1)}/s</small></b></div>
-    <div class="stat pow" title="Used / available. Your HQ and the ${pow} buildings in the Economy tab give it; every other building except walls uses some. Over the limit, units train slower, strikes and spies come later and shields recharge slower."><span class="k">${pow}</span><b class="num ${P.ratio < 1 ? 'warn' : ''}">${P.demand}/${+P.supply.toFixed(1)}${P.ratio < 1 ? `<small style="color:#ff8a6a">${Math.round(P.ratio * 100)}% speed</small>` : ''}</b></div>
-    ${res}
-    <div class="stat" title="Your HQ"><span class="k">HQ ${hq && hq.alive ? Math.ceil(hq.hp / hq.maxHp * 100) : 0}%</span><span class="bar"><i style="width:${hq && hq.alive ? pct(hq.hp, hq.maxHp) : 0}%;background:linear-gradient(90deg,${DARK[ME]},${COL[ME]})"></i></span></div>${allyStat()}
-    ${P.perks.length ? `<div class="perkchips">${P.perks.map(k => `<span class="perkchip" title="${esc(S.PERKS[k].text)}">${esc(S.PERKS[k].name)}</span>`).join('')}</div>` : ''}`;
+  const pow = P.age <= 2 ? 'Manpower' : 'Energy', RN = S.RACES && S.RACES[P.race], up = hq && hq.alive, hp = up ? Math.ceil(hq.hp / hq.maxHp * 100) : 0;
+  // the Age: its medallion's ring fills with the research, or with the Material saved for it
+  const ac = P.age < S.MAX_AGE ? S.ageUpCost(g, MEP) : null, T = S.AGE_TIME[P.age] || 1, way = P.research ? 1 - P.research / T : ac ? Math.min(1, myMat() / ac) : 1, go = !P.research && ac != null && way >= 1;
+  const next = P.research ? `Age ${P.age + 1} in ${Math.ceil(P.research)} s` : ac == null ? 'The last Age' : go ? `Age ${P.age + 1} is ready` : `Age ${P.age + 1}: ${Math.floor(way * 100)}%`;
+  const n = S.armyOf(g, MEP, MYK), cap = S.unitCap(g, MEP, MYK);
+  return `<span class="agechip" title="${esc((RN ? RN.name + ': ' : '') + S.AGES[P.age])}. ${P.research ? 'The ring shows the research of the next Age' : ac == null ? 'Your last Age' : `The ring fills as you save the ${nfmt(ac)} Material for Age ${P.age + 1}; your HQ starts it`}"><i class="medal${go ? ' go' : ''}" style="--p:${Math.floor(way * 100)}"><b>${ROMAN[P.age]}</b></i><span class="ag"><b>${esc(eraOf(P.age, P))}</b><small${go ? ' class="go"' : ''}>${next}</small></span></span>
+    <div class="stat mat" title="Material, and how much comes in a second"><i class="ic ic-mat"></i><span class="k">Material</span><b class="num">${Math.floor(myMat())}<small>+${+P.income.toFixed(1)}/s</small></b></div>
+    <div class="stat pow" title="Used / available. Your HQ and the ${pow} buildings in the Economy tab give it; every other building except walls uses some. Over the limit, units train slower, strikes and spies come later and shields recharge slower."><i class="ic ic-${P.age <= 2 ? 'man' : 'nrg'}"></i><span class="k">${P.ratio < 1 ? `<em>${Math.round(P.ratio * 100)}% speed</em>` : pow}</span><b class="num ${P.ratio < 1 ? 'warn' : ''}">${P.demand}<small>/${+P.supply.toFixed(1)}</small></b></div>
+    <div class="stat army${n >= cap ? ' full' : ''}" title="Your units on the field; at ${cap} your buildings stop sending more"><i class="ic ic-army"></i><span class="k">Army</span><b class="num">${n}<small>/${cap}</small></b></div>
+    <div class="stat hqs${hp < 35 ? ' low' : ''}" title="Your HQ. Lose it and you lose the match"><i class="ic ic-hq"></i><span class="k">HQ <b class="num">${hp}%</b></span><span class="bar"><i style="width:${up ? pct(hq.hp, hq.maxHp) : 0}%"></i></span></div>${allyStat()}
+    ${P.perks.length ? `<div class="perkchips${CHIPS.few ? ' tiny' : ''}" style="--k:${CHIPS.k}px">${P.perks.map(k => `<span class="perkchip" style="--t:${medalCol(k)}" title="${esc(S.PERKS[k].name)}: ${esc(S.PERKS[k].text)}">${emblem(k)}${esc(S.PERKS[k].name)}</span>`).join('')}</div>` : ''}`;
 }
+// The perks stand in one row as their emblems (the name and what it does are in the tip). topFit has it measured before it takes the
+// bar's height; the answer goes into the markup above, so a redraw does not blink.
+const CHIPS = { few: true, k: 30 }; // few: the emblems alone; k: how wide an emblem may be
+function chipFit() {
+  const P = g && g.mode === 'match' && g.players[MEP], el = P && $('hudP').querySelector('.perkchips'); if (!el) return;
+  CHIPS.few = true; el.classList.add('tiny'); // (round 5: always the medallions; six plates of words were a line nobody reads twice)
+  // as big as fits in one row; under 26 px it takes two rows of small ones, which stand no higher than the numbers beside them
+  const n = P.perks.length, room = el.clientWidth - 2, fit = c => Math.floor((room - (c - 1) * 4) / c), own = el.offsetTop > el.parentNode.firstElementChild.offsetTop + 20;
+  CHIPS.k = Math.min(own ? 24 : 30, fit(n)); if (CHIPS.k < 26 && !own) CHIPS.k = Math.max(16, Math.min(24, fit(Math.ceil(n / 2))));
+  el.style.setProperty('--k', CHIPS.k + 'px');
+}
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 // the island map: my ally's base (its own Age and HQ)
 function allyStat() {
   if (g.players.length < 3) return '';
   return S.teamOf(g, ME).filter(Q => Q.id !== MEP).map(Q => {
     const hq = g.buildings.find(b => b.hq && b.pl === Q.id), c = g.cmdrs && g.cmdrs.find(x => x.pl === Q.id && x.k === 0), up = hq && hq.alive;
-    return `<div class="stat" title="Your ally's base"><span class="k">Ally${c && !c.ai ? ' ' + esc(c.name) : ''}</span><b class="num">${up ? 'Age ' + Q.age : '<small>base fallen</small>'}</b>${up ? `<span class="bar"><i style="width:${pct(hq.hp, hq.maxHp)}%;background:linear-gradient(90deg,${DARK[ME]},${COL[ME]})"></i></span>` : ''}</div>`;
+    return `<div class="stat hqs ally" title="Your ally's base"><i class="ic ic-shield"></i><span class="k">Ally${c && !c.ai ? ' ' + esc(c.name) : ''} <b class="num">${up ? 'Age ' + Q.age : ''}</b></span>${up ? `<span class="bar"><i style="width:${pct(hq.hp, hq.maxHp)}%"></i></span>` : '<b><small>base fallen</small></b>'}</div>`;
   }).join('');
 }
 let lastHud = ['', ''], lastMk = '';
@@ -1000,8 +1077,8 @@ function openMarket(on) { openHQ('perks', on); }
 const toggleHQ = w => openHQ(w, !(mkOpen() && hqWin === w));
 $('perks').addEventListener('click', e => { if (e.target === e.currentTarget) openMarket(false); }); // a click beside the window closes it
 function hqHead(P, title) {
-  return `<div class="mkhead"><div><div class="eyebrow">HQ · Age ${P.age} · ${esc(eraOf(P.age, P))}</div><h2>${title}</h2></div><button class="x" data-mclose aria-label="Close">✕</button></div>
-    <div class="hqwins" role="tablist">${HQ_WINS.map(([w, n, k]) => `<button class="hqw${w === hqWin ? ' cur' : ''}" data-hqwin="${w}" role="tab" aria-selected="${w === hqWin}">${n}<span class="kbd">${k}</span></button>`).join('')}</div>`;
+  return `<div class="mkhead"><div><div class="eyebrow">HQ · Age ${P.age} · ${esc(eraOf(P.age, P))}</div><h2>${title}</h2></div>
+    <div class="hqwins" role="tablist">${HQ_WINS.map(([w, n, k]) => `<button class="hqw${w === hqWin ? ' cur' : ''}" data-hqwin="${w}" role="tab" aria-selected="${w === hqWin}">${n}<span class="kbd">${k}</span></button>`).join('')}</div><button class="x" data-mclose aria-label="Close">✕</button></div>`;
 }
 const setTxt = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
 const setW = (el, f) => { const v = (Math.max(0, Math.min(1, f)) * 100).toFixed(1) + '%'; if (el && el.style.width !== v) el.style.width = v; };
@@ -1022,11 +1099,19 @@ function mkState(k, P) { // what a card shows: { st: own|lock|full|poor|ok, pric
   if (P.perks.includes(k)) return { st: 'own', price, label: '✓ Yours' };
   if ((d.minAge || 1) > P.age) return { st: 'lock', price, label: `From Age ${d.minAge}` };
   if (d.maxAge && P.age > d.maxAge) return { st: 'lock', price, label: 'No Age left' };
-  if (!S.perkSlots(g, MEP)) return { st: 'full', price, label: `All ${S.PERKS_PER_AGE * P.age} bought` };
+  if (!S.perkSlots(g, MEP)) return { st: 'full', price, label: '' }; // (said once, over the cards)
   const mm = myMat();
   if (mm < price) return { st: 'poor', price, label: `Need ${nfmt(price - mm)} more` };
   return { st: 'ok', price, label: 'Buy' };
 }
+// What a card says: its number big, the rest beside it ("+15%", "health for all units").
+function bigText(t) {
+  const m = /^(\+[\d.]+%) (.+)$/.exec(t) || /^\+(\d+) Material\/s (.+)$/.exec(t), n = /^([A-Z][^:]+): (\+[\d.]+%) (.+)$/.exec(t), up = x => x[0].toUpperCase() + x.slice(1);
+  if (m) return [/%/.test(m[1]) ? m[1] : `+${m[1]}/s`, /%/.test(m[1]) ? up(m[2]) : 'Material ' + m[2]];
+  if (n) return [n[2], `${n[1]}: ${n[3]}`];
+  const f = /([+]?\d[\d,.]*(?:%|(?= Material)| s\b)?)/.exec(t); return [f && /%| s$/.test(f[1]) || f && / Material/.test(t) ? f[1] : '', t];
+}
+const bigHtml = t => { const [b, x] = bigText(t); return `<span class="ef">${b ? `<em>${esc(b)}</em>` : ''}<small>${esc(x)}</small></span>`; };
 const mkPrice = (k, price, P) => price > 0 ? nfmt(price) : 'Free';
 const mkText = (k, P) => k === 'plunder' && !P.perks.includes(k) ? `Gain ${nfmt(S.PERKS.plunder.plunder * S.AGE_K[P.age])} Material now${P.age < S.MAX_AGE ? ' (more in later Ages)' : ''}` : S.PERKS[k].text;
 function marketTick() {
@@ -1041,21 +1126,23 @@ function marketTick() {
   if (key !== lastMk && !pressing) {
     lastMk = key;
     const pips = Array.from({ length: all }, (_, i) => `<i class="${i < used ? 'on' : ''}"></i>`).join('');
-    const R = S.RACES && S.RACES[P.race], cheap = R && R.perkK && R.perkK < 1 ? ` ${esc(R.name)} pays ${Math.round((1 - R.perkK) * 100)}% less (Adaptable).` : '';
-    const owned = P.perks.length ? `<div class="mkown"><span class="k">Your perks</span>${P.perks.map(k => `<span class="perkchip" title="${esc(S.PERKS[k].text)}">${esc(S.PERKS[k].name)}</span>`).join('')}</div>` : '';
+    const R = S.RACES && S.RACES[P.race], cheap = R && R.perkK && R.perkK < 1 ? ` · ${esc(R.name)} pays ${Math.round((1 - R.perkK) * 100)}% less` : '';
+    // mine first: a gold medallion each, and an empty setting for every one I can still pick
+    const mine = P.perks.map(k => `<div class="mkm" title="${esc(S.PERKS[k].text)}">${medal(k, true)}<span><b>${esc(S.PERKS[k].name)}</b><small>${esc(bigText(S.PERKS[k].text)[0])}</small></span></div>`)
+      .concat(Array.from({ length: left }, () => `<div class="mkm free">${medal('')}<span><b>Free place</b><small>Pick a perk below</small></span></div>`));
     el.innerHTML = `<div class="slate mk" role="dialog" aria-label="Perk market">${hqHead(P, 'Perk market')}
-      <p>Each Age opens ${S.PERKS_PER_AGE} more perks to buy; each one lasts the whole match. A slot you leave open is kept for later Ages. Prices rise with each Age.${cheap}</p>
-      <div class="mkslots"><span class="pips">${pips}</span><b>${left ? `${left} of ${all} left by Age ${P.age}` : `All ${all} perks of Age ${P.age} bought`}</b>${left || P.age >= S.MAX_AGE ? '' : '<span>· two more come with the next Age</span>'}<span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="mkslots"><span class="pips">${pips}</span><b>${left ? `${left} of ${all} left by Age ${P.age}` : `All ${all} perks of Age ${P.age} bought`}</b><span>${P.age >= S.MAX_AGE ? 'they last all match' : `${S.PERKS_PER_AGE} more with Age ${P.age + 1}, they last all match`}${cheap}</span><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="mkown${mine.length > 4 ? ' many' : ''}" style="--n:${mine.length}">${mine.join('')}</div>
       <div class="mktabs" role="tablist">${S.PERK_TAGS.map(([t, n], i) => `<button class="mkt" data-mktab="${t}" role="tab" title="${esc(n)} · key ${i + 1}">${esc(n)}<span class="n"></span></button>`).join('')}</div>
-      <div class="pg mkg">${S.PERK_KEYS.map(k => `<button class="card mkc" data-buyperk="${k}"><b>${esc(S.PERKS[k].name)}</b><small>${esc(mkText(k, P))}</small><span class="mkp"><span class="c"></span><i></i></span></button>`).join('')}</div>
-      ${owned}<small class="mute">P opens and closes the market · 1-5 pick a tab · H the unit shop · C hero upgrades · the battle keeps running.</small></div>`;
+      <div class="pg mkg">${S.PERK_KEYS.map(k => `<button class="card mkc" data-buyperk="${k}">${medal(k)}<b>${esc(S.PERKS[k].name)}</b>${bigHtml(mkText(k, P))}<span class="mkp"><span class="c"></span><i></i></span></button>`).join('')}</div>
+      <small class="mute">P opens and closes the market · 1-5 pick a tab · H the unit shop · U hero upgrades · the battle keeps running</small></div>`;
     mkShowTab(mkTab);
   }
   setTxt($('mkMat'), nfmt(myMat()));
   const ready = {};
   el.querySelectorAll('[data-buyperk]').forEach(b => {
     const k = b.dataset.buyperk, x = mkState(k, P), c = b.querySelector('.c'), l = b.querySelector('i'), pv = x.st === 'own' ? '' : mkPrice(k, x.price, P);
-    if (b.dataset.st !== x.st) { b.dataset.st = x.st; b.disabled = x.st !== 'ok'; b.className = 'card mkc ' + x.st; }
+    if (b.dataset.st !== x.st) { b.dataset.st = x.st; b.disabled = x.st !== 'ok'; b.className = 'card mkc ' + x.st; b.querySelector('.mdl').classList.toggle('own', x.st === 'own'); }
     if (c.textContent !== pv) c.textContent = pv;
     if (l.textContent !== x.label) l.textContent = x.label;
     if (x.st === 'ok') { const t = S.PERKS[k].tag; ready[t] = (ready[t] || 0) + 1; }
@@ -1069,11 +1156,16 @@ function marketTick() {
 // or in the field with its health).
 const SHOP_N = [1, 5, 10];
 const heroSym = k => k === 'aura' ? '⚑' : '⚔';
+// its key figures as signs and numbers, what it is in one line, what it does in two or three (all of it when you point at it)
+function shopText(key, U, max, age) {
+  const w = !U.support && U.weapons[0], is = [age, S.CLS[U.cls], `armor ${U.armor}`, w ? `${S.TYPES[w.type].toLowerCase()} ${w.pen}` : 'unarmed', w && (w.airOnly ? 'air only' : w.air && 'hits air')].filter(Boolean).join(' · ');
+  return `${figs(keyFigs({ unit: key }))}<small class="ust" title="${esc(unitLine(U))}">${esc(is)}</small><small class="uw" title="${esc(sentence(U.blurb))}">${esc(cutText(sentence(U.blurb), max))}</small>`;
+}
 function shopCard(kind, key, P) {
   const U = key && S.UNITS[key], what = kind === 'aa' ? 'Anti-air' : 'Recruit';
   if (!U) return `<div class="card ucard off"><div class="uh"><b>${what}</b><span class="tag">From Age 2</span></div><small>Ground anti-air guns come with Age 2, with the first aircraft. They keep behind your front line and shoot only at aircraft.</small></div>`;
-  return `<div class="card ucard" data-shopcard="${kind}"><div class="uh"><b>${esc(U.name)}</b><span class="tag">${what}</span></div>
-    <small>Marches out at once. ${esc(U.blurb || '')}</small><small class="ust">${esc(unitLine(U))}</small>
+  return `<div class="card ucard" data-shopcard="${kind}"><div class="uh">${portrait(key, P.race)}<b>${esc(U.name)}</b><span class="tag">${what}</span></div>
+    ${shopText(key, U, 96)}${hitRows(roleOf({ unit: key, age: U.age }).hits)}
     <div class="ubuy">${SHOP_N.map(n => `<button class="mi" data-shop="${kind}" data-n="${n}"><span class="n">${n} ×</span><span class="c"></span></button>`).join('')}</div></div>`;
 }
 function heroCard(kind, key, P) {
@@ -1083,8 +1175,8 @@ function heroCard(kind, key, P) {
   if (h) foot = `<div class="ubar hp"><i data-uhp="${kind}"></i></div><div class="ust"><span class="tag on">In the field</span> <span class="uv" data-uhpv="${kind}"></span></div>`;
   else if (tr) foot = `<div class="ubar tr"><i data-utr="${kind}"></i></div><div class="urow"><span class="ust"><span class="tag mk">Training</span> <span class="uv" data-utrv="${kind}"></span></span><button class="mi ux" data-hcancel="${kind}"><span class="n">Call off <span class="c">+${nfmt(tr.cost)}</span></span></button></div>`;
   else foot = `<button class="mi" data-train="${key}"><span class="n">Train · ${S.heroTime(key)} s <span class="c"></span></span><small></small></button>`;
-  return `<div class="card ucard hero" data-herocard="${kind}"><div class="uh"><b>${heroSym(kind)} ${esc(TU.name)}</b><span class="tag">${S.HERO_NAME[kind]}</span></div>
-    <small>${esc(TU.blurb || '')}</small><small class="ust">${TU.age !== P.age ? `Age ${TU.age} · ` : ''}${esc(unitLine(TU))}</small>${foot}
+  return `<div class="card ucard hero" data-herocard="${kind}"><div class="uh">${portrait(TU === U ? key : Object.keys(S.UNITS).find(k => S.UNITS[k] === TU) || key, P.race)}<b>${heroSym(kind)} ${esc(TU.name)}</b><span class="tag">${S.HERO_NAME[kind]}</span></div>
+    ${shopText(TU === U ? key : Object.keys(S.UNITS).find(k => S.UNITS[k] === TU) || key, TU, 130, TU.age !== P.age ? `Age ${TU.age}` : '')}${foot}
     <button class="ulink" data-hqwin="heroes">Hero upgrades · ${nUp ? `${nUp} on it` : 'none yet'}<span class="kbd">U</span></button></div>`;
 }
 function shopTick(P) {
@@ -1095,10 +1187,9 @@ function shopTick(P) {
   if (key !== lastMk && !pressing) {
     lastMk = key;
     el.innerHTML = `<div class="slate mk hq" role="dialog" aria-label="Unit shop">${hqHead(P, 'Unit shop')}
-      <p>Recruits and anti-air guns march out at once, at a price above a spawner's (spawners make theirs for free). A commander or a champion trains at the HQ first; you can have one of each in the field.</p>
-      <div class="mkslots"><b>Units <span class="mono" id="usCap"></span></b><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="mkslots"><b>Units <span class="mono" id="usCap"></span></b><span>Recruits and anti-air guns march out at once; a commander or a champion trains first, one of each in the field</span><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
       <div class="pg ushop">${shopCard('inf', inf, P)}${shopCard('aa', aa, P)}${heroCard('aura', off.aura, P)}${heroCard('champion', off.champion, P)}</div>
-      <small class="mute">H opens and closes the unit shop · P the perk market · C hero upgrades · the battle keeps running.</small></div>`;
+      <small class="mute">H opens and closes the unit shop · P the perk market · U hero upgrades · the battle keeps running</small></div>`;
   }
   const mm = myMat(), n = S.armyOf(g, MEP), cap = S.unitCap(g, MEP);
   setTxt($('mkMat'), nfmt(mm)); setTxt($('usCap'), `${n}/${cap}`);
@@ -1164,23 +1255,22 @@ function huTick(P) {
     const name = kind => { const h = S.heroOf(g, MEP, kind); return (h ? h.def : S.UNITS[off[kind]]).name; };
     const card = k => {
       const d = S.HERO_UPS[k], r = S.heroRanks(P, k), pips = d.ranks ? `<span class="hpips">${Array.from({ length: d.ranks }, (_, i) => `<i class="${i < r ? 'on' : ''}" title="Rank ${i + 1}: Age ${S.heroRankAge(d, i + 1)}"></i>`).join('')}</span>` : '';
-      return `<button class="card mkc huc" data-heroup="${k}" data-g="${d.hero} ${d.ranks ? 'r' : 't'}"><b>${esc(d.name)}</b>${pips}<small>${esc(d.text)}${d.ranks ? ` per rank` : ''}</small><span class="mkp"><span class="c"></span><i></i></span></button>`;
+      return `<button class="card mkc huc" data-heroup="${k}" data-g="${d.hero} ${d.ranks ? 'r' : 't'}">${medal(k)}<b>${esc(d.name)}</b>${pips}<small>${esc(d.text)}${d.ranks ? ` per rank` : ''}</small><span class="mkp"><span class="c"></span><i></i></span></button>`;
     };
     const grp = (kind, t) => `<div class="hugrp" data-hugrp="${kind} ${t}">${t === 'r' ? 'Ranks · one more opens each Age' : 'Talents · one each, from their Age'}</div>` + S.HERO_UP_KEYS.filter(k => S.HERO_UPS[k].hero === kind && !!S.HERO_UPS[k].ranks === (t === 'r')).map(card).join('');
     el.innerHTML = `<div class="slate mk hq" role="dialog" aria-label="Hero upgrades">${hqHead(P, 'Hero upgrades')}
-      <p>Upgrades for your commander and your champion last the whole match: the one in the field gets them at once, and so does every later one, in every Age. Each rank costs the same whenever you buy it.</p>
-      <div class="mkslots"><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
+      <div class="mkslots"><span>They last all match, for the hero in the field and every later one</span><span class="mkmat">Material <b class="num" id="mkMat"></b></span></div>
       <div class="mktabs" role="tablist">${S.HERO_KINDS.map((kind, i) => `<button class="mkt" data-hutab="${kind}" role="tab" title="key ${i + 1}">${heroSym(kind)} ${S.HERO_NAME[kind]} · ${esc(name(kind))}<span class="n"></span></button>`).join('')}</div>
       ${S.HERO_KINDS.map(kind => `<div class="husum" data-husum="${kind}">${esc(huSummary(P, kind))}</div>`).join('')}
       <div class="pg mkg hug">${S.HERO_KINDS.map(kind => grp(kind, 'r') + grp(kind, 't')).join('')}</div>
-      <small class="mute">U opens and closes this window · 1-2 pick a hero · H the unit shop · P the perk market · the battle keeps running.</small></div>`;
+      <small class="mute">U opens and closes this window · 1-2 pick a hero · H the unit shop · P the perk market · the battle keeps running</small></div>`;
     huShowTab(huTab);
   }
   setTxt($('mkMat'), nfmt(myMat()));
   const ready = {};
   el.querySelectorAll('[data-heroup]').forEach(b => {
     const k = b.dataset.heroup, x = huState(k, P), pv = x.st === 'own' ? '' : nfmt(x.price);
-    if (b.dataset.st !== x.st) { b.dataset.st = x.st; b.disabled = x.st !== 'ok'; b.className = 'card mkc huc ' + x.st; }
+    if (b.dataset.st !== x.st) { b.dataset.st = x.st; b.disabled = x.st !== 'ok'; b.className = 'card mkc huc ' + x.st; b.querySelector('.mdl').classList.toggle('own', x.st === 'own'); }
     setTxt(b.querySelector('.c'), pv); setTxt(b.querySelector('.mkp i'), x.label);
     if (x.st === 'ok') { const t = S.HERO_UPS[k].hero; ready[t] = (ready[t] || 0) + 1; }
   });
@@ -1214,7 +1304,7 @@ function topFit() {
   const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   el.className = 'fit';
   const second = wide($('hudE')) + gap + wide($('topbtns')), need = wide(rows[0]) + gap + second <= room ? 1 : second <= room ? 2 : 3;
-  TOP.rows = Math.max(TOP.rows, need); el.className = 'rows' + TOP.rows;
+  TOP.rows = Math.max(TOP.rows, need); el.className = 'rows' + TOP.rows; chipFit();
   rows.forEach((r, i) => { r.style.minHeight = ''; TOP.h[i] = Math.max(TOP.h[i], Math.ceil(r.getBoundingClientRect().height)); r.style.minHeight = TOP.h[i] + 'px'; });
   topPlace();
 }
@@ -1229,92 +1319,98 @@ function banner(t, sub, note, ms, wait) { // wait: seconds until it comes up
 }
 
 // ---------- icons ----------
-// Every building's icon shows what it makes or does, so a new player can almost guess it from the bar (GEP 2026-12-19): a bow
-// for the building that trains archers, a tank lobbing a shell along a dashed arc for artillery, a plane dropping a bomb for
-// bombers, a gun pointing at flak bursts for anti-air. 24 x 24 line drawings in the Age's colour (stroke = currentColor);
-// FL parts are filled with a light wash of the same colour so silhouettes read at 30 px. iconKey(d) picks one from what the
-// building's unit or weapons actually do, so the race buildings get the right one without a table of their own.
-const FL = ' fill="currentColor" fill-opacity=".3"', SOLID = ' fill="currentColor" stroke="none"', ARC = ' stroke-dasharray="1.4 2.3"';
-const UP = '<path d="M17.5 6.5L20 4l2.5 2.5M20 4v6"/>'; // "more of it": support buildings that raise a number
-const BOOM = (x, y) => `<path d="M${x} ${y - 3.2}v1.8M${x - 2.6} ${y - 2}l1.2 1.1M${x + 2.6} ${y - 2}l-1.2 1.1M${x - 3} ${y + 0.6}h6"/>`; // a shell landing
+// Every building's icon shows what it makes or does, so a new player can almost guess it (GEP 2026-12-19): a bow for the
+// building that trains archers, a tank with its gun up for artillery, a gun pointing at a burst for anti-air. 24 x 24, solid
+// shapes in one colour (currentColor) that still read at 12 px: the emblem on a card, a tab, a line of the tooltip; the painted
+// portrait beside it shows the thing itself. iconKey(d) picks one from what the building's unit or weapons actually do, so the
+// race buildings get the right one without a table of their own.
+const THICK = w => ` fill="none" stroke="currentColor" stroke-width="${w}"`; // a line w thick; everything else is filled
+const UP = '<path d="M19.4 1l4.2 4.8h-2.5v5.4h-3.4V5.8h-2.5z"/>'; // "more of it": support buildings that raise a number
+const HOLE = (x, y, r) => `M${x} ${y - r}a${r} ${r} 0 1 0 0 ${2 * r} ${r} ${r} 0 0 0 0-${2 * r}z`; // a round hole (or disc) in a path
+const BLADE = '<path d="M21.7 2.3l-1 3.7L9.1 17.5l-2.6-2.6L18 3.3z"/><path d="M4.7 13.5l5.8 5.8"' + THICK(2.2) + '/><path d="M6.6 17.4l-3 3"' + THICK(2.8) + '/>';
+const MISSILE = `<path d="M12 .8c2.4 2.3 3.5 5.2 3.5 8.4v7.3h-7V9.2c0-3.2 1.1-6.1 3.5-8.4z${HOLE(12, 8.8, 1.5)}M7 11.4v6.8l-4 2.4v-3.4zM17 11.4v6.8l4 2.4v-3.4zM9.6 18h4.8L12 23.2z"/>`;
+const TRACKS = `<path d="M4.2 15.6h14.6a3.3 3.3 0 0 1 0 6.6H4.2a3.3 3.3 0 0 1 0-6.6z${HOLE(5.4, 18.9, 1.3)}${HOLE(11.5, 18.9, 1.3)}${HOLE(17.6, 18.9, 1.3)}"/>`;
+const COINS = '<ellipse cx="12" cy="5.8" rx="8.8" ry="3.8"/><path d="M3.2 8.9c1.7 1.8 5 2.9 8.8 2.9s7.1-1.1 8.8-2.9v2.9c0 2.1-3.9 3.8-8.8 3.8s-8.8-1.7-8.8-3.8zM3.2 15.1c1.7 1.8 5 2.9 8.8 2.9s7.1-1.1 8.8-2.9V18c0 2.1-3.9 3.8-8.8 3.8S3.2 20.1 3.2 18z"/>';
+const ANCHOR = '<circle cx="12" cy="4.2" r="2.5"' + THICK(2.2) + '/><path d="M12 7v13.6"' + THICK(2.8) + '/><path d="M7.6 10.4h8.8"' + THICK(2.6) + '/><path d="M3.4 14.2c.8 4.4 4 7 8.6 7s7.8-2.6 8.6-7"' + THICK(2.8) + '/><path d="M.6 16.8l2.7-5.2 4 4.2zM23.4 16.8l-2.7-5.2-4 4.2z"/>';
+const HULL = '<path d="M.6 14.4h22.8L20.4 20.6H4.2z"/>';
 const ICON = {
   // build bar tabs
-  spawner: '<path d="M4 4l11 11M20 4L9 15M6 17l-2 3M18 17l2 3M7 14l3 3M17 14l-3 3"/>',
-  special: '<path d="M12 3l2.2 6.3L20.5 12l-6.3 2.7L12 21l-2.2-6.3L3.5 12l6.3-2.7z"/>',
-  defense: '<path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/><path d="M12 7v10M8 11h8"/>',
-  intel: '<path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
-  support: '<path d="M14.5 5.5l4 4-2 2-4-4zM12.5 7.5l4 4-9 9-4-4z"/><path d="M15 3l6 6"/>',
-  econ: '<ellipse cx="12" cy="6.5" rx="7" ry="3"/><path d="M5 6.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5M5 11.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
-  wall: '<path d="M3 6h18v13H3zM3 10.3h18M3 14.6h18M9 6v4.3M15 10.3v4.3M9 14.6V19M15 6v4.3"/>',
-  mine: '<circle cx="12" cy="14" r="5"' + FL + '/><path d="M12 3v4M4.5 7l2.5 2.5M19.5 7L17 9.5M2.5 14h3M18.5 14h3"/>',
-  strike: '<path d="M13 4c3.5 0 7 3.5 7 7l-8.5 8.5-7-7z"/><path d="M8 13l-3.5 1-2 4.5 4.5-2 1-3.5M15 9h.01"/>',
+  spawner: BLADE + '<g transform="matrix(-1 0 0 1 24 0)">' + BLADE + '</g>',
+  special: '<path d="M11 2.2l2.8 7.6 7.6 2.8-7.6 2.8L11 23l-2.8-7.6L.6 12.6l7.6-2.8zM19.4.8l1 2.8 2.8 1-2.8 1-1 2.8-1-2.8-2.8-1 2.8-1z"/>',
+  defense: '<path d="M12 1.6l8.8 3.2v6.4c0 5.6-3.6 9.4-8.8 11.2-5.2-1.8-8.8-5.6-8.8-11.2V4.8zM12 5v13.9c3.4-1.5 5.6-4.1 5.6-7.7V7z"/>',
+  intel: `<path d="M12 4.4c5.6 0 9.4 4.3 11.1 7.6-1.7 3.3-5.5 7.6-11.1 7.6S2.6 15.3.9 12C2.6 8.7 6.4 4.4 12 4.4z${HOLE(12, 12, 4.9)}${HOLE(12, 12, 2.5)}"/>`,
+  support: '<path d="M9.8 3.9L10.1 1L13.9 1L14.2 3.9L16.1 4.7L18.5 2.9L21.1 5.5L19.3 7.9L20.1 9.8L23 10.1L23 13.9L20.1 14.2L19.3 16.1L21.1 18.5L18.5 21.1L16.1 19.3L14.2 20.1L13.9 23L10.1 23L9.8 20.1L7.9 19.3L5.5 21.1L2.9 18.5L4.7 16.1L3.9 14.2L1 13.9L1 10.1L3.9 9.8L4.7 7.9L2.9 5.5L5.5 2.9L7.9 4.7zM12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z"/>',
+  econ: COINS,
+  wall: '<path d="M1.2 3.8h10v4.8h-10zM12.8 3.8h10v4.8h-10zM1.2 10.2H6V15H1.2zM7.8 10.2h8.4V15H7.8zM18 10.2h4.8V15H18zM1.2 16.6h10v4.8h-10zM12.8 16.6h10v4.8h-10z"/>',
+  mine: `<path d="${HOLE(12, 12.2, 6.2)}${HOLE(9.9, 10.2, 1.5)}"/><path d="M12 1.6v4M12 18.8v4M1.4 12.2h4M18.6 12.2h4M4.5 4.7l3 3M19.5 4.7l-3 3M4.5 19.7l3-3M19.5 19.7l-3-3"${THICK(2.6)}/>`,
+  strike: '<g transform="rotate(218 12 12)">' + MISSILE + '</g>',
   // foot soldiers, by their weapon
-  sword: '<path d="M20.5 3.5l-.6 3.6-9.4 9.4-3-3 9.4-9.4z"' + FL + '/><path d="M5.2 12.2l6.6 6.6M8.2 15.8L4.4 19.6"/><circle cx="3.7" cy="20.3" r="1.1"/>',
-  spear: '<path d="M21 3l-1.4 5.6-3 1.6-2-2 1.6-3z"' + FL + '/><path d="M15.3 8.7L3.5 20.5M12.2 9.8l2 2"/>',
-  axe: '<g transform="rotate(22 12 12)"><path d="M9.5 2.5v19.5"/><path d="M9.5 4.5h2l1.6-1.6c2.7.6 5.4 2.9 6.4 5.6-1 2.7-3.7 5-6.4 5.6L11.5 12.5h-2z"' + FL + '/></g>',
-  hammer: '<path d="M5 21l8-10.5"/><path d="M9.2 7.2l4.6-4.2 6.7 7.4-4.6 4.2z"' + FL + '/>',
-  bow: '<path d="M4 8Q19.8 4.2 16 20M4 8l12 12"/><path d="M6.5 17.5L20.5 3.5"/><path d="M16 3.5h4.5V8z"' + SOLID + '/><path d="M4.2 16.6l2.4.6.6 2.4M6.2 14.6l2.4.6.6 2.4"/>',
-  xbow: '<path d="M3 10.5C6 6.8 18 6.8 21 10.5"/><path d="M3 10.5l9 4 9-4"/><path d="M10.9 8.5h2.2v13h-2.2z"' + FL + '/><path d="M12 9V3.5M10.3 6.3L12 3l1.7 3.3"/>',
-  javelin: '<path d="M21 3l-1.3 4.9-2.7 1.4-1.6-1.6 1.4-2.7z"' + FL + '/><path d="M16 8L7.5 16.5M2.5 14L7 9.5M7.5 21.5L12 17M2.5 19.5L5 17"/>',
-  rifle: '<path d="M2.5 14.2L8 11.3h14.5v1.6h-11l-1.6 1.6-6 3.6z"' + FL + '/><path d="M10 14.5c-.2 1.8 1.3 2.6 2.6 1.4M19 11.3V9.8"/>',
-  mg: '<path d="M4.5 10h9.5v4H4.5z"' + FL + '/><path d="M14 11.5h6M4.5 11L2 13v2.5h2.5M16.5 12.5l-2 7M16.5 12.5l2 7M7.5 14v3.5h4V14M21.5 8.5l1.5-.8M22 11.5h1.5M21.5 14.5l1.5.8"/>',
-  grenade: '<circle cx="10.5" cy="14" r="6.5"' + FL + '/><path d="M13.8 8.3l1.8-1.8 2.2 2.2-1.8 1.8M16.7 7.6c.5-1.9 1.7-3 3.3-2.8M21 2.2v1.3M23 4.8h-1.3M22.5 2.7l-.9.9M7.5 12a3.2 3.2 0 0 1 2.6-2.4"/>',
-  rocket: '<path d="M2.5 17.3l9.6-6 1.6 2.6-9.6 6z"' + FL + '/><path d="M7.5 17.8l1.4 2.7M14.8 10.5l4.4-2.8"/><path d="M19 6.4l3-1.1-1.3 3z"' + SOLID + '/><path d="M2.2 14.2l-1-1M3.2 12.8l-.4-1.3"/>',
+  sword: '<path d="M21.8 2.2l-1.1 4.1L10.2 16.8l-3-3L17.7 3.3z"/><path d="M4.6 12.6l6.8 6.8"' + THICK(2.5) + '/><path d="M7 17l-2.6 2.6"' + THICK(3) + '/><circle cx="3.6" cy="20.4" r="1.9"/>',
+  spear: '<path d="M22.4 1.6l-1.9 8.1-5.5 3.1-3.8-3.8 3.1-5.5z"/><path d="M12.6 11.4l-9.8 9.8"' + THICK(2.9) + '/>',
+  axe: '<g transform="rotate(24 12 12)"><path d="M9 1.6v21"' + THICK(2.9) + '/><path d="M10.6 4.8h2.2c1.6-.3 2.7-1.2 3.4-2.8 3.4 1.6 5.6 4.4 5.6 7.6s-2.2 6-5.6 7.6c-.7-1.6-1.8-2.5-3.4-2.8h-2.2zM7.4 7L2.6 9.6l4.8 2.6z"/></g>',
+  hammer: '<path d="M4.4 21.4l9-10.6"' + THICK(3.2) + '/><path d="M8 7.4l6-5.6 8.6 9.2-6 5.6z"/>',
+  bow: '<g transform="rotate(-45 12 12)"><path d="M7.8 1.1c7 1.8 10 6.2 10 10.9s-3 9.1-10 10.9"' + THICK(3) + '/><path d="M7.8 1.1v21.8"' + THICK(1.4) + '/><path d="M.4 12h18"' + THICK(2.2) + '/><path d="M24.8 12l-6.2-4v8z"/></g>',
+  xbow: '<g transform="rotate(45 12 12)"><path d="M1.6 10C5.4 4.6 18.6 4.6 22.4 10"' + THICK(2.9) + '/><path d="M1.6 10L12 15.4 22.4 10"' + THICK(1.4) + '/><path d="M10.1 7h3.8v16.4h-3.8zM12-.6l3.2 5.4H8.8z"/></g>',
+  javelin: '<path d="M22.4 1.6l-1.8 6.8-4.1 2.3-3.2-3.2 2.3-4.1z"/><path d="M14.4 9.6l-7.8 7.8"' + THICK(2.7) + '/><path d="M1.6 15l4.8-4.8M9 22.4l4.8-4.8M2.2 21.8l1.6-1.6"' + THICK(2.1) + '/>',
+  rifle: '<g transform="rotate(-36 12 12)"><path d="M10.5 9.4h14V12h-14zM19.6 7.4h2v2.4h-2zM-.6 11.4L6 8.8h8.6v4.6H9L-.6 18.4zM10 14.6h3l1.2 4.6h-3z"/></g>',
+  mg: '<path d="M.8 7h13.4v5.8H5.4L.8 15.6zM14.2 8.2h9.2V11h-9.2zM6.4 14.4h5v4.8h-5z"/><path d="M17.6 12.4l-3 9.2M17.6 12.4l3 9.2"' + THICK(2.4) + '/>',
+  grenade: `<path d="${HOLE(10, 14.6, 8)}M6.6 14.8c-.2-2.4 1.2-4.4 3.4-4.9l.4 1.9c-1.3.3-2 1.4-1.9 2.9zM14.2 5.8l2.8-1.7 2.9 4.8-2.8 1.7z"/><path d="M19 5.6c.2-2.2 1.6-3.6 3.8-3.4"${THICK(2.1)}/>`,
+  rocket: '<g transform="rotate(-36 12 12)"><path d="M-1.4 7.6h3l1.6 1.6h12.2v5.6H3.2l-1.6 1.6h-3zM16.8 8.6h2.4l5.8 3.4-5.8 3.4h-2.4zM5.4 16.2h2.8v4H5.4zM10.6 16.2h2.8v3h-2.8z"/></g>',
   // guns and war machines
-  cannon: '<path d="M5 11.4l16.5-1.6v2.4L5 14z"' + FL + '/><circle cx="8.5" cy="16" r="4.5"/><circle cx="8.5" cy="16" r="1"' + SOLID + '/><path d="M6.5 19.5l-4 2M3.5 12.7H2"/>',
-  mortar: '<path d="M4.6 18.6l4.2-9.2 2.3 1.1-4.2 9.2z"' + FL + '/><path d="M2.5 20.5h7M9.8 14.2l2 6.3"/><path d="M10.3 7.6C12.2 1.6 18.6 1.8 20.5 13"' + ARC + '/>' + BOOM(20.5, 17.5),
-  arty: '<rect x="1.5" y="16.5" width="13" height="4.3" rx="2.15"/><path d="M2.6 16.5l1.6-3h8l1.6 3z"' + FL + '/><path d="M5.5 13.5V11h4.5l1 2.5M9.4 11.3l4.4-4.6"/><path d="M14.6 5.9C16.6 1.7 21 2.4 21.6 12.5"' + ARC + '/>' + BOOM(20.8, 17) + '<path d="M4.5 18.6h.01M8 18.6h.01M11.5 18.6h.01"/>',
-  tank: '<rect x="2" y="15" width="17.5" height="5" rx="2.5"/><path d="M3.5 15l1.6-2.7h11.6l1.6 2.7z"' + FL + '/><path d="M7.5 12.3V9.4h6l1.6 2.9M14.5 10.6H22.5M5.5 17.5h.01M9 17.5h.01M12.5 17.5h.01M16 17.5h.01"/>',
-  walker: '<path d="M7.5 4h9l1 5.5h-11z"' + FL + '/><path d="M17.2 6h4.8M9 9.5l-2.5 5 2 6M15 9.5l2.5 5-2 6M5.5 20.5H10M14 20.5h4.5"/>',
-  cav: '<path d="M6.5 21v-2.5c0-2.3 1.2-3.8 3-5l-3.3-.4c-1-.1-1.6-1.1-1.1-2l1.6-3.3c.6-1.1 1.7-1.9 3-2.2L10.3 3l2 2.3c3.8.4 6.7 3.6 6.7 7.7V21z"' + FL + '/><path d="M10.3 8.3h.01M12.6 5.4c1.4 2.4 1.4 5.2.3 8.1"/>',
-  fighter: '<path d="M10.5 2.5c.9 0 1.4 1.3 1.4 3v3l7.1 4.6v1.9l-7.1-2.1v3.7l2.4 2v1.4l-3.8-.9-3.8.9v-1.4l2.4-2V13L2 15v-1.9l7.1-4.6v-3c0-1.7.5-3 1.4-3z"' + FL + '/><circle cx="19.5" cy="5" r="2.4"/><path d="M19.5 1.3v1.3M19.5 7.4v1.3M15.8 5h1.3M21.9 5h1.3"/>',
-  bomber: '<path d="M2.5 3.5h1.7l2 2.2H17c1.9 0 3.6.6 4.5 1.3-.9.7-2.6 1.3-4.5 1.3H4.3z"' + FL + '/><path d="M8.5 8.3l-2.3 3.2h2.9l3.6-3.2"/><path d="M14.5 12.6c1.4-.3 2.5.6 2.9 2.2l.5 2.4c.3 1.6-.4 2.8-1.6 3s-2.4-.6-2.7-2.2l-.5-2.4c-.3-1.6.1-2.7 1.4-3z"' + FL + '/><path d="M14 12.6l-.6-1.8 3.1-.6.2 1.9M11.3 15.2l.4 2.2M19.7 13.4l.4 2.2"/>',
-  heli: '<path d="M2.5 4.5h18M11.5 4.5v3"/><path d="M6.2 10c0-1.4 1-2.5 2.4-2.5h6c3.5 0 5.9 2.1 5.9 4.6 0 1.6-1.2 2.9-3 2.9H9.2c-1.8 0-3-1.3-3-2.9z"' + FL + '/><path d="M6.4 10.7H2.2M2.2 8.2v5M8.5 19.5h11M10.5 15v4.5M16.5 15v4.5M15 7.8c1.8.4 3.3 1.5 3.9 3.2h-3.9z"/>',
-  airship: '<path d="M3.5 9c0-3 3.8-5 8.7-5s9.3 2 9.3 5-4.4 5-9.3 5S3.5 12 3.5 9z"' + FL + '/><path d="M4 6.3L1.6 4.8v8.4L4 11.7M9.5 13.8v2.6h5.4v-2.6"/><path d="M12.2 18.2c.8 0 1.3.8 1.3 1.7s-.5 1.8-1.3 1.8-1.3-.9-1.3-1.8.5-1.7 1.3-1.7z"' + SOLID + '/>',
-  aa: '<path d="M3 20.5l2.6-4.5h6.2l2.6 4.5z"' + FL + '/><path d="M7.3 16l5.6-9.5M10.1 16l5.6-9.5M18.8 1.8v5.4M16.1 4.2h5.4M17.6 6.9h2.4M21 9.6v3M19.5 11.1h3"/>',
-  scout: '<circle cx="6.5" cy="15.5" r="4"' + FL + '/><circle cx="17.5" cy="15.5" r="4"' + FL + '/><path d="M3 14L5 6.5h4L10 13M21 14l-2-7.5h-4L14 13M10 10.5h4"/>',
+  cannon: '<path d="M2.6 8L22 4.4l1 6L4.4 13.8c-1.7.3-3.2-.8-3.4-2.5-.2-1.6.5-3 1.6-3.3z"/><circle cx="9.6" cy="16.6" r="4.6"' + THICK(2.4) + '/><circle cx="9.6" cy="16.6" r="1.5"/><path d="M4.4 19l-2.8 2.4"' + THICK(2.6) + '/>',
+  mortar: `<path d="M4.4 17.8L10.4 3.6l5.2 2.2-6 14.2zM1.4 20h11.8v2.8H1.4z${HOLE(18.8, 4.4, 2.6)}"/><path d="M14 12l4.8 9.4"${THICK(2.5)}/>`,
+  arty: TRACKS + '<path d="M3.4 14.6l1.8-3.4h12.6l1.8 3.4zM5.6 10.2l1.2-4h5.6l1.4 4z"/><path d="M10.4 8.4L20.6 1.8"' + THICK(3.1) + '/>',
+  tank: TRACKS + '<path d="M3 14.6l1.8-3.2h13.4l1.8 3.2zM6.4 10.4l1.4-4.8h7l1.7 4.8zM15.4 6.4h8.4v2.8H16z"/>',
+  walker: '<path d="M4.8 2.2h11.6l2 8.6H3zM17.2 4h6.4v2.8h-5.8zM3 20h6.6v2.8H3zM12.2 20h6.6v2.8h-6.6z"/><path d="M7.4 11.6L5 16l1.6 4.2M14.2 11.6l2.4 4.4-1.4 4.2"' + THICK(2.8) + '/>',
+  cav: `<path d="M6 22.6c-.4-4.6 1.7-7 4.9-9.2-1.6.8-3.5 1.1-5.2.9-1 1.1-2.6 1-3.2-.3-.5-1.1-.3-2.1.4-3.2l3-4.9c1.1-1.8 2.6-2.8 4.7-3.2L11.5 0l2.7 2.8c5.2.9 8.2 5.3 8.2 10.9v8.9z${HOLE(9.6, 8, 1.2)}"/>`,
+  fighter: '<path d="M12 .6c1.3 1.5 1.9 3.4 1.9 5.5v2.5l9 6.4v2.8l-9-2.7v3.6l2.9 2.2v2.2L12 21.8l-4.8 1.3v-2.2l2.9-2.2v-3.6l-9 2.7V15l9-6.4V6.1C10.1 4 10.7 2.1 12 .6z"/>',
+  bomber: '<path d="M12 .8c1.4 1.2 2 3 2 5v2.6h9.6v3.4L14 13.6v4.2l3.6 2v2.4L12 21l-5.6 1.2v-2.4l3.6-2v-4.2L.4 11.8V8.4H10V5.8c0-2 .6-3.8 2-5zM4 5.6h2.4v3H4zM17.6 5.6H20v3h-2.4z"/>',
+  heli: '<path d="M1.4 2.2h19.8v2.6H1.4zM9.6 4.4h3v3.4h-3zM4.6 12c0-2.6 2-4.4 4.6-4.4h5.2c4.6 0 8 2.6 8 5.8 0 2.2-1.8 3.8-4.2 3.8H9.4c-2.8 0-4.8-2.2-4.8-5.2zM15.2 9.8v3.4h5.2c-.5-1.9-2.5-3.2-5.2-3.4z"/><path d="M5 12.6H1.6M1.6 9v6.6M6.6 21.4H21M10 17v4M17.4 17v4"' + THICK(2.2) + '/>',
+  airship: '<path d="M3 9c0-3.6 4.6-6.2 10-6.2S23.4 5.4 23.4 9 18.4 15.2 13 15.2 3 12.6 3 9zM5 5.4L.6 2.4v13.2L5 12.6zM8.8 16.8h8.4l-1.4 4.8h-5.6z"/>',
+  aa: '<path d="M1.8 22.6l3.2-5.6h7.6l3.2 5.6zM19.6 1l1.2 3 3 1.2-3 1.2-1.2 3-1.2-3-3-1.2 3-1.2z"/><path d="M6.4 16.4l5-10.8M10.8 16.4l4-8.6"' + THICK(2.7) + '/>',
+  scout: `<path d="M4.2 3h5.4l.6 9.4H2zM14.4 3h5.4L22 12.4h-8.2zM9.8 7.4h4.4v5.2H9.8z${HOLE(6.2, 16, 5)}${HOLE(6.2, 16, 2.2)}${HOLE(17.8, 16, 5)}${HOLE(17.8, 16, 2.2)}"/>`,
   // specialists
-  heal: '<path d="M9.5 3.5h5v6h6v5h-6v6h-5v-6h-6v-5h6z"' + FL + '/>',
-  aura: '<path d="M5.5 21.5V2.5"/><path d="M5.5 3.5H19l-3.2 4.5L19 12.5H5.5"' + FL + '/>',
-  mage: '<path d="M13.5 2L5 13.5h6L9.5 22 19 10h-6.5z"' + FL + '/>',
-  thorn: '<path d="M4 21c2.5-5 7-6.5 8.5-10.5S15 4 20.5 3"/><path d="M7 16.5l-2.6-.7M10.2 13.2l2.4 1.2M12 9.7L9.6 8.8M14.6 6.3l.4-2.5"/><path d="M15.5 11.5c2.3-1.7 5-1.5 6 .2-2 1.6-4.4 1.4-6-.2z"' + FL + '/>',
+  heal: '<path d="M8.7 1.8h6.6v6.9h6.9v6.6h-6.9v6.9H8.7v-6.9H1.8V8.7h6.9z"/>',
+  aura: '<path d="M4 1.6v21"' + THICK(3) + '/><path d="M6.6 2h16.2l-4.2 5.6 4.2 5.6H6.6z"/>',
+  mage: '<path d="M14.8.6L3.6 13.8h6.5L8 23.4 20.6 9.2h-7.2z"/>',
+  thorn: '<path d="M3 22.4c2.6-5.6 7.6-7 9.4-11.2S15.4 3.4 21.4 1.8"' + THICK(2.9) + '/><path d="M8 17.6l-6-1.6 4 4.4zM12.2 11.6L6.6 8.8l2.8 6zM10.8 15.4l6.4 3-2.4-6.2zM15.4 9.6c2.6-3 6.4-3.2 8.2-.8-2 3.2-5.4 3.8-8.2.8z"/>',
   // defenses
-  tower: '<path d="M6.5 21.5V9.5h8v12z"' + FL + '/><path d="M5.5 9.5V5.5h2.2v1.8h1.7V5.5h2.2v1.8h1.7V5.5h2.2v4M10.5 12.5v3.5M14.5 13.5l7-3M18.8 9.4l2.7 1.1-1.3 2.6"/>',
-  bunker: '<path d="M2.5 19.5c0-5 4.3-8.5 9.5-8.5s9.5 3.5 9.5 8.5z"' + FL + '/><path d="M1.5 19.5h21M8 15h7M15 15l7.5-1.4"/>',
-  turret: '<path d="M3.5 20.5l2-4h12l2 4z"' + FL + '/><path d="M6.5 16.5V13c0-1.6 1.4-3 3-3h4.5l2 6.5M15 11.8h7.5"/>',
-  fort: '<path d="M4 20V8h3v2h3V8h4v2h3V8h3v12z"' + FL + '/><path d="M10 20v-4.5a2 2 0 0 1 4 0V20"/>',
-  catapult: '<path d="M2.5 20.5h11M4.5 20.5l3-6.5 3 6.5M7.5 14L4.8 7"/><circle cx="4.3" cy="5.5" r="1.6"' + FL + '/><path d="M6.5 4.2C10 .4 18.2 1 20.5 12.5"' + ARC + '/>' + BOOM(20.5, 17.5),
-  howitzer: '<path d="M2 20.5c1-3 3-4.5 5.5-4.5h3c2.5 0 4.5 1.5 5.5 4.5z"' + FL + '/><path d="M8.6 16.2l5.6-6"/><path d="M15 9.4C16.6 3.4 21 3.2 21.8 13"' + ARC + '/>' + BOOM(21, 17.5),
-  abm: '<path d="M2.5 21a9.5 9.5 0 0 1 19 0"/><path d="M10.6 17.5V8.6c0-2.4.6-4.2 1.4-5.6.8 1.4 1.4 3.2 1.4 5.6v8.9z"' + FL + '/><path d="M10.6 14l-2 2.5M13.4 14l2 2.5"/>',
-  ram: '<path d="M2.5 21a9.5 9.5 0 0 1 13-8.8" stroke-dasharray="2.2 2"/><path d="M4.5 21v-3.4h6V21z"' + FL + '/><path d="M7.2 17.4l4.6-5M9.2 17.9l4.2-4.4"/><path d="M17.6 7.4l3.6-4M18.4 2.2v2.6M22.4 6.6h-2.6M14.2 4.4l1.9 1.3M20.4 11.2l-1.3-1.9M13.4 9.6l2-.6"/>',
-  veil: '<path d="M2.5 20.5a9.5 9.5 0 0 1 19 0z"' + FL + '/><path d="M6.5 20.5a5.5 5.5 0 0 1 11 0M12 3v1.5M5.5 5.5l1 1M18.5 5.5l-1 1"/>',
+  tower: '<path d="M4.6 1.4h3.6v2.8h2V1.4h3.6v2.8h2V1.4h3.6v7.2l-2 1.6v12.6H6.6V10.2l-2-1.6zM10.9 11.4v5.4h2.2v-5.4z"/>',
+  bunker: '<path d="M1 20.8C1 12.6 5.8 8 12 8s11 4.6 11 12.8zM6 14v2.8h12V14z"/><path d="M12 8V3.4M9 3.6h6"' + THICK(2.4) + '/>',
+  turret: '<path d="M1.4 22.4l2.6-5.2h13.2l2.6 5.2zM4.2 16v-2.6c0-3.2 2.4-5.6 5.6-5.6h3.4l4 8.2zM13.6 7.8h10v3.2h-8.4z"/>',
+  fort: '<path d="M1.2 3.6h3.8v2.8h2.2V3.6h3.4v2.8h2.8V3.6h3.4v2.8H19V3.6h3.8v18.6h-8v-4.6a2.8 2.8 0 0 0-5.6 0v4.6h-8z"/>',
+  catapult: `<path d="M1.4 22.6l6.6-11 6.6 11zM8 16.6l-2.2 3.6h4.4z${HOLE(4.4, 3.8, 2.9)}${HOLE(18.4, 6, 2.5)}"/><path d="M14.8 17.4L6.4 6"${THICK(2.7)}/>`,
+  howitzer: '<path d="M9.4 12.4L21.2 2.6"' + THICK(3.6) + '/><path d="M5.4 5.6l7.4 8.8-2.4 2L3 7.6z"/><circle cx="8" cy="17.4" r="4"' + THICK(2.6) + '/><path d="M4.6 19.4l-3 2.4"' + THICK(2.6) + '/>',
+  abm: '<path d="M1.8 21.8a10.2 10.2 0 0 1 20.4 0"' + THICK(2.5) + '/><path d="M12 1.6c2 2 2.9 4.5 2.9 7.2V18H9.1V8.8c0-2.7.9-5.2 2.9-7.2zM8 13v4.4l-2.6 1.8v-3zM16 13v4.4l2.6 1.8v-3z"/>',
+  ram: '<path d="M1.8 11.6C4.4 6 8 3.4 12.4 3.4c4 0 7.4 2 9.8 5.8"' + THICK(2.6) + '/><path d="M3.6 22.4v-4.8h12.8v4.8zM5.8 16.4l-1-3.6h7.4l1.6 3.6z"/><path d="M11.6 12.8l8-3.6"' + THICK(2.6) + '/>',
+  veil: '<path d="M1 21.8C1 13.8 5.8 8 12 8s11 5.8 11 13.8zM5.6 19.2h12.8c-.7-4.6-3-7.6-6.4-7.6s-5.7 3-6.4 7.6z"/><path d="M12 1.4v3.4M3.4 4.8l2.4 2.8M20.6 4.8l-2.4 2.8"' + THICK(2.5) + '/>',
   // strikes
-  missile: '<path d="M12 2c1.6 1.5 2.4 3.6 2.4 6v8.5H9.6V8c0-2.4.8-4.5 2.4-6z"' + FL + '/><path d="M9.6 13.5L7 17v1.5h2.6M14.4 13.5L17 17v1.5h-2.6M10.5 19.2l1.5 2.8 1.5-2.8"/>',
-  orbital: '<path d="M9.8 3h4.4v4.4H9.8z"' + FL + '/><path d="M2.5 4.2H8v2H2.5zM16 4.2h5.5v2H16z"/><path d="M12 9.5v8.5" stroke-width="2.6"/><path d="M6.5 21.5h11M8.5 19.5l-2.5-1.2M15.5 19.5l2.5-1.2"/>',
-  plasma: '<path d="M2.5 20.5h9M4.5 20.5l2-4h3.5l1.5 4M7.6 16.5l3.6-8"/><path d="M11.8 7C13.5 1.5 20 1.6 21 13"' + ARC + '/><circle cx="14.2" cy="3.3" r="1.3"' + SOLID + '/><circle cx="18.3" cy="3.6" r="1.3"' + SOLID + '/><circle cx="20.6" cy="8.6" r="1.3"' + SOLID + '/><path d="M18 20.5h5M19 18l.6-1.6M21.6 18l.4-1.8"/>',
+  missile: MISSILE,
+  orbital: '<path d="M8.8 1h6.4v6.2H8.8zM.4 2.2h7v3.8h-7zM16.6 2.2h7v3.8h-7zM3 23l3.6-4 2.4 1.8 3-4.6 3 4.6 2.4-1.8L21 23z"/><path d="M12 9v6"' + THICK(3.4) + '/>',
+  plasma: `<path d="${HOLE(15.4, 15.4, 7)}${HOLE(17.4, 13.2, 1.7)}"/><path d="M9.4 6.8L3.6 1.4M7 11.6L1.4 8M14 5.6l-2.6-4"${THICK(2.7)}/>`,
   // economy, support, intel
-  houses: '<path d="M2.5 20.5V13l4.5-4 4.5 4v7.5"' + FL + '/><path d="M11.5 20.5v-9l5-4.5 5.5 4.5v9M15 20.5v-4h2.6v4M1.5 20.5h21"/>',
-  power: '<path d="M8 2.5v4.5M16 2.5v4.5"/><path d="M5.5 7h13v4a6.5 6.5 0 0 1-13 0z"' + FL + '/><path d="M12 17.5v4M12.8 9.5l-2 3h2.5l-2 3"/>',
-  income: '<ellipse cx="12" cy="6.5" rx="7" ry="3"' + FL + '/><path d="M5 6.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5M5 11.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
-  trade: '<path d="M2.5 8.5h13v7.5h-13z"' + FL + '/><circle cx="6" cy="18.5" r="2.2"/><circle cx="12.5" cy="18.5" r="2.2"/><path d="M15.5 12.5h6.5M6.5 8.5l1.5-3.5h3.5l1.5 3.5"/>',
-  armory: '<path d="M3 8.5h12.5c0 2.6-2 4.3-4.5 4.8v2.7h3v3h-9v-3h3v-2.7C5.5 12.8 3.4 11 3 8.5z"' + FL + '/>' + UP,
-  drill: '<circle cx="11" cy="13.5" r="7.5"' + FL + '/><path d="M9 3h4M11 3v3M11 13.5l3.2-3.2M17.3 7l1.3-1.3"/>' + UP,
-  treasury: '<ellipse cx="9.5" cy="8.5" rx="6.5" ry="2.8"' + FL + '/><path d="M3 8.5v4.5c0 1.6 2.9 2.8 6.5 2.8S16 14.6 16 13V8.5M3 13v4.5c0 1.6 2.9 2.8 6.5 2.8S16 19.1 16 17.5V13"/>' + UP,
-  bastion: '<path d="M10 3.5l6.5 2.8v4.7c0 4.6-2.8 7.9-6.5 9.3-3.7-1.4-6.5-4.7-6.5-9.3V6.3z"' + FL + '/>' + UP,
-  navy: '<circle cx="10" cy="4.6" r="1.8"/><path d="M10 6.4v13.4M6.6 9.5h6.8"/><path d="M3.2 13.6c.5 3.6 3.3 6.2 6.8 6.2s6.3-2.6 6.8-6.2"' + FL + '/><path d="M3.2 13.6L1.8 15M16.8 13.6l1.4 1.4"/>' + UP, // the ships' support building: an anchor
-  spy: '<path d="M3.5 10.5h17"/><path d="M7 10.5l1-5.2c.2-1 1-1.5 2-1.2l2 .7 2-.7c1-.3 1.8.2 2 1.2l1 5.2z"' + FL + '/><path d="M4.8 14.2c2.3-1.2 4.8-1 7.2.6 2.4-1.6 4.9-1.8 7.2-.6-.3 2.6-2 4.1-4 4.1-1.4 0-2.4-.8-3.2-2-.8 1.2-1.8 2-3.2 2-2 0-3.7-1.5-4-4.1z"' + FL + '/>',
-  sat: '<g transform="rotate(-35 12 12)"><path d="M10 9.5h4v5h-4z"' + FL + '/><path d="M2.5 10h6v4h-6zM15.5 10h6v4h-6zM5.5 10v4M18.5 10v4M12 9.5V6.5M9.5 5.5a3 3 0 0 0 5 0"/></g><path d="M17 18.5a5 5 0 0 0 3.5-3.5M17.5 21.5a8 8 0 0 0 5-5"/>',
-  // the sea (PR 96: shore tiles, ships, submarines, a Sea tab): an anchor for the tab, then what each yard launches
-  sea: '<circle cx="12" cy="4.8" r="2"/><path d="M12 6.8v14M8.5 10h7M4.5 14.5c.6 3.6 3.6 6.2 7.5 6.2s6.9-2.6 7.5-6.2M4.5 14.5L3 16M19.5 14.5L21 16"/>',
-  warship: '<path d="M2 13.5h20l-2.6 4.8H4.8z"' + FL + '/><path d="M7.5 13.5V10h6v3.5M9.5 10V6.8h2.5V10M11 6.8V3.2M13.5 11.5h6.5M1.5 21.5c1.5-.8 3-.8 4.5 0s3 .8 4.5 0 3-.8 4.5 0 3 .8 4.5 0"/>',
-  shiparty: '<path d="M1.5 15.5h14l-2.2 4h-9.6z"' + FL + '/><path d="M4.5 15.5v-3h4.5v3M8.3 12.6l4.4-4.4M1.5 22c1.4-.7 2.8-.7 4.2 0s2.8.7 4.2 0 2.8-.7 4.2 0"/><path d="M13.4 7.6C15.4 2.4 20.6 2.8 21.6 12"' + ARC + '/>' + BOOM(21, 17),
-  sub: '<path d="M2.5 14.5c0-1.9 2-3.2 4.8-3.2h10.4c2.5 0 4.3 1.4 4.3 3.2s-1.8 3.2-4.3 3.2H7.3c-2.8 0-4.8-1.3-4.8-3.2z"' + FL + '/><path d="M9.5 11.3V8h4.5l1.2 3.3M11.5 8V4.2h2.2M4 21h.01M7.5 20.3h.01M5.5 18.8h.01"/>',
-  fishing: '<path d="M3 12.5h15l-2.4 4.5H5.6z"' + FL + '/><path d="M10 12.5V3.5M10 4l6 7.5h-6M14.5 20.5c1.6-1.5 3.6-1.5 5.2 0-1.6 1.5-3.6 1.5-5.2 0zM19.7 20.5l2-1.4v2.8"/>',
-  // line works (GEP 2026-12-16): a ditch, a manned post, a trap, a ward dome
-  ditch: '<path d="M2 8h5l2.5 8h5L17 8h5"/><path d="M9.5 16l1-3h3l1 3M5 5.5l1.5 2.5M19 5.5l-1.5 2.5"/>',
-  post: '<path d="M3 18c2-4.5 5-6.5 9-6.5s7 2 9 6.5z"' + FL + '/><path d="M8 11.5V7.5M12 11.5V5.5M16 11.5V7.5M6.5 9.5h11"/>',
-  trap: '<path d="M3 19l4-8 4 8M10 19l4-8 4 8M3 13.5c2.5-2 4.5 2 7 0s4.5 2 7 0 3.5 1 4 0"/>',
-  ward: '<path d="M3 19a9 9 0 0 1 18 0z"' + FL + '/><path d="M12 19V9M10 11h4M12 6.5v.01"/>'
+  houses: '<path d="M12 1.4l11.2 9.8h-2.8v11.2h-6v-6.2H9.6v6.2h-6V11.2H.8zM16.8 2.2h3v5.4l-3-2.6z"/>',
+  power: '<path d="M6.2 1.2h3.2v5.6H6.2zM14.6 1.2h3.2v5.6h-3.2zM4 8.2h16v3.6a8 8 0 0 1-16 0z"/><path d="M12 19.6V23"' + THICK(3) + '/>',
+  income: '<path d="M.4 21.6l2.2-7.2h7.2l1.6 7.2zM12.6 21.6l1.6-7.2h7.2l2.2 7.2zM6.2 12.6l2.2-7.2h7.2l2.2 7.2z"/>',
+  trade: `<path d="M1 6.4h14.4v9.2H1zM4.4 2.6H12l1.6 2.6H2.8z${HOLE(5, 19.6, 3.1)}${HOLE(5, 19.6, 1.1)}${HOLE(12.6, 19.6, 3.1)}${HOLE(12.6, 19.6, 1.1)}"/><path d="M16.4 13.4h6"${THICK(2.6)}/>`,
+  armory: '<path d="M.8 8.4h15v2.4c0 2.6-1.9 4.5-4.6 5v2.2h3.4v4.4H3.8V18H7v-2.2c-3.8-.6-6-3.4-6.2-7.4z"/>' + UP,
+  drill: '<circle cx="10" cy="14.6" r="7"' + THICK(2.9) + '/><path d="M7.6 1.8h4.8v3.4H7.6z"/><path d="M10 14.6V10"' + THICK(2.5) + '/>' + UP,
+  treasury: '<g transform="translate(-2.2 3.4) scale(.86)">' + COINS + '</g>' + UP,
+  bastion: '<path d="M8.4 5l6.8 2.5v4.7c0 4.8-2.7 8.4-6.8 10.2-4.1-1.8-6.8-5.4-6.8-10.2V7.5zM8.4 8.4v10.4c2.4-1.4 3.9-3.6 3.9-6.6V9.8z"/>' + UP,
+  navy: '<g transform="translate(-2.4 2.6) scale(.9)">' + ANCHOR + '</g>' + UP,
+  spy: `<path d="M.8 10h22.4v2.8H.8zM6 9l1.3-6.2C7.5 1.6 8.6 1 9.7 1.4L12 2.2l2.3-.8c1.1-.4 2.2.2 2.4 1.4L18 9z${HOLE(6.8, 18, 3.9)}${HOLE(17.2, 18, 3.9)}"/><path d="M10 17.2h4"${THICK(2.2)}/>`,
+  sat: '<g transform="rotate(-38 12 11)"><path d="M9.2 7.4h5.6v7.2H9.2zM.2 8.6h7.4v4.8H.2zM16.4 8.6h7.4v4.8h-7.4z"/></g><path d="M16 19.2a5.6 5.6 0 0 0 3.8-3.8M16.8 23a9.4 9.4 0 0 0 6.4-6.4"' + THICK(2.2) + '/>',
+  // the sea: an anchor for the tab, then what each yard launches
+  sea: ANCHOR,
+  warship: HULL + '<path d="M6.4 13V8.8h2.4V5.2h4.4v3.6h2.4V13zM16.8 9.6h6.6v2.6h-6.6z"/><path d="M11 5V1.4"' + THICK(2.2) + '/>',
+  shiparty: HULL + '<path d="M3.4 13V9h7l2 4z"/><path d="M8.6 9.6l10.4-7"' + THICK(3.2) + '/>',
+  sub: `<path d="M.6 15c0-2.8 2.8-4.8 6.4-4.8h10c3.6 0 6.4 2 6.4 4.8s-2.8 4.8-6.4 4.8H7C3.4 19.8.6 17.8.6 15z${HOLE(7, 15, 1.4)}${HOLE(12, 15, 1.4)}${HOLE(17, 15, 1.4)}M8 9l.8-4h5.6l1.4 4z"/><path d="M11.4 5V1.6h3.2"${THICK(2.2)}/>`,
+  fishing: `<path d="M.8 12c2.8-4.8 6.8-7.2 10.8-7.2 3.2 0 5.8 1.6 7.6 4.6l4.2-3.6v12.4l-4.2-3.6c-1.8 3-4.4 4.6-7.6 4.6-4 0-8-2.4-10.8-7.2z${HOLE(6.8, 10.8, 1.4)}"/>`,
+  // line works: a ditch, a manned post, a trap, a ward
+  ditch: '<path d="M.6 6h6.8l2.4 8.6h4.4L16.6 6h6.8v15.6H.6z"/>',
+  post: '<path d="M.6 22.2c2-5.8 6-8.2 11.4-8.2s9.4 2.4 11.4 8.2zM4.8 14.6V6.2l2-3.2 2 3.2v7zM10 12.6V4.2L12 1l2 3.2v8.4zM15.2 13.2v-7l2-3.2 2 3.2v8.4z"/>',
+  trap: '<path d="M.6 21.8L4.6 8l4 13.8zM7.8 21.8L12 4.4l4.2 17.4zM15.4 21.8l4-13.8 4 13.8z"/>',
+  ward: '<path d="M9.4 22.8V9.4L12 3.4l2.6 6v13.4z"/><path d="M5 17a9.4 9.4 0 0 1 0-11M19 17a9.4 9.4 0 0 0 0-11"' + THICK(2.6) + '/>'
 };
 const isArty = w => !!(w && (w.minRange || (w.splash && w.range >= 250)));
 // What a unit fights with, as an icon key: its weapon decides (a bow, a pike, a rifle, an anti-tank rocket...), then what it is
@@ -1371,8 +1467,64 @@ function iconKey(d) {
   if (d.cat === 'econ') return d.trade ? 'trade' : d.supply ? (d.age <= 2 ? 'houses' : 'power') : 'income';
   return d.cat;
 }
-const icon = (c, col) => `<svg viewBox="0 0 24 24" fill="none"${col ? ` style="color:${col}"` : ''} stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[c] || ICON.support}</svg>`;
+const icon = (c, col) => `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"${col ? ` style="color:${col}"` : ''} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[c] || ICON.support}</svg>`;
+// The emblem of a perk or a hero upgrade: a sign in raised gold (assets/ui/emblems.webp, baked by tools/ui-art/emblems.js: the same
+// order there), and which one each has. medal(k): the sign on its enamel medallion, own: in a gold hoop, else silver.
+const EMBLEMS = ['heart', 'spawner', 'bullets', 'horn', 'split', 'spyglass', 'defense', 'boot', 'heal', 'cav', 'helmet', 'fighter', 'howitzer', 'catapult', 'anvil', 'aura',
+  'shieldstar', 'crown', 'wall', 'cannon', 'target', 'aa', 'fort', 'hammer', 'econ', 'people', 'trade', 'support', 'book', 'bag', 'chest', 'drill', 'special', 'axe', 'mine', 'veil', 'intel', 'drop', 'sword', 'houses'];
+const EMBLEM_OF = { drill: 'heart', edge: 'spawner', volley: 'bullets', muster: 'horn', pierce: 'split', sight: 'spyglass', plate: 'defense', swift: 'boot', medics: 'heal', mounted: 'cav', foot: 'helmet', wings: 'fighter', spotters: 'howitzer', siege: 'catapult',
+  forge: 'anvil', leader: 'aura', guard: 'shieldstar', crown: 'crown', masons: 'wall', gunnery: 'cannon', ranges: 'target', skywatch: 'aa', citadel: 'fort', guild: 'hammer', economy: 'econ', reserves: 'people', caravans: 'trade', quarter: 'support', academy: 'book', scavenge: 'bag', plunder: 'chest',
+  a_radius: 'aura', a_dmg: 'spawner', a_dr: 'defense', a_regen: 'heal', a_rof: 'drill', a_pen: 'split', a_spd: 'boot', a_guard: 'shieldstar', a_rally: 'horn', a_calm: 'helmet', a_dread: 'intel', a_last: 'people', a_exalt: 'special',
+  c_hp: 'heart', c_dmg: 'axe', c_pen: 'split', c_rof: 'bullets', c_armor: 'defense', c_range: 'target', c_speed: 'boot', c_siege: 'wall', c_thorns: 'mine', c_leech: 'drop', c_bulwark: 'veil', c_stand: 'fort', c_unstop: 'cav', c_wide: 'sword', c_undying: 'special', c_terror: 'intel', c_legend: 'crown' };
+const emblemAt = s => { const i = Math.max(0, EMBLEMS.indexOf(s)); return `<span class="emb" style="--c:${i % 8};--r:${i >> 3}"></span>`; };
+const emblem = k => emblemAt(EMBLEM_OF[k] || 'special');
+// (the enamel says what kind of help it is: 0 blue guards, 1 copper hits, 2 violet leads, 3 teal sees and moves, 4 green heals and earns, 5 red stands or storms, 6 amber quickens; 7 an empty setting)
+const MEDAL_COL = { drill: 5, edge: 1, volley: 6, muster: 2, pierce: 1, sight: 3, plate: 0, swift: 6, medics: 4, mounted: 1, foot: 0, wings: 3, spotters: 2, siege: 5, forge: 1, leader: 5, guard: 0, crown: 2, masons: 1, gunnery: 5, ranges: 3, skywatch: 2, citadel: 0, guild: 6,
+  economy: 4, reserves: 0, caravans: 1, quarter: 3, academy: 2, scavenge: 5, plunder: 6, a_radius: 5, a_dmg: 1, a_dr: 0, a_regen: 4, a_rof: 6, a_pen: 1, a_spd: 3, a_guard: 0, a_rally: 6, a_calm: 3, a_dread: 5, a_last: 2, a_exalt: 2,
+  c_hp: 5, c_dmg: 1, c_pen: 1, c_rof: 6, c_armor: 0, c_range: 3, c_speed: 3, c_siege: 5, c_thorns: 4, c_leech: 5, c_bulwark: 0, c_stand: 1, c_unstop: 6, c_wide: 1, c_undying: 4, c_terror: 2, c_legend: 2 };
+const medalCol = k => k in MEDAL_COL ? MEDAL_COL[k] : 7;
+const medal = (k, own) => `<span class="mdl${own ? ' own' : ''}" style="--t:${medalCol(k)}">${k ? emblem(k) : ''}</span>`;
 const AGE_COL = ['', '#d8b26a', '#d99a62', '#b9c27a', '#8fc0d8', '#d49be8'];
+// The enamel behind a building's emblem says what kind of thing it is: blue shoots, copper fights hand to hand, green helps,
+// violet casts, gold earns, red strikes from afar, grey stands and guards.
+function emblemKind(d) {
+  if (d.cat === 'strike') return 'far';
+  if (d.unit && S.UNITS[d.unit]) { const w = (S.UNITS[d.unit].weapons || []).filter(x => S.MATRIX[x.type])[0]; return d.special === 'heal' || d.special === 'aura' || !w ? d.fishing ? 'pay' : 'aid' : w.spell ? 'cast' : w.melee ? 'mel' : 'rng'; }
+  return d.cat === 'defense' && !d.shield && !d.abm && !d.ram ? 'rng' : d.cat === 'econ' ? 'pay' : d.cat === 'support' || d.shield || d.abm || d.ram ? 'aid' : d.cat === 'intel' ? 'cast' : '';
+}
+
+// ---------- portraits ----------
+// The painted picture of every building and unit, baked from the game's own models (tools/ui-art/portraits.js): one sheet a race
+// and Age, assets/ui/portraits/human1.webp and so on, and assets/ui/portraits.json says which cell is whose. A building that sends
+// out units shows the unit. portrait(key, race, size) gives the markup; key: a building, a unit or 'hq'; size in CSS px, or none
+// where a style sheet sets it. Any <span class="portrait" data-portrait="key" data-race="elf" data-age="3"> that comes into the
+// page, whoever wrote it, is filled as well (race and Age can be left out: mine). What stands in it, the icon, shows until then.
+const FACES = { ix: null, img: new Map(), by: new Map() };
+function faceOf(key, race, age) { // { name, i, n } of its cell: sheet, place, how many there are
+  const ix = FACES.ix; if (!ix) return null; if (!key || key === 'null') key = 'hq'; // (an HQ has no key in the game)
+  const me = g && g.players && g.players[MEP], id = [key, race, age, me && me.race, me && me.age].join(); if (FACES.by.has(id)) return FACES.by.get(id);
+  const d = S.BUILDINGS[key], U = d ? null : S.UNITS[key], x = d || U; race = x && x.race || race || me && S.raceOf(me) || 'human'; age = x ? x.age : age || me && me.age || 1;
+  const find = r => { const name = r + age, l = ix.sheets[name]; if (!l) return null; let i = l.indexOf(key); if (i < 0 && U) i = l.findIndex(k => S.BUILDINGS[k] && S.BUILDINGS[k].unit === key); return i < 0 ? null : { name, i, n: l.length }; };
+  const f = find(race) || find('human') || find('dwarf'); FACES.by.set(id, f); return f; // (the Trade hall is a dwarf's in every Age)
+}
+function faceSheet(name) { // its picture: true once it can be drawn (one that didn't come is asked for again later)
+  let q = FACES.img.get(name);
+  if (!q) { q = { im: new Image(), ok: false }; FACES.img.set(name, q); q.im.onload = () => { q.ok = true; fillFaces(document); }; q.im.onerror = () => setTimeout(() => FACES.img.delete(name), 8000); q.im.src = `assets/ui/portraits/${name}.webp`; }
+  return q.ok;
+}
+const faceCss = f => { const c = FACES.ix.cols, r = Math.ceil(f.n / c), x = f.i % c, y = Math.floor(f.i / c); return `background:url(assets/ui/portraits/${f.name}.webp) ${c > 1 ? +(x / (c - 1) * 100).toFixed(3) : 0}% ${r > 1 ? +(y / (r - 1) * 100).toFixed(3) : 0}%/${c * 100}% ${r * 100}% no-repeat`; };
+function fillFaces(root) {
+  if (!FACES.ix) return;
+  const one = el => { const f = faceOf(el.dataset.portrait, el.dataset.race, +el.dataset.age || 0); if (!f || !faceSheet(f.name)) return; const z = el.style.width; el.style.cssText = faceCss(f) + (z ? `;width:${z};height:${z}` : ''); el.classList.add('on'); };
+  if (root.matches && root.matches('.portrait[data-portrait]:not(.on)')) one(root);
+  root.querySelectorAll('.portrait[data-portrait]:not(.on)').forEach(one);
+}
+function portrait(key, race, size, age) {
+  const d = S.BUILDINGS[key], U = S.UNITS[key], f = faceOf(key, race, age), on = f && faceSheet(f.name), css = (on ? faceCss(f) : '') + (size ? `;width:${size}px;height:${size}px` : '');
+  return `<span class="portrait${on ? ' on' : ''}" data-portrait="${key}"${race ? ` data-race="${race}"` : ''}${age ? ` data-age="${age}"` : ''}${css ? ` style="${css}"` : ''}>${icon(d ? iconKey(d) : U ? unitIcon(U) : 'fort', AGE_COL[(d || U || {}).age || age || 1])}</span>`;
+}
+fetch('assets/ui/portraits.json').then(r => r.ok ? r.json() : null).then(ix => { if (!ix || !ix.sheets) return; FACES.ix = ix; FACES.by.clear(); fillFaces(document); renderBuildBar(true); }).catch(() => { /* no portraits: the icons stay */ });
+new MutationObserver(l => { if (FACES.ix) for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.firstElementChild || n.dataset.portrait)) fillFaces(n); }).observe(document.body, { childList: true, subtree: true });
 
 // ---------- build bar: pick a building, then click anywhere on your land (Shift keeps placing) ----------
 const CAT_SHORT = { spawner: 'Units', special: 'Specialists', defense: 'Defenses', wall: 'Walls', intel: 'Intel', support: 'Support', econ: 'Economy', mine: 'Mines', strike: 'Strikes', sea: 'Sea' };
@@ -1410,6 +1562,9 @@ function slotsOf(c, age) {
   slotMemo.set(id, slots);
   return slots;
 }
+// The rest of a tab's row (critic, 2026-12-26: "seven to ten empty black slots look unfinished"): the building that will stand in each
+// place later and the Age it comes with, [[key, Age]...] from the first free place on. Shown as dim silhouettes (soonDraw).
+const soonOf = (c, age) => { const out = [], n = slotsOf(c, age).length; for (let a = age + 1; a <= S.MAX_AGE; a++) slotsOf(c, a).forEach((k, i) => { if (i >= n && k && !out[i - n]) out[i - n] = [k, a]; }); return out; };
 // How many of a building the player has (GEP 2026-12-21: "the player can see how many he has already built, both on the mouse
 // over tooltip and straight up in the interface, on the icon of the building itself"). Its whole line counts: the older Ages'
 // versions too (an upgrade to the Age turns them into this one), finished or still going up. Support buildings, the temple and
@@ -1449,7 +1604,7 @@ const BAR_SLOT = [68, 58], BAR_ROW = [70, 60], BAR_MIN = [56, 50], BAR = { cols:
 function tabMinOf(tb) { // the widest tab's own width: its whole name (scrollWidth, even where it is cut), the icon, the padding
   let m = 60;
   for (const t of tb.querySelectorAll('.tabb')) { const ct = getComputedStyle(t), px = k => parseFloat(ct[k]) || 0, ic = t.querySelector('svg');
-    m = Math.max(m, Math.ceil(px('paddingLeft') + px('paddingRight') + px('borderLeftWidth') + px('borderRightWidth') + (ic ? ic.getBoundingClientRect().width + px('columnGap') : 0) + t.lastElementChild.scrollWidth)); }
+    m = Math.max(m, Math.ceil(px('paddingLeft') + px('paddingRight') + px('borderLeftWidth') + px('borderRightWidth') + (ic ? ic.getBoundingClientRect().width + px('columnGap') : 0) + t.lastElementChild.scrollWidth + 1)); } // (+ 1: scrollWidth leaves out what a name has over a whole pixel, and that much too little cuts it)
   return m;
 }
 function barFit() {
@@ -1479,6 +1634,82 @@ function barFit() {
   set(bt, '--slot', slot + 'px'); set(bt, '--row', (slot < BAR_SLOT[0] - 4 ? BAR_ROW[1] : BAR_ROW[0]) + 'px'); set(bt, '--cols', String(cols)); set(bt, '--rows', String(BAR.rows));
   set(tb, '--tabw', tab + 'px'); set(bb, 'width', Math.round(w) + 'px'); set(bb, 'margin-left', shift ? -shift + 'px' : '');
   bb.classList.toggle('tight', slot < BAR_SLOT[0] - 4);
+  soonDraw();
+}
+// What lies under the cards of the open tab: places that fill in a later Age show that building's portrait as a silhouette with the
+// Age's numeral, and what this tab never uses is closed with a plate. A layer of its own (#bsoon) over the tray: nothing in it is
+// a button, no key or focus reaches it, and #bbtns holds the real cards only.
+const LID = { spawner: 'Each building sends its soldiers out on its own, all match long.', special: 'Healers, banner bearers and mages march with your army and make it last.', sea: 'Yards stand at the water: their ships hold the coast beside your army.',
+  defense: 'Towers and guns hold your base, as far as they reach. Guns need eyes: scout for them.', wall: 'Walls stop the enemy at your build line. Drag to lay a whole line.', mine: 'Mines go straight into the lane and wait there for the first enemy.',
+  econ: 'Material pays for everything you build; Manpower, and later Energy, keeps it working.', support: 'One of each, for your whole side. Upgrade them and choose their doctrines.', intel: 'What your side sees, your guns can hit.', strike: 'They hit any spot on the map, from inside your base.' };
+function soonDraw() {
+  const bt = $('bbtns'), P = g && g.players[MEP]; if (!P || !barTab) return;
+  let el = $('bsoon'); if (!el) { el = document.createElement('div'); el.id = 'bsoon'; el.setAttribute('aria-hidden', 'true'); $('buildbar').appendChild(el); }
+  const { cols, rows, slot } = BAR, key = [slotId(barTab, P.age), cols, rows, slot].join('|'); if (el.dataset.k === key) return;
+  if (FACES.ix && soonDraw.n < 12 && !faceSheet(S.raceOf(P) + P.age)) { soonDraw.n++; clearTimeout(soonDraw.t); soonDraw.t = setTimeout(soonDraw, 250); return; } // (the cards' own pictures first: these are of other Ages)
+  el.dataset.k = key; el.style.cssText = bt.style.cssText;
+  const at = i => `grid-area:${Math.floor(i / cols) + 1}/${i % cols + 1}`, n = slotsOf(barTab, P.age).length, soon = soonOf(barTab, P.age), R = S.raceOf(P);
+  let h = soon.map(([k, a], i) => `<span class="soon${a === P.age + 1 ? ' nx' : ''}" data-soon="${k}" style="${at(n + i)}" title="Comes in Age ${a}: ${esc(S.BUILDINGS[k].name)}">${portrait(k, R)}<i class="fr"></i><b>${ROMAN[a]}</b></span>`).join('');
+  for (let r = 0, i = n + soon.length; r < rows; r++) { const from = Math.max(i, r * cols), to = (r + 1) * cols; if (from < to) h += `<span class="lid" style="${at(from)}/auto/span ${to - from}">${to - from > 1 ? icon(barTab) : ''}${to - from > 3 ? `<span><b>${CAT_SHORT[barTab]}</b><small>${LID[barTab] || ''}</small></span>` : ''}</span>`; }
+  el.innerHTML = h; reliefs();
+}
+soonDraw.n = 0;
+// A card of a later Age is an engraving, not a black hole and not a lump (critics, 2026-12-26: "seven dead black cards", 2026-12-27: "bronze
+// lumps"): the unit's own outline cut into the dark plate, crisp, its forms just readable on the floor of the cut, and light along the wall
+// that looks up at it (the upper left, as on all the metal here). The outline is what differs from the painted backdrop (portraits.py LOOKS:
+// its colours are known) and has some grain of its own, which the haze under a machine has not. Worked out once a building, a millisecond at
+// a time between the frames; until then, and where a picture may not be read, the dim portrait stands there.
+const RELIEF = { by: new Map(), bg: new Map(), t: 0, far: false, work: null,
+  looks: { human: [[17, 11, 7], [163, 113, 58], [201, 138, 69]], orc: [[14, 7, 6], [148, 69, 42], [192, 106, 42]], elf: [[5, 15, 17], [47, 127, 116], [143, 174, 90]], dwarf: [[6, 10, 18], [69, 102, 148], [122, 140, 171]] },
+  plate: [78, 97, 128], cut: [7, 9, 14], form: [46, 58, 80], lit: [236, 210, 156] };
+function* strike(f, id) { // one plate, a canvas of 128 x 128, in short steps
+  const N = 128, n = N * N, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(FACES.img.get(f.name).im, f.i % FACES.ix.cols * N, Math.floor(f.i / FACES.ix.cols) * N, N, N, 0, 0, N, N); yield;
+  const im = x.getImageData(0, 0, N, N), d = im.data, look = RELIEF.looks[f.name.slice(0, -1)] || RELIEF.looks.human, lin = v => Math.pow(v / 255, 2.2), st = (a, b, v) => { v = Math.max(0, Math.min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v); };
+  let bg = RELIEF.bg.get(look); // the backdrop as the portraits have it: a glow behind the figure, a haze low down
+  yield; if (!bg) { bg = new Float32Array(n * 3); for (let j = 0; j < n; j++) { if (!(j & 2047)) yield; const u = j % N / (N - 1), v = (j / N | 0) / (N - 1), gl = Math.pow(Math.max(0, 1 - Math.hypot((u - 0.5) * 1.02, v - 0.4) / 0.78), 1.6) * 0.7, hz = st(0.45, 0.95, v) * Math.max(0, 1 - Math.abs(u - 0.5) / 0.62) * 0.1; for (let q = 0; q < 3; q++) bg[j * 3 + q] = Math.pow(lin(look[0][q]) + lin(look[1][q]) * gl + lin(look[2][q]) * hz, 1 / 2.2); } RELIEF.bg.set(look, bg); }
+  const F = () => new Float32Array(n), pass = (a, o, r, step, line) => { const w = 1 / (2 * r + 1), e = (N - 1) * step; for (let l = 0; l < N; l++) { const at = l * line; let sum = a[at] * (r + 1); for (let i = 1; i <= r; i++) sum += a[at + i * step]; for (let i = 0; i < N; i++) { o[at + i * step] = sum * w; sum += a[at + Math.min(e, (i + r + 1) * step)] - a[at + Math.max(0, (i - r) * step)]; } } };
+  const box = (a, r) => { const t = F(), o = F(); pass(a, t, r, 1, N); pass(t, o, r, N, 1); return o; };
+  const slope = (a, j) => { const X = j % N, y = j - X; return [(a[y + Math.min(N - 1, X + 1)] - a[y + Math.max(0, X - 1)]), (a[Math.min(n - N, y + N) + X] - a[Math.max(0, y - N) + X])]; };
+  const L = F(), D = F(), G = F(), m = F();
+  for (let j = 0; j < n; j++) { if (!(j & 4095)) yield; const r = d[j * 4] / 255, e = d[j * 4 + 1] / 255, b = d[j * 4 + 2] / 255; L[j] = r * 0.3 + e * 0.55 + b * 0.15; D[j] = Math.max(Math.abs(r - bg[j * 3]), Math.abs(e - bg[j * 3 + 1]), Math.abs(b - bg[j * 3 + 2])); }
+  for (let j = 0; j < n; j++) { if (!(j & 4095)) yield; const [gx, gy] = slope(L, j); G[j] = Math.hypot(gx, gy); }
+  yield; const near = box(G, 1); yield; const wide = box(box(G, 2), 2); yield;
+  for (let j = 0; j < n; j++) m[j] = Math.max(st(0.25, 0.4, D[j]) * st(0.012, 0.03, wide[j]), st(0.07, 0.13, D[j]) * st(0.05, 0.11, near[j]));
+  for (let i = 0; i < N; i++) for (const k of [0, 1]) { m[i * N + k] = m[i * N + 2]; m[i * N + N - 1 - k] = m[i * N + N - 3]; } // (the sheet's cells touch: their first pixels are half the neighbour's)
+  for (let X = 0; X < N; X++) { m[X] = m[N + X] = 0; m[n - N + X] = m[n - 2 * N + X] = m[n - 3 * N + X]; }
+  // what the outside cannot reach belongs to the figure; a wide gap, between the ropes of an airship, stays open
+  yield; const m1 = box(m, 1), out = new Uint8Array(n), todo = [], go = j => { if (!out[j] && m1[j] <= 0.42) { out[j] = 1; todo.push(j); } };
+  for (let i = 0; i < N; i++) { go(i); go(i * N); go(i * N + N - 1); }
+  while (todo.length) { const j = todo.pop(), X = j % N; if (X) go(j - 1); if (X < N - 1) go(j + 1); if (j >= N) go(j - N); if (j < n - N) go(j + N); }
+  yield; const hole = F(); for (let j = 0; j < n; j++) hole[j] = !out[j] && m1[j] <= 0.42 ? 1 : 0;
+  const gap = box(hole, 2); for (let j = 0; j < n; j++) gap[j] = gap[j] > 0.8 ? 1 : 0;
+  yield; const open = box(gap, 2), on = F(); for (let j = 0; j < n; j++) on[j] = st(0.34, 0.62, Math.max(m1[j], open[j] > 0.02 ? 0 : hole[j]));
+  yield; const lone = box(on, 4); for (let j = 0; j < n; j++) on[j] *= st(0.12, 0.3, lone[j]); // (crumbs go, and the outline is drawn with one stroke)
+  yield; const line = box(box(on, 1), 1); for (let j = 0; j < n; j++) on[j] = st(0.3, 0.66, line[j]);
+  yield; const soft = box(on, 1), L1 = box(L, 1); yield; const L2 = box(box(L, 2), 2), off = F(); yield; for (let j = 0; j < n; j++) off[j] = 1 - on[j]; const deep = box(box(off, 2), 2);
+  const { plate, cut, form, lit } = RELIEF;
+  for (let j = 0; j < n; j++) {
+    if (!(j & 2047)) yield;
+    const X = j % N, Y = j / N | 0, u = X / (N - 1), v = Y / (N - 1), [gx, gy] = slope(soft, j), e = Math.hypot(gx, gy) / 2, edge = Math.min(1, e * 3.6), up = e > 1e-4 ? -(gx * 0.58 + gy * 0.81) / (2 * e) : 0; // up: 1 where the wall of the cut faces the light
+    const g = Math.max(0.16, Math.min(1, 1 - 1.05 * Math.hypot((u - 0.5) * 0.95, v - 0.42))), sh = 1 - 0.6 * Math.min(1, 1.25 * deep[Math.max(0, Y - 4) * N + Math.max(0, X - 3)]);
+    const fm = Math.max(0, Math.min(1, 0.04 + 0.42 * L1[j] + 0.8 * Math.max(-0.2, Math.min(0.2, L[j] - L2[j])))) * (1 - 0.3 * v), w = edge * (0.24 + 0.76 * Math.pow(Math.max(0, up), 1.1)), dark = 1 - 0.5 * edge * Math.max(0, -up), a = on[j];
+    for (let q = 0; q < 3; q++) d[j * 4 + q] = (plate[q] * g * (1 - a) + (cut[q] + form[q] * fm) * sh * a) * dark * (1 - w) + lit[q] * w; d[j * 4 + 3] = 255;
+  }
+  x.putImageData(im, 0, 0); if (RELIEF.by.size > 160) RELIEF.by.clear(); RELIEF.by.set(id, c);
+}
+function reliefOf(k, race) { // the plate; false while it is being struck, null while its sheet is on the way
+  const f = faceOf(k, race); if (!f || !faceSheet(f.name)) return null;
+  const id = f.name + f.i, W = RELIEF.work, t = performance.now(); if (RELIEF.by.has(id)) return RELIEF.by.get(id);
+  const it = W && W.id === id ? W.it : (RELIEF.work = { id, it: strike(f, id) }).it;
+  while (performance.now() - t < 1.2) if (it.next().done) { RELIEF.work = null; return RELIEF.by.get(id); }
+  return false;
+}
+function reliefs() { // the next plate that is not struck yet
+  clearTimeout(RELIEF.t); const P = g && g.players[MEP], el = $('bsoon'), card = P && el && !RELIEF.far && el.querySelector('.soon:not(.cut)'); if (!card) return;
+  let c = null; try { c = reliefOf(card.dataset.soon, S.raceOf(P)); } catch { RELIEF.far = true; return; } // (a page opened from the disk may not read its own pictures)
+  if (c) { card.classList.add('cut'); card.prepend(c); }
+  RELIEF.t = setTimeout(reliefs, c === null ? 300 : c ? 12 : 3);
 }
 // A name that needs more than two lines in its slot ("Missile defense battery") gets a smaller font until it fits in two.
 function fitNames() {
@@ -1488,6 +1719,7 @@ function fitNames() {
   }
 }
 window.addEventListener('resize', () => { barFit(); fitNames(); });
+if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { barFit(); fitNames(); }); // (a font that comes late is wider or narrower than what stood in for it)
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { barFit(); fitNames(); });
 function renderBuildBar(force) {
   if (!g || g.mode !== 'match') return;
@@ -1499,8 +1731,9 @@ function renderBuildBar(force) {
     $('btabs').innerHTML = tabGroups(tabs).map(gr => '<div class="tgrp">' + gr.map(c => { const i = tabs.indexOf(c), on = open.includes(c), at = on ? 0 : tabFrom(c, P.age);
       return `<button class="tabb${c === barTab ? ' act' : ''}" data-tab="${c}"${on ? '' : ' disabled'} title="${esc(CAT[c])}${on ? '' : at ? ` · opens in Age ${at}` : ' · none in this Age'}${TAB_KEYS[i] ? ` (${TAB_KEYS[i]})` : ''}">${icon(c)}<span>${CAT_SHORT[c]}</span></button>`; }).join('') + '</div>').join('');
     $('bbtns').innerHTML = slots.map((k, i) => { if (!k) return '<span class="bslot" aria-hidden="true"></span>'; const d = S.BUILDINGS[k];
-      return `<button class="bbtn" data-bb="${k}" data-slot="${i}" aria-describedby="btip">${i < 9 ? `<span class="k">${i + 1}</span>` : ''}${icon(iconKey(d), AGE_COL[P.age])}<span class="nm">${esc(d.name)}</span><span class="c">${costOf(d)}</span><span class="bn" hidden></span></button>`; }).join('');
-    barFit(); fitNames();
+      // a card: the portrait in its frame, the emblem on its enamel, the price plate with the slot's key, the count's seal; the name is for screen readers (the tooltip shows it)
+      return `<button class="bbtn" data-bb="${k}" data-slot="${i}" aria-describedby="btip">${portrait(k, S.raceOf(P))}<i class="fr"></i><span class="em ${emblemKind(d)}">${icon(iconKey(d))}</span>${i < 9 ? `<span class="k">${i + 1}</span>` : ''}<span class="nm">${esc(d.name)}</span><span class="c">${costOf(d)}</span><span class="bn" hidden></span></button>`; }).join('');
+    barFit(); fitNames(); if (FACES.ix) for (const a of [P.age, P.age + 1]) if (a <= S.MAX_AGE) faceSheet(S.raceOf(P) + a); // (the next Age's too: it is there when I reach it)
   }
   const mm = myMat(), cnt = myCounts();
   $('bbtns').querySelectorAll('[data-bb]').forEach(b => { const k = b.dataset.bb, d = S.BUILDINGS[k], e = asMe(() => S.buildRule(g, MEP, k)); b.classList.toggle('act', place === k); b.classList.toggle('poor', mm < costOf(d)); b.disabled = !!e && e !== 'Not enough Material';
@@ -1619,29 +1852,30 @@ function renderMenu() {
     if (menu.ids && picked().length < 2) delete menu.ids; // one left: its own panel
     const b = menu.b, d = b.def;
     if (!b.alive) { closeMenu(); return; }
-    h = `<div class="mh"><b>${esc(b.hq ? d.name + ' (HQ)' : d.name)}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
+    h = `<div class="mh${b.hq ? ' hq' : ''}">${mhName(d.name, b.hq)}<button class="x" data-close aria-label="Close">✕</button></div>`;
+    const old = b.age < P.age ? ' old' : '', ageTag = `<span class="tag${old}">Age ${b.age}</span>`;
     if (b.hq) {
       const c = S.ageUpCost(g, MEP);
-      h += `<p class="mute">Age ${b.age} · ${eraOf(b.age, P)} · HP ${Math.ceil(b.hp)} / ${b.maxHp}. Lose it and you lose the match.</p>`;
+      h += bldHead(b, `<b>${esc(eraOf(b.age, P))}</b>${ageTag}`, 'The heart of your base. Lose it and you lose the match.');
       if (d.shield) h += hqVeilNote(b) + docNote(b); // the Age 5 HQ's own Aegis veil (GEP 2026-12-21)
-      if (c != null) h += P.research ? `<p>Researching Age ${P.age + 1}: ${Math.ceil(P.research)}s left.</p>` : `<button class="mi" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings to build, two more perks to buy and a commander. Your other buildings stay in their Age until you upgrade them, from the menu that opens on the left or each from its own panel.</small></button>`;
+      if (c != null) h += P.research ? `<div class="mi work age"><span class="n">Researching Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c">${Math.ceil(P.research)}s</span></span>${workBar(1 - P.research / (S.AGE_TIME[P.age] || 1))}</div>` : `<button class="mi main" data-age ${mm < c ? 'disabled' : ''}><span class="n">Advance to Age ${P.age + 1}: ${eraOf(P.age + 1, P)} <span class="c p">${c}</span></span><small>${S.AGE_TIME[P.age]}s of research. A new HQ${P.age + 1 === S.MAX_AGE ? ' with its own Aegis veil' : ''}, new buildings, two more perks and a commander. Your other buildings stay in their Age until you upgrade them, from the menu on the left or their own panels.</small></button>`;
       h += hqRows(P, mm); // the unit shop, the perk market and hero upgrades: each in its own window (GEP 2026-12-21)
     } else if (several() && (menu.ids || b.cons == null || picked().length > 1)) {
       h = groupPanel(picked(), P, mm);
     } else if (b.cons != null) {
-      h += `<p class="mute">Under construction: ${Math.floor(b.cons * 100)}%, ${Math.ceil((1 - b.cons) * b.consT)}s left. It starts working when finished. ${esc(bDesc(d))}</p>`;
+      h += bldHead(b, `<i class="ic s ic-hammer"></i><b>Under construction</b>${ageTag}`, esc(bDesc(d)), `<div class="hpb cons" title="It starts working when the bar is full"><i style="width:${Math.round(b.cons * 100)}%"></i><span>${Math.floor(b.cons * 100)}% · ${Math.ceil((1 - b.cons) * b.consT)} s left</span></div>`);
       if (d.cat === 'strike') h += orderBlock([b]);
-      h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund while it is still being built.');
+      h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund.');
     } else {
-      h += `<p class="mute">${b.age < P.age ? `<span class="tag old">Age ${b.age}</span> ` : ''}${starSpan(b.level)} Level ${b.level} of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? ` (Age ${b.age} allows ${S.levelCap(b)})` : ''}. ${esc(bDesc(d, b))}${groupOf(b).length > 1 ? ' Double-click to select all of this kind.' : ''}</p>`;
-      h += refitRow(b, mm);
+      h += bldHead(b, `${starSpan(b.level)}<b>Level ${b.level}</b><small>of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? `, Age ${b.age} allows ${S.levelCap(b)}` : ''}</small>${ageTag}`, esc(b.war || d.faith && P.faith ? bDesc(d, b).replace(/^Choose one .*?\. (?=[A-Z])/, '') : bDesc(d, b))); // (once chosen, what there was to choose needs no words)
+      const refit = refitRow(b, mm); h += refit;
       h += ramNote(b) + coverNote(b); // missile defense, the Aegis veil, counter-artillery: what its ring takes in
       h += docNote(b); // strikes, veils and missile defense: what the defense school's doctrines add
       if (d.special) h += `<div class="mc">Its ${esc(S.UNITS[d.unit].name.toLowerCase())}s at level ${b.level}</div>` + S.specLines(S.UNITS[d.unit], b.level).map(l => `<div class="brk">${esc(l)}</div>`).join('');
       // the upgrade slot keeps its place at max level, so nothing else slides under the cursor (GEP round 13)
       const uc = S.upgradeCost(b);
       h += b.up ? workRow(b) // a level or an Age refit under way (upgrade times, GEP 2026-12-21)
-        : uc != null ? `<button class="mi" data-up ${mm < uc ? 'disabled' : ''}><span class="n">Upgrade to level ${b.level + 1} <span class="c">${uc}</span></span><small>${esc(S.upgradeText(b))}. ${workNote(S.upTime(b))}</small></button>`
+        : uc != null ? `<button class="mi${refit ? '' : ' main'}" data-up ${mm < uc ? 'disabled' : ''}><span class="n"><span class="nn">Upgrade to level ${b.level + 1}</span> ${workTime(S.upTime(b))}<span class="c p">${uc}</span></span><small>${esc(S.upgradeText(b))}.</small></button>`
         : b.level < S.MAX_LEVEL ? `<button class="mi max" disabled><span class="n">Age ${b.age} limit <span class="c">LV ${b.level}</span></span><small>Support buildings open ${S.SUP_LV_AGE} levels per Age. ${P.age > b.age ? `Upgrade it to Age ${b.age + 1} above` : `Once you reach Age ${b.age + 1}, upgrade it to that Age`} for levels ${b.level + 1}-${Math.min(S.MAX_LEVEL, S.SUP_LV_AGE * (b.age + 1))}.</small></button>`
         : `<button class="mi max" disabled><span class="n">Fully upgraded <span class="c">LV ${b.level}</span></span><small>This building is at its highest level.</small></button>`;
       if (d.line) { const ws = SimWorks.workStatus(g, b); if (ws) h += `<p class="wst">${esc(ws)}</p>`; } // what a line work is doing now
@@ -1653,37 +1887,47 @@ function renderMenu() {
         const sp = S.SUPPORT[d.family], sc = S.specCost(b), avail = S.specsOf(b).sort((i, j) => (sp.specs[i].minAge || 1) - (sp.specs[j].minAge || 1) || i - j);
         const next = sp.specs.filter(x => x.minAge === b.age + 1).length, held = S.famPicks(g, b), cap = Math.min(S.docCap(b), sp.specs.length), room = S.docRoom(g, b);
         const nm = x => esc(x.names[b.age - 1]), sub = x => `<small>${x.minAge === b.age && b.age > 1 ? '<span class="dnew">NEW</span> ' : ''}<span class="dtag dt-${x.tag.toLowerCase()}">${esc(x.tag)}</span> ${esc(x.text)}</small>`;
-        h += `<div class="mc">Doctrines ${held.length} of ${cap} for Age ${b.age} · each costs more than the last${next ? ` · Age ${b.age + 1} brings ${next} new` : ''}</div>` +
+        h += `<div class="mc">Doctrines ${held.length} of ${cap} for Age ${b.age}${next ? ` · Age ${b.age + 1} brings ${next} new` : ''}</div>` +
           (!room && held.length < sp.specs.length ? `<small class="mute">Every doctrine of Age ${b.age} is adopted. ${P.age > b.age ? `Upgrade it to Age ${b.age + 1} above` : `Once you reach Age ${b.age + 1}, upgrade it to that Age`} for its ${next} new ones.</small>` : '') + '<div class="docs">' +
           avail.map(i => { const x = sp.specs[i]; return b.picks.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span>${sub(x)}</div>`
             : held.includes(i) ? `<div class="mi on"><span class="n">✓ ${nm(x)}</span><small>Adopted at your ${esc(g.buildings.find(o => o.alive && o.pl === b.pl && o.def.family === d.family && o.picks.includes(i)).def.name)}</small></div>`
-            : `<button class="mi" data-spec="${i}" ${mm < sc || !room ? 'disabled' : ''}><span class="n">${nm(x)} <span class="c">${sc}</span></span>${sub(x)}</button>`; }).join('') + '</div><small class="mute">Two buildings of the same kind do not add up: the best one counts, and a doctrine is adopted once per kind. Different kinds of support building do add up.</small>';
+            : `<button class="mi" data-spec="${i}" ${mm < sc || !room ? 'disabled' : ''}><span class="n">${nm(x)} <span class="c p">${sc}</span></span>${sub(x)}</button>`; }).join('') + '</div><small class="mute">A doctrine is adopted once for each kind of building, and each costs more than the last.</small>';
       }
-      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, b.war ? `The ${S.DOCTRINES[b.war.key].name} goes with it: a new one starts from nothing.` : 'Shift-click more buildings to select several.');
+      h += sellRow(b, 'Sell', `+${S.sellValue(g, b)}`, b.war ? `The ${S.DOCTRINES[b.war.key].name} goes with it: a new one starts from nothing.` : groupOf(b).length > 1 ? 'Double-click: all of this kind. Shift-click: more.' : 'Shift-click more buildings to select several.');
     }
     h = withKits(withWing(withShells(h))); // artillery's rounds, the air wing and loadouts sit above the sell footer
   }
   const m = $('menu');
   if (m.dataset.h !== h) { m.innerHTML = h; m.dataset.h = h; }
   const nx = $('stkNext'); if (nx) nx.textContent = nextLaunch(orderTargets());
+  const hb = m.querySelector('.hpb:not(.cons)'); if (hb && menu.b) hpFill(hb, menu.b);
   $('selpanel').hidden = false;
 }
-// The HQ panel's three windows (GEP 2026-12-21), each button with a line on what is in it now.
+// The head of a building's panel (or a unit's): its picture (data-portrait: the building, for the painted portraits; its drawn icon until one is
+// there), a line of its own (level, Age), its health, and what it does. The health bar is filled in place, or every hit would make
+// the whole panel, and the buttons under the pointer, anew.
+const mhName = (n, hq) => `<b${n.length > 21 ? ' class="l2"' : n.length > 16 ? ' class="l1"' : ''}>${esc(n)}${hq ? ' <small>(HQ)</small>' : ''}</b>`; // a panel's title; a long name in smaller letters, so that it stays on its strap
+function bldHead(b, line, text, bar) {
+  return `<div class="bhead"><span class="portrait" data-portrait="${b.key}" data-race="${esc((g.players[b.pl] || {}).race || 'human')}">${b.hq ? '<i class="ic l ic-hq"></i>' : icon(b.kind === 'unit' ? unitIcon(b.def) : iconKey(b.def), AGE_COL[b.age])}</span><div class="bh"><div class="bhl">${line}</div>${bar || '<div class="hpb" title="Health"><i></i><span></span></div>'}</div></div><p class="mute">${text}</p>`;
+}
+function hpFill(el, o) {
+  const f = Math.max(0, Math.min(1, o.hp / o.maxHp)), w = (f * 100).toFixed(1) + '%', t = `${nfmt(Math.ceil(o.hp))} / ${nfmt(Math.ceil(o.maxHp))}`, c = 'hpb' + (f < 0.35 ? ' low' : f < 0.7 ? ' mid' : '');
+  if (el.className !== c) el.className = c;
+  if (el.firstChild.style.width !== w) el.firstChild.style.width = w;
+  setTxt(el.lastChild, t);
+}
+// The HQ panel's three windows (GEP 2026-12-21), a tile each: its picture, its key, its name and what is in it now. The perk market
+// (GEP 2026-12-18): two more perks to buy each Age, a slot left open kept for later.
 function hqRows(P, mm) {
   const inf = S.UNITS[S.offerOf(g, MEP).inf], aa = S.aaOf(g, MEP), mc = S.musterCost(g, MEP);
-  const hs = S.HERO_KINDS.map(k => { const h = S.heroOf(g, MEP, k), t = S.heroTraining(g, MEP, k); return h ? `${heroSym(k)} ${esc(h.def.name)} in the field` : t ? `${heroSym(k)} ${esc(S.UNITS[t.key].name)} training, ${Math.ceil(t.left)} s` : ''; }).filter(Boolean);
+  const out = S.HERO_KINDS.filter(k => S.heroOf(g, MEP, k)).length, tr = S.HERO_KINDS.some(k => S.heroTraining(g, MEP, k));
   const can = S.HERO_UP_KEYS.filter(k => !asMe(() => S.canHeroUp(g, MEP, k))).length, have = S.HERO_UP_KEYS.reduce((a, k) => a + S.heroRanks(P, k), 0);
-  return `<div class="mc">HQ windows</div><button class="mi hqb" data-hqwin="units"><span class="n">Unit shop <span class="c">from ${nfmt(mc)}</span></span><small>${esc(inf.name)}${aa ? ` and ${esc(S.UNITS[aa].name)}` : ''} at once; commander and champion trained. ${hs.length ? hs.join(' · ') : 'No hero in the field.'} <span class="kbd">H</span></small></button>`
-    + perkRow(P, mm)
-    + `<button class="mi hqb${can ? ' hot' : ''}" data-hqwin="heroes"><span class="n">Hero upgrades <span class="c">${can ? can + ' to buy' : have ? have + ' bought' : ''}</span></span><small>Stats, aura buffs and talents for your commander and champion${have ? ` · ${have} bought` : ''}. <span class="kbd">U</span></small></button>`;
-}
-// The HQ's perk market (GEP 2026-12-18): two more perks to buy each Age, a slot left open kept for later (GEP 2026-12-21); the
-// button opens the market (P does too).
-function perkRow(P, mm) {
-  const left = S.perkSlots(g, MEP), on = S.PERK_KEYS.filter(k => !S.canBuyPerk(g, MEP, k) || S.canBuyPerk(g, MEP, k) === 'Not enough Material');
+  const left = S.perkSlots(g, MEP), max = S.PERKS_PER_AGE * P.age, on = S.PERK_KEYS.filter(k => !S.canBuyPerk(g, MEP, k) || S.canBuyPerk(g, MEP, k) === 'Not enough Material');
   const lo = on.length ? Math.min(...on.map(k => S.perkPrice(g, MEP, k))) : null, poor = left && lo != null && mm < lo;
-  const sub = !left ? `All ${S.PERKS_PER_AGE * P.age} perks of Age ${P.age} are bought.${P.age < S.MAX_AGE ? ' Two more come with the next Age.' : ''}` : `${left} of ${S.PERKS_PER_AGE * P.age} left to buy by Age ${P.age}; a slot left open is kept for later Ages.`;
-  return `<button class="mi mkb${left && !poor ? ' hot' : ''}" data-market><span class="n">Perk market <span class="c">${left ? (lo == null ? '' : lo > 0 ? 'from ' + nfmt(lo) : 'Free') : 'done'}</span></span><small>${P.perks.length} owned. ${sub} <span class="kbd">P</span></small></button>`;
+  const tile = (at, pic, key, name, c, sub, hot, tip) => `<button class="mi hw${hot ? ' hot' : ''}" ${at} title="${esc(tip)}"><i class="ic l ic-${pic}"></i><b>${name}</b> <span class="c">${c}</span><small>${sub}</small><span class="kbd">${key}</span></button>`;
+  return '<div class="hws">' + tile('data-hqwin="units"', 'army', 'H', 'Unit shop', 'from ' + nfmt(mc), `${esc(inf.name)} at once, ${tr ? 'a hero in training' : out ? `${out} ${out > 1 ? 'heroes' : 'hero'} in the field` : 'no hero yet'}`, false, `${inf.name}${aa ? ' and ' + S.UNITS[aa].name : ''} at once; your commander and your champion are trained here`)
+    + tile('data-market', 'perk', 'P', 'Perk market', left ? (lo == null ? '–' : lo > 0 ? 'from ' + nfmt(lo) : 'Free') : 'All bought', left ? `${left} of ${max} left to buy by Age ${P.age}` : P.age < S.MAX_AGE ? `${max} owned, two more with the next Age` : `${max} owned`, left && !poor, 'Perks last the whole match. A slot left open is kept for later Ages')
+    + tile('data-hqwin="heroes"', 'crown', 'U', 'Hero upgrades', can ? can + ' to buy' : have ? have + ' bought' : '–', `Stats, auras and talents${have ? `, ${have} bought` : ''}`, can > 0, 'Stats, aura buffs and talents for your commander and champion') + '</div>';
 }
 // Selling sits in its own footer, apart from upgrades, and takes a second press to confirm.
 function sellRow(b, label, val, note) {
@@ -1696,35 +1940,37 @@ function refitWhat(b, nk) {
   const nd = S.BUILDINGS[nk], U0 = b.def.unit && S.UNITS[b.def.unit], U1 = nd.unit && S.UNITS[nd.unit];
   if (nd.income) return `Becomes ${an(nd.name)}: +${nd.income} Material/s instead of +${b.def.income}`; // (at level 1)
   if (U0 && U1 && U0 !== U1) return `${b.def.cat === 'strike' ? 'Launches' : 'Trains'} ${U1.name} instead of ${U0.name}`;
-  return `Becomes a ${nd.name}`;
+  return `Becomes ${an(nd.name)}`;
 }
 function refitRow(b, mm) {
   const nk = S.refitKey(g, b), P = g.players[MEP];
   if (!nk) return '';
   const c = S.refitCost(g, b), nd = S.BUILDINGS[nk], gap = P.age - b.age;
-  return `<button class="mi age" data-refit ${mm < c ? 'disabled' : ''}><span class="n">Upgrade to Age ${nd.age}: ${esc(nd.name)} <span class="c">${c}</span></span><small>${esc(refitWhat(b, nk))}${b.def.cat === 'support' ? `, opens levels up to ${Math.min(S.MAX_LEVEL, S.SUP_LV_AGE * nd.age)}${b.def.family ? ` and ${S.docCap({ def: nd, age: nd.age }) - S.docCap(b)} more doctrines` : ''}` : ''}. Keeps its level${b.picks && b.picks.length ? ' and doctrines' : ''}. ${workNote(S.refitTime(b, nk))} Until then it fights as an Age ${b.age} building: ${gap > 1 ? gap + ' Ages' : 'an Age'} behind, its attacks do ${Math.round(Math.pow(0.6, gap) * 100)}% damage to Age ${P.age} targets.</small></button>`;
+  return `<button class="mi age main" data-refit ${mm < c ? 'disabled' : ''}><span class="n"><span class="nn">Upgrade to Age ${nd.age}</span> ${workTime(S.refitTime(b, nk))}<span class="c p">${c}</span></span><small>${esc(refitWhat(b, nk)).replace(/^(?!Becomes )./, x => `<b>${esc(nd.name)}</b>: ` + x.toLowerCase())}${b.def.cat === 'support' ? `, opens levels up to ${Math.min(S.MAX_LEVEL, S.SUP_LV_AGE * nd.age)}${b.def.family ? ` and ${S.docCap({ def: nd, age: nd.age }) - S.docCap(b)} more doctrines` : ''}` : ''}. Keeps its level${b.picks && b.picks.length ? ' and doctrines' : ''}. Now ${gap > 1 ? gap + ' Ages' : 'an Age'} behind: its attacks do ${Math.round(Math.pow(0.6, gap) * 100)}% damage to Age ${P.age} targets.</small></button>`;
 }
 // Upgrade times (GEP 2026-12-21): a level or an Age refit takes a short while; the building works on as it was meanwhile.
 const workSecs = T => Math.max(1, Math.round(T / (1 + (g.players[MEP] ? g.players[MEP].mods.build : 0)))); // faster with the building-speed doctrines and perks, as the sim counts it
 function workNote(T) { return `Takes ${workSecs(T)}s; it keeps working meanwhile.`; }
+const workTime = T => `<span class="wn" data-t="${workSecs(T)} s" title="${workNote(T)}">${workNote(T)}</span>`; // on the button's first line: an hourglass and the seconds (theme.css .wn), the sentence for screen readers
+const workBar = f => { const n = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; return `<span class="wbar"><i style="width:${n}"></i><b>${n} done</b></span>`; };
 function workRow(b) {
-  const u = b.up, f = Math.max(0, Math.min(1, u.p)), age = u.k === 'age', nd = age && S.BUILDINGS[u.to];
-  return `<div class="mi work${age ? ' age' : ''}"><span class="n">${age ? `Upgrading to Age ${nd.age}: ${esc(nd.name)}` : `Upgrading to level ${b.level + 1}`} <span class="c">${Math.ceil(S.upLeft(g, b))}s</span></span><span class="wbar"><i style="width:${Math.round(f * 100)}%"></i></span><small>${Math.floor(f * 100)}% done. It ${age ? `works as its Age ${b.age} self` : `works at level ${b.level}`} until then; ${age ? 'its new Age' : 'the level'} lands when the bar fills.</small></div>`;
+  const u = b.up, f = u.p, age = u.k === 'age', nd = age && S.BUILDINGS[u.to];
+  return `<div class="mi work${age ? ' age' : ''}" title="It works ${age ? `as its Age ${b.age} self` : `at level ${b.level}`} until the bar is full"><span class="n">${age ? `Upgrading to Age ${nd.age}: ${esc(nd.name)}` : `Upgrading to level ${b.level + 1}`} <span class="c">${Math.ceil(S.upLeft(g, b))}s</span></span>${workBar(f)}</div>`;
 }
 function refitAllRow(grp, P, mm) {
   const old = grp.filter(x => x.cons == null && S.refitKey(g, x));
   if (!old.length) return '';
   const c = old.reduce((a, x) => a + S.refitCost(g, x), 0), skip = grp.length - old.length;
-  return `<button class="mi age" data-refitall ${mm < Math.min(...old.map(x => S.refitCost(g, x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? old.length : 'all ' + old.length} to Age ${P.age} <span class="c">${c}</span></span><small>${skip ? `${skip} already of Age ${P.age}, upgrading or still being built. ` : ''}Each keeps its level and takes a few seconds, working on meanwhile. Unit buildings go first, then defenses, strike buildings last; if Material runs short, the rest wait.</small></button>`;
+  return `<button class="mi age main" data-refitall ${mm < Math.min(...old.map(x => S.refitCost(g, x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? old.length : 'all ' + old.length} to Age ${P.age} <span class="c p">${c}</span></span><small>${skip ? `${skip} already of Age ${P.age}, upgrading or still being built. ` : ''}Each keeps its level and takes a few seconds, working on meanwhile. Unit buildings go first, then defenses, strike buildings last; if Material runs short, the rest wait.</small></button>`;
 }
 // Several buildings selected (double-click: every one of a kind; Shift-click: any mix): upgrade them all, aim their strikes, sell them.
 function groupPanel(grp, P, mm) {
   const b = menu.b, d = b.def, one = grp.every(x => x.key === b.key), lv = grp.map(x => x.level);
   const levels = Math.min(...lv) === Math.max(...lv) ? 'level ' + lv[0] : 'levels ' + Math.min(...lv) + '–' + Math.max(...lv);
-  let h = `<div class="mh"><b>${one ? `${grp.length} × ${esc(d.name)}` : `${grp.length} buildings`}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
+  let h = `<div class="mh many"><b>${one ? `${grp.length} × ${esc(d.name)}` : `${grp.length} buildings`}</b><button class="x" data-close aria-label="Close">✕</button></div>`;
   h += `<p class="mute">${menu.group ? `All your ${esc(d.name)} buildings are selected (${levels})` : one ? `${grp.length} of your ${esc(d.name)} buildings (${levels})` : kindsLine(grp)}. Shift-click a building to add or remove it; tap one to select just that one.</p>`;
   const ups = grp.filter(x => x.cons == null && S.upgradeCost(x) != null), uc = ups.reduce((a, x) => a + S.upgradeCost(x), 0), skip = grp.length - ups.length, busy = grp.filter(x => x.up).length;
-  if (ups.length) h += `<button class="mi" data-upall ${mm < Math.min(...ups.map(x => S.upgradeCost(x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? ups.length : 'all ' + ups.length} by one level <span class="c">${uc}</span></span><small>${one ? esc(S.upgradeText(ups[0])) + '. ' : ''}${skip ? `${skip} ${busy ? 'upgrading already, ' : ''}still being built or at their top level. ` : ''}Lowest levels go first; if Material runs short, the rest wait. Each takes a few seconds and keeps working meanwhile.</small></button>`;
+  if (ups.length) h += `<button class="mi${grp.some(x => x.cons == null && S.refitKey(g, x)) ? '' : ' main'}" data-upall ${mm < Math.min(...ups.map(x => S.upgradeCost(x))) ? 'disabled' : ''}><span class="n">Upgrade ${skip ? ups.length : 'all ' + ups.length} by one level <span class="c p">${uc}</span></span><small>${one ? esc(S.upgradeText(ups[0])) + '. ' : ''}${skip ? `${skip} ${busy ? 'upgrading already, ' : ''}still being built or at their top level. ` : ''}Lowest levels go first; if Material runs short, the rest wait. Each takes a few seconds and keeps working meanwhile.</small></button>`;
   else if (busy) h += `<div class="mi work"><span class="n">${busy} upgrading <span class="c">${Math.ceil(Math.max(...grp.filter(x => x.up).map(x => S.upLeft(g, x))))}s</span></span><small>The next level opens once their work is done.</small></div>`;
   else if (grp.every(x => S.upgradeCost(x) == null)) h += `<button class="mi max" disabled><span class="n">All fully upgraded <span class="c">MAX</span></span></button>`;
   else h += `<button class="mi max" disabled><span class="n">Upgrades once built</span><small>Still under construction.</small></button>`;
@@ -1761,8 +2007,8 @@ function renderInfo() {
   let h = '';
   if (sel && sel.alive) {
     const o = sel, d = o.def;
-    h = `<div class="mh"><b>${esc(o.hq ? d.name + ' (HQ)' : d.name)}</b><span class="tag" style="color:${COL[o.side]};border-color:${COL[o.side]}">${o.side !== ME ? (g.mode === 'match' ? 'Enemy' : 'Red') : (g.mode === 'match' ? (mine(o) ? 'Yours' : 'Ally') : 'Blue')}</span><button class="x" data-close aria-label="Close">✕</button></div>
-      <p class="mute">Age ${o.age} · ${S.CLS[o.cls]} · armor ${Math.round(o.armor)}${o.tough && o.tough !== 1 ? ` (takes ${Math.round(Math.abs(1 - o.tough) * 100)}% ${o.tough < 1 ? 'less' : 'more'} damage)` : ''} · HP ${Math.ceil(o.hp)} / ${Math.ceil(o.maxHp)}${o.kind === 'unit' ? ' · sight ' + S.sightOf(o) : ''}</p>`;
+    h = `<div class="mh${o.side !== ME ? ' foe' : o.hq ? ' hq' : o.kind === 'unit' ? ' unit' : ''}">${mhName(d.name, o.hq)}<span class="tag" style="color:${COL[o.side]};border-color:${COL[o.side]}">${o.side !== ME ? (g.mode === 'match' ? 'Enemy' : 'Red') : (g.mode === 'match' ? (mine(o) ? 'Yours' : 'Ally') : 'Blue')}</span><button class="x" data-close aria-label="Close">✕</button></div>
+      ` + bldHead(o, `<b>${esc(S.CLS[o.cls])}</b><span class="tag">Age ${o.age}</span>`, `Armor ${Math.round(o.armor)}${o.tough && o.tough !== 1 ? `, takes ${Math.round(Math.abs(1 - o.tough) * 100)}% ${o.tough < 1 ? 'less' : 'more'} damage` : ''}${o.kind === 'unit' ? ' · sight ' + S.sightOf(o) : ''}`);
     if (d.blurb) h += `<p>${esc(d.blurb)}</p>`;
     if (o.kind === 'unit' && d.shield) h += unitVeilNote(o);
     if (o.kind === 'unit' && d.kit) h += kitInfo(o);
@@ -1783,6 +2029,7 @@ function renderInfo() {
   } else if (scenario && !infoOff) h = `<div class="mh"><b>${esc(scenario.n)}</b><button class="x" data-close aria-label="Close">✕</button></div><p>${esc(scenario.note)}</p><p class="mute">Blue ${value(scenario.blue)} value vs red ${value(scenario.red)}. Click any unit to see what it targets and why.</p>`;
   pan.hidden = !h;
   if (h && box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
+  const hb = h && sel && box.querySelector('.hpb'); if (hb) hpFill(hb, sel);
 }
 
 // ---------- loadouts (GEP 2026-12-16) ----------
@@ -1882,15 +2129,15 @@ const KIT_COL = ['', '#a9d4ff', '#ffd35c'];
 function kitMarks(k) {
   const mark = (o, wd, n) => {
     const p = View3D.toScreen(o.x, o.y, barH(o)); if (p.behind) return;
-    const r = 2.2 + 1.2 * k, x0 = p.x - wd * k / 2 - r - 3;
+    const r = 1.6 + k, x0 = p.x - wd * k / 2 - r - 2.5;
     for (let i = 0; i < n; i++) {
-      const x = x0 - i * (2 * r + 1.5), y = p.y + 1.5;
+      const x = x0 - i * (2 * r + 1.5), y = p.y + 1;
       ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
       ctx.fillStyle = KIT_COL[n]; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke();
     }
   };
   for (const o of g.buildings) if (o.alive && seeable(o)) { if (o.kit > 0 && S.kitsOf(o)) mark(o, 36, o.kit); else if (o.def.ap && o.shells === 'ap') mark(o, 36, 1); } // (one diamond: a gun loaded with armor-piercing rounds)
-  for (const o of g.units) if (o.alive && o.def.kit && seeable(o) && (o.hp < o.maxHp || o === sel)) mark(o, o.cls === 'arm' || o.cls === 'veh' ? 26 : 16, o.def.kit);
+  for (const o of g.units) if (o.alive && o.def.kit && seeable(o) && (o.hp < o.maxHp * MAN_HURT || o === sel)) mark(o, o.cls === 'arm' || o.cls === 'veh' ? 23 : o.cls === 'cav' ? 15 : 11.5, o.def.kit); // (as wide as his bar, draw3d)
 }
 
 // ---------- sandbox ----------
@@ -1988,8 +2235,7 @@ const TYPE_ROLE = { blade: 'Best against unarmored soldiers and riders.', pierce
 const HIT_KINDS = [['sol', 'Soldiers'], ['veh', 'Vehicles'], ['air', 'Aircraft'], ['str', 'Buildings'], ['sea', 'Ships']];
 // Ships and submarines (PR 96) get a row of their own on maps with a sea, and on the sea buildings themselves
 const seaRow = d => !!(S.MATRIX.blade && S.MATRIX.blade.ship != null && (S.HAS_SEA || d.sea));
-const HIT_GLYPH = { sol: '<circle cx="12" cy="5" r="2.6"/><path d="M12 8v7.5M6.5 11h11M12 15.5L8.5 21.5M12 15.5l3.5 6"/>', veh: ICON.tank,
-  air: '<path d="M12 2.5c1 0 1.5 1.5 1.5 3V9l8 4v2l-8-2v4.5l2.5 2v1.5L12 20l-4 1v-1.5l2.5-2V13l-8 2v-2l8-4V5.5c0-1.5.5-3 1.5-3z"/>', str: ICON.fort, sea: ICON.warship };
+const HIT_GLYPH = { sol: `<path d="${HOLE(12, 5, 3.9)}M4.8 22.6v-6c0-4 2.8-6.6 7.2-6.6s7.2 2.6 7.2 6.6v6z"/>`, veh: ICON.tank, air: ICON.fighter, str: ICON.fort, sea: ICON.warship };
 const GRADES = ['No', 'Weak', 'Fair', 'Good', 'Strong'];
 const gradeOf = v => v >= 1.2 ? 4 : v >= 0.7 ? 3 : v >= 0.3 ? 2 : v > 0 ? 1 : 0;
 const HIT_REPS = {};
@@ -2031,7 +2277,7 @@ function roleOf(d) {
     const melee = fight[0].melee; // its main weapon decides: a cuirassier is a swordsman with pistols, a musketeer a shooter with a bayonet
     const tags = [melee ? 'Melee' : 'Ranged', d.cat === 'strike' && 'Strike', arty.length && 'Artillery', aaOnly && 'Anti-air', U && U.fly && 'Flies', U && U.cls === 'ship' && 'Ship', U && U.cls === 'sub' && 'Submarine', d.fort && 'Fortress'].filter(Boolean);
     let line = melee ? `Fights hand to hand${ranged.length ? `, also shoots out to ${Math.round(reach)}` : ''}` : bombs ? 'Drops bombs on what it flies over'
-      : `Reach ${Math.round(reach)} (${reachWord(reach)})${min ? `, not closer than ${Math.round(min)}` : ''}${fight.some(w => w.melee) ? ', melee up close' : ''}${seaDef ? ', ships and submarines only' : ''}`;
+      : `Reach ${min ? Math.round(min) + ' to ' : ''}${Math.round(reach)} (${reachWord(reach)})${fight.some(w => w.melee) ? ', melee up close' : ''}${seaDef ? ', ships and submarines only' : ''}`;
     if (arty.some(w => w.splash && w.minRange) && !bombs) line = 'Lobs shells over walls and cover. ' + line; // sim.js arcOf: they fly high
     if (P) line = `Its ${d.post.n} ${plural(P.name.toLowerCase())}: ${line[0].toLowerCase() + line.slice(1)}`;
     return { tags, line, hits: hitGrades(d.ap ? fight.concat(d.ap) : fight, d.age, false, seaRow(d)) }; // (artillery: with the better of its two rounds)
@@ -2046,12 +2292,64 @@ function roleOf(d) {
   const what = { econ: ['Economy', 'Does not fight: pays for your army'], support: ['Support', d.faith ? 'Does not fight: your side\'s religion' : d.war ? 'Does not fight: your army\'s war doctrine' : 'Does not fight: makes your side stronger'], intel: ['Intel', 'Does not fight: reveals the enemy'] }[d.cat];
   return what ? { tags: [what[0]], line: what[1] } : { tags: [], line: '' };
 }
-function roleBox(d) {
-  const r = roleOf(d), main = r.tags[0];
+// The numbers that matter most, large beside the picture (critic, 2026-12-26: "a dead hole right of the picture while 8 Manpower hides in
+// the paragraph"): what a building brings in, or how hard it hits, how much it stands and how far it reaches: [sign, number, what it is].
+// A sign is a painted icon ('ic-...') or a raised one of EMBLEMS.
+const big = v => v >= 1e4 ? nf(Math.round(v / 100) / 10) + 'k' : v >= 10 ? Math.round(v).toLocaleString('en-US') : nf(v);
+function keyFigs(d) {
+  const U = d.unit && S.UNITS[d.unit], P = d.post && S.UNITS[d.post.unit], A = U && U.abil || {}, pc = v => '+' + Math.round(v * 100) + '%';
+  if (d.supply) return [[d.age <= 2 ? 'ic-man' : 'ic-nrg', '+' + nf(d.supply), nrg(d.age)]];
+  if (d.income) return [['ic-mat', '+' + nf(d.income), 'Material a second']];
+  if (d.family) { const m = /^(?:(.+?): )?(\+?[\d.]+%) (.+)$/.exec(S.SUPPORT[d.family].desc); if (m) return [[{ armory: 'spawner', drill: 'drill', treasury: 'econ', bastion: 'defense', navy: 'cannon' }[d.family] || 'support', m[2], m[1] ? `${m[3]} of ${m[1].toLowerCase()}` : m[3]]]; }
+  if (d.special === 'heal' && A.heal) return [['heal', '+' + nf(Math.round(A.heal.amt * (A.heal.n || 1) / A.heal.cd)), 'health/s'], ['target', nf(A.heal.range), 'reach'], ['heart', nf(U.hp), 'health']];
+  if (d.special === 'aura' && A.buff) return [A.buff.rof && ['bullets', pc(A.buff.rof), 'fire rate'], A.buff.dmg && ['spawner', pc(A.buff.dmg), 'damage'], ['aura', nf(A.buff.r), 'around it']].filter(Boolean).slice(0, 3);
+  if (U && U.scout) return [['intel', nf(S.sightOf({ def: U, kind: 'unit', weapons: U.weapons })), 'sight'], ['heart', nf(U.hp), 'health'], ['boot', nf(U.speed), 'speed']];
+  if (d.spy || d.sat) { const m = /for (\d+)s,? every (\d+)s/.exec(d.info || ''); if (m) return [['intel', m[1] + ' s', 'in full view'], ['drill', m[2] + ' s', 'between them']]; }
+  if (d.watch) return [['intel', 'Half', 'the map, always in sight']];
+  if (d.strike) return [['spawner', nf(d.strike.dmg), 'damage'], ['mine', nf(d.strike.splash), 'blast'], ['drill', d.strike.cycle + ' s', 'between them']];
+  if (d.abm) return [['aa', Math.round(d.abm.chance * 100) + '%', 'stopped'], ['target', nf(d.abm.radius), 'radius'], ['drill', d.abm.reload + ' s', 'reload']];
+  if (d.mine) return [['spawner', nf(d.mine.dmg), 'damage'], ['mine', nf(d.mine.splash), 'blast']];
+  const hp = U ? U.hp : d.hp || !P && d.cat !== 'wall' && (S.STRUCT[d.age] || {}).hp, ws = ((U ? U.weapons : P ? P.weapons : d.weapons) || []).filter(w => S.MATRIX[w.type] && w.dmg > 0), w = ws[0];
+  if (w) {
+    const bomb = w.proj === 'bomb', far = ws.filter(x => !x.melee), reach = far.length ? Math.max(...far.map(x => x.range)) : 0, min = isArty(w) && w.minRange || 0;
+    return [['spawner', big(bomb ? w.dmg : w.dmg / w.cd), bomb ? 'a bomb' : 'damage/s'], hp && ['heart', big(hp), 'health'], w.melee || bomb || !reach ? U && U.speed && ['boot', nf(U.speed), 'speed'] : ['target', min ? String(Math.round(reach)) : nf(reach), min ? 'from ' + Math.round(min) : 'reach']].filter(Boolean);
+  }
+  if (d.ward) return [['veil', nf(d.ward.hp), 'its dome holds'], ['target', nf(d.ward.r), 'radius']];
+  if (d.shield) return [['veil', nf(d.shield.hp), 'it absorbs'], ['target', nf(d.shield.radius), 'radius']];
+  if (d.slow) return [['boot', '-' + Math.round((1 - Math.min(...d.slow)) * 100) + '%', 'speed of those crossing']];
+  return hp ? [['heart', nf(hp), 'health'], d.armor && ['defense', nf(d.armor), 'armor']].filter(Boolean) : [];
+}
+const figs = l => l.length ? `<div class="tt-figs n${l.length}">${l.map(([s, v, t]) => `<span class="fg">${s.startsWith('ic-') ? `<i class="ic l ${s}"></i>` : emblemAt(s)}<b${String(v).length > 4 ? ' class="lg"' : ''}>${esc(v)}</b><small>${esc(t)}</small></span>`).join('')}</div>` : '';
+// The card's text: two lines (all of it with Ctrl), and nothing the figures say already.
+function cutText(t, max) { // whole sentences while they fit, else up to a comma
+  const l = t.split(/(?<=[.!?])\s+(?=[A-Z])/); let out = l[0];
+  if (out.length > max) { const c = out.slice(0, max), i = Math.max(c.lastIndexOf(','), c.lastIndexOf(';'), c.lastIndexOf(':')); return i > 30 ? c.slice(0, i) + '.' : c.slice(0, c.lastIndexOf(' ')) + ' ...'; }
+  for (const x of l.slice(1)) { if (out.length + 1 + x.length > max) break; out += ' ' + x; }
+  return out;
+}
+function tipShort(d) {
+  const U = d.unit && S.UNITS[d.unit], w = d.weapons && d.weapons[0];
+  const t = d.supply ? `All but these, your HQ and walls draw ${nrg(d.age)}; short of it, units come later.` : d.income && !d.fishing ? `Pays all match long. You can have ${S.MAX_INCOME} of them.`
+    : d.family ? `Upgrades add more, and you adopt doctrines here: ${S.docsNew(d.family, d.age)} new ones each Age.` : U && !d.fishing && d.cat !== 'strike' && U.blurb ? sentence(U.blurb)
+    : d.cat === 'wall' && !d.info ? 'Enemy ground units must break through it. Aircraft fly over it.' : d.mine && !d.info ? 'Goes off under the first enemies that cross it. Aircraft are safe.'
+    : w && !U && !d.info ? (d.arty ? 'Shells any enemy your side can see: scouts and watch posts find its targets.' : d.sea ? 'Guards your shore against ships and hunts submarines close by.' : w.airOnly ? 'Shoots down aircraft. It cannot fire at ground units.'
+      : (d.fort ? `A fortress with ${d.weapons.length} weapons. ` : '') + TYPE_ROLE[w.type] + (w.air ? ' Fires at aircraft too.' : '')) : tipWhat(d);
+  return cutText(t, 88);
+}
+// what it can hit: a sign, a bar of four and the word (the unit shop's cards have these rows too)
+const hitRows = h => h ? `<div class="tt-hits">${HIT_KINDS.filter(([c]) => h[c] != null).map(([c, n]) => { const v = h[c], g = v === 'emp' ? 2 : v;
+    return `<span class="hk g${g}"><svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${HIT_GLYPH[c]}</svg>${n}</span><span class="hb g${g}"><i></i><i></i><i></i><i></i></span><b class="g${g}">${v === 'emp' ? 'Grounds' : GRADES[v]}</b>`; }).join('')}</div>` : '';
+function roleBox(d, k) {
+  const r = roleOf(d), main = r.tags[0], F = keyFigs(d), U = d.unit && S.UNITS[d.unit], P0 = g.players[MEP], short = d.draw && P0.demand + d.draw > P0.supply;
+  // (the reach stands in the figures: the line under them says how often one comes, and what is special about it)
+  let line = r.line; if (F.some(f => f[0] === 'target') && !d.post) { line = line.replace(/Reach [\d to]+\([a-z ]+\),? ?/, '').trim(); line = [U && U.cycle && `One every ${nf(U.cycle)} s`, line].filter(Boolean).join(U && U.cycle && !/^[A-Z]/.test(line) ? ', ' : '. ') || r.line; }
+  else if (U && U.cycle && d.cat === 'spawner' && !d.special) line = `One every ${nf(U.cycle)} s. ${line}`;
   const tags = r.tags.map((t, i) => `<span class="tg${i ? '' : ' m'}${t === 'Ranged' ? ' rng' : t === 'Melee' ? ' mel' : ''}">${esc(t)}</span>`).join('');
-  const hits = r.hits ? `<div class="tt-hits">${HIT_KINDS.filter(([c]) => r.hits[c] != null).map(([c, n]) => { const v = r.hits[c], g = v === 'emp' ? 2 : v;
-    return `<span class="hk g${g}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${HIT_GLYPH[c]}</svg>${n}</span><b class="g${g}">${v === 'emp' ? 'Grounds' : GRADES[v]}</b>`; }).join('')}</div>` : '';
-  return `<div class="tt-ico${main ? '' : ' bare'}"><div class="tt-pic">${icon(iconKey(d), AGE_COL[d.age])}</div>${main ? `<div class="tt-role"><div class="tt-tags">${tags}</div>${r.line ? `<div class="tt-line">${esc(r.line)}</div>` : ''}${hits}</div>` : ''}</div>`;
+  const hits = hitRows(r.hits);
+  // its picture in a frame with the emblem in the corner, on the plate at its foot how long it takes and what it draws
+  const nums = [d.cat !== 'mine' && `<span title="Build time">${nf(S.buildTime(d))} s</span>`, d.draw && `<span class="${d.age <= 2 ? 'man' : 'nrg'}${short ? ' short' : ''}" title="${nrg(d.age)} it draws">${d.draw}</span>`].filter(Boolean).join('');
+  const said = line ? `<div class="tt-line">${esc(line)}</div>` : '';
+  return `<div class="tt-ico${main ? '' : ' bare'}"><div class="tt-left"><div class="tt-pic">${portrait(k, S.raceOf(g.players[MEP]))}<i class="fr"></i><span class="em ${emblemKind(d)}">${icon(iconKey(d))}</span><div class="tt-nums">${nums}</div></div>${hits ? said : ''}</div>${main ? `<div class="tt-role"><div class="tt-tags">${tags}<span class="tt-cap">Age ${d.age}</span></div>${figs(F)}${hits || said}</div>` : ''}</div>`;
 }
 function tipWhat(d) {
   const U = d.unit && S.UNITS[d.unit];
@@ -2204,14 +2502,12 @@ function haveLine(k) {
 function tipHtml(k, full) {
   const d = S.BUILDINGS[k], P = g.players[MEP], mm = myMat(), e = asMe(() => S.buildRule(g, MEP, k));
   const sb = $('bbtns').querySelector(`[data-bb="${k}"]`), idx = sb && sb.dataset.slot < 9 ? +sb.dataset.slot + 1 : 0;
-  const stat = [d.cat !== 'mine' && `Builds in ${nf(S.buildTime(d))}s`, d.draw && `draws ${d.draw} ${nrg(P.age).toLowerCase()}`].filter(Boolean).join(' · ');
   const warn = e === 'Not enough Material' ? `Needs ${Math.ceil(costOf(d) - mm)} more Material` : e || '', shut = !!e && e !== 'Not enough Material'; // as the button's disabled
-  const cat = CAT_SHORT[d.special ? 'special' : d.cat] || CAT_SHORT[d.cat] || d.cat, pv = roleBox(d);
   const [lh, rh] = full ? tipMore(k) : ['', ''];
-  return `<div class="tt-head"><span>${esc(cat)} · Age ${d.age}</span><b class="c ${mm < costOf(d) ? 'poor' : ''}">${costOf(d)}</b></div><div class="tt-cols"><div class="tt-main">` +
-    `<div class="tt-name">${esc(d.name)}</div>${pv}<p class="tt-what">${esc(tipWhat(d))}</p>${haveLine(k)}<div class="tt-stat">${esc(stat)}${warn ? `<div class="bad">${esc(warn)}</div>` : ''}</div>${lh}</div>` +
+  return `<div class="tt-head"><div class="tt-name${d.name.length > 19 ? ' long' : ''}">${esc(d.name)}</div><b class="c${mm < costOf(d) ? ' poor' : ''}">${costOf(d)}</b></div><div class="tt-cols"><div class="tt-main">` +
+    `${roleBox(d, k)}<p class="tt-what">${esc(full ? tipWhat(d) : tipShort(d))}</p>${haveLine(k)}<div class="tt-stat">${warn ? `<div class="bad">${esc(warn)}</div>` : ''}</div>${lh}</div>` +
     (full ? `<div class="tt-more">${rh}</div>` : '') + '</div>' +
-    `<div class="tt-foot"><span>${shut ? '' : idx ? `<span class="kbd">${idx}</span> or click: place` : 'Click: place'}</span><span>${full ? 'Release <span class="kbd">Ctrl</span>: less' : 'Hold <span class="kbd">Ctrl</span>: details'}</span></div>`;
+    `<div class="tt-foot"><span>${shut ? '' : idx ? `<span class="kbd">${idx}</span> or click: place` : 'Click: place'}</span><span>${full ? 'Release <span class="kbd">Ctrl</span>: less' : 'Hold <span class="kbd">Ctrl</span>: more'}</span></div>`;
 }
 // Show the tooltip for a build bar button (or hide it with null). It sits above the bar, centred on the button.
 function tipAt(btn) {
@@ -2332,7 +2628,7 @@ window.addEventListener('pointermove', e => {
   }
   const vw = document.documentElement.clientWidth, w = d.el.offsetWidth, x = Math.max(4, Math.min(vw - w - 4, e.clientX - d.dx)), right = x + w / 2 > vw / 2;
   MV[d.id] = { x: Math.round(right ? vw - x - w : x), r: right, y: Math.round(Math.max(topBottom(), Math.min(innerHeight - d.el.offsetHeight - 4, e.clientY - d.dy))) };
-  mvPlace(d.id);
+  mvPlace(d.id); if (!d.told) { d.told = true; if (!eaBox.hidden) eaPlace(); } // (the plate the clocks and the enemy's army share parts at once)
 });
 function mvEnd(e) {
   const d = mvD; if (!d || e.pointerId !== d.p) return; mvD = null; if (!d.on) return;
@@ -2353,7 +2649,13 @@ window.addEventListener('resize', mvAll);
 // tab. "Got it" hides that tip for a while. The Guide button in the top bar, the panel's × and the I key turn it off and on, and
 // the choice is remembered. UI only: it gives no orders of its own (its buttons do what the build bar and panels do), so online
 // games stay in step. Its own timer, not a line in frame().
-const GD = { on: true, mem: null, game: null, open: null, html: '', pinged: new Set() };
+// Round 5 of the critics: it took a fifteenth of the screen and said "Age 2 ready" a third time. Now its headline stands with its button on
+// one small card and what it means beside it under the pointer (or in the card, once the headline is pressed: that works by touch too);
+// the other tips are a line each; the buildings that need me are one line that opens when the pointer rests on it or on a click, and
+// stays open. Round 9: "calmer, one headline, one button": the other tips are pages, counted at the card's foot. With nothing pressing (GD_PRESS) the card is a single line. That the next Age is ready says the top bar: here only as headline.
+const GD = { on: true, mem: null, game: null, open: null, html: '', pinged: new Set(), list: false, listAt: -1e9, dwell: 0 }; // list: the buildings' list is open (since listAt)
+const GD_ROOM = 170; // the height it wants over an open building's panel: with its list open, so that it does not jump aside when that opens
+const GD_PRESS = 60; // a tip from this rank on (guide.js pri), and every warning, comes with its button at once
 try { GD.on = localStorage.getItem('lf.guide') !== '0'; } catch (e) { /* storage blocked: on for this visit */ }
 $('guideB').classList.toggle('on', GD.on);
 function guideOn(v, told) {
@@ -2377,37 +2679,43 @@ function guideAct(a) { // the button for a tip's first step
 // Where it goes: under the top bar at the left (under the test room's panel, if that is up). An open building panel tall enough to
 // reach it keeps its place and the guide steps to its right, so neither ever covers the other.
 function gdPlace() {
-  const el = $('guide'); if (el.hidden || mvPlace('guide')) return;
-  const bar = topBottom(), tr = mvBox('testroom'), a = mvBox('selpanel');
-  let top = tr ? Math.round(tr.bottom + 6) : bar, left = '';
-  if (a && top + el.offsetHeight + 8 > a.top) { top = bar; left = Math.round(a.right + 8) + 'px'; }
-  el.style.top = top + 'px'; el.style.left = left;
+  const el = $('guide'); if (el.hidden) return;
+  if (!mvPlace('guide')) {
+    const bar = topBottom(), tr = mvBox('testroom'), a = mvBox('selpanel');
+    let top = tr ? Math.round(tr.bottom + 6) : bar, left = '';
+    if (a && top + Math.max(GD_ROOM, el.offsetHeight) + 8 > a.top) { top = bar; left = Math.round(a.right + 8) + 'px'; }
+    el.style.top = top + 'px'; el.style.left = left;
+  }
+  const r = el.offsetLeft + el.offsetWidth + 8; el.style.setProperty('--fx', Math.round(r + 244 > innerWidth ? el.offsetLeft - 248 : r) + 'px'); el.style.setProperty('--fy', el.offsetTop + 'px'); // where a tip's explanation stands: beside the card, on the side with room
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(gdPlace); for (const id of ['guide', 'selpanel', 'topbar']) o.observe($(id)); } // at once when a panel opens or grows
 // Below the tips: the buildings with a "!" over them (GEP 2026-12-24: "the guide will also tell them what buildings need
 // attention"), one line each with what they have to offer; a click opens the building. Three lines, the rest behind "more".
 const GD_NEEDS = 3;
-function guideNeeds(need) {
+function guideNeeds(need) { // (a single building is named at once: a line that says which is no longer than one that says how many)
   if (!need.length) return '';
-  const few = need.length <= GD_NEEDS + 1, on = few || GD.needAll ? need : need.slice(0, GD_NEEDS);
-  return `<div class="gd-need"><div class="gd-nh"><i>!</i>Needs your attention</div>` +
+  const few = need.length <= GD_NEEDS + 1, on = few || GD.needAll ? need : need.slice(0, GD_NEEDS), one = need.length === 1, open = one || GD.list;
+  return `<div class="gd-need${open ? ' open' : ''}${one ? ' one' : ''}">` + (one ? '' : `<button class="gd-nh" data-gd-list aria-expanded="${open}"><i>!</i><span>${need.length} buildings need you</span><em></em></button>`) + '<div class="gd-nl">' +
     on.map(n => `<button data-gd-open="${n.id}" title="${esc(n.name + ': ' + n.items.join(', '))}. Click to open it"><b>${esc(n.name)}</b><span>${esc(n.items.join(', '))}</span></button>`).join('') +
-    (few ? '' : `<button class="gd-more" data-gd-needs>${GD.needAll ? 'Show fewer' : `${need.length - GD_NEEDS} more`}</button>`) + '</div>';
+    (few ? '' : `<button class="gd-more" data-gd-needs>${GD.needAll ? 'Show fewer' : `${need.length - GD_NEEDS} more`}</button>`) + '</div></div>';
 }
 function guideTick(now) { // now: right after a click on the panel (the press is over), so the press guard does not apply
   const el = $('guide');
   const show = GD.on && window.Guide && g && g.mode === 'match' && started && !g.winner && !g.result && $('screen').hidden && $('perks').hidden
     && $('codex').hidden && $('over').hidden && $('online').hidden && !(innerWidth < 720 && !$('selpanel').hidden); // narrow screens: the building panel first
-  if (GD.game !== g) { GD.game = g; GD.mem = { snooze: {} }; GD.open = null; GD.pinged = new Set(); GD.html = ''; }
+  if (GD.game !== g) { GD.game = g; GD.mem = { snooze: {} }; GD.open = null; GD.list = false; GD.pinged = new Set(); GD.html = ''; }
   const list = show ? Guide.tips(S, g, MEP, MYK, GD.mem).slice(0, 3) : [];
   const need = show ? needList() : [];
   el.hidden = !list.length && !need.length;
   if (el.hidden || (pressing && !now)) return; // never swap buttons out from under a press
-  const top = list.find(x => x.id === GD.open) || list[0];
-  const html = `<div class="gd-head"><span>Guide</span>${list.length > 1 ? `<em>${list.length} tips</em>` : ''}<button class="x" data-gd-off title="Turn the guide off (I). The Guide button at the top turns it back on.">×</button></div>` +
-    list.map(x => x === top
-      ? `<div class="gd-tip ${GD_LV[x.lvl]}"><b>${esc(x.title)}</b><p>${esc(x.text)}</p><div class="gd-acts">${guideAct(x.act)}<button class="gd-ok" data-gd-ok="${x.id}" title="Hide this tip for a while">Got it</button></div></div>`
-      : `<button class="gd-row ${GD_LV[x.lvl]}" data-gd-show="${x.id}" title="Show this tip"><i></i><span>${esc(x.title)}</span></button>`).join('') + guideNeeds(need);
+  const read = list.find(x => x.id === GD.open), top = read || list[0], calm = top && !read && top.lvl !== 'warn' && top.pri < GD_PRESS;
+  const rest = list.filter(x => x !== top), more = rest.filter(x => x.id !== 'age').length;
+  const pages = top && !calm && rest.length ? `<button class="gd-pg" data-gd-next="${list.indexOf(top)}" title="${esc('Next tip. Also: ' + rest.map(x => x.title).join(' · '))}">${list.indexOf(top) + 1}/${list.length}<em></em></button>` : ''; // which of the tips this is; a click turns to the next
+  const html = `<div class="gd-head"><span>Guide</span><button class="x" data-gd-off title="Turn the guide off (I). The Guide button at the top turns it back on.">×</button></div>` +
+    (top ? `<div class="gd-tip ${GD_LV[top.lvl]}${read ? ' open' : ''}"><button class="gd-ttl" data-gd-show="${top.id}" aria-expanded="${!!read}"><b>${esc(top.title)}</b>${calm && more ? `<em>+${more}</em>` : ''}</button><p>${esc(top.text)}</p><div class="gd-acts">${guideAct(top.act)}<button class="gd-ok" data-gd-ok="${top.id}" title="Got it: hide this tip for a while">Got it</button></div></div>` : '') +
+    rest.map(x => `<button class="gd-row ${GD_LV[x.lvl]}${x.id === 'age' ? ' gd-said' : ''}" data-gd-show="${x.id}" title="Show this tip"><i></i><span>${esc(x.title)}</span></button>`).join('') +
+    (need.length || pages ? `<div class="gd-foot${pages ? ' paged' : ''}">${pages}${guideNeeds(need)}</div>` : '');
+  el.classList.toggle('calm', !!calm);
   if (html !== GD.html) { el.innerHTML = html; GD.html = html; }
   gdPlace();
   if (top && top.lvl === 'warn' && !GD.pinged.has(top.id)) { GD.pinged.add(top.id); el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping'); } // a new warning glows once
@@ -2418,7 +2726,9 @@ $('guide').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !g) return;
   const ds = b.dataset;
   if (ds.gdOff != null) guideOn(false, true);
-  else if (ds.gdShow) GD.open = ds.gdShow;
+  else if (ds.gdShow) GD.open = GD.open === ds.gdShow ? null : ds.gdShow; // (the open headline folds again)
+  else if (ds.gdNext) { const l = Guide.tips(S, g, MEP, MYK, GD.mem).slice(0, 3), i = (+ds.gdNext + 1) % Math.max(1, l.length); GD.open = i && l[i] ? l[i].id : null; }
+  else if (ds.gdList != null) { if (performance.now() - GD.listAt < 700) return; GD.list = !GD.list; } // (the pointer that came to press it has just opened it)
   else if (ds.gdOk) { const x = Guide.tips(S, g, MEP, MYK, GD.mem).find(o => o.id === ds.gdOk); GD.mem.snooze[ds.gdOk] = g.t + Guide.SNOOZE[x ? x.lvl : 'tip']; if (GD.open === ds.gdOk) GD.open = null; }
   else if (ds.gdNeeds != null) GD.needAll = !GD.needAll;
   else if (ds.gdTab) { barTab = ds.gdTab; renderBuildBar(); }
@@ -2432,6 +2742,10 @@ $('guide').addEventListener('click', e => {
     else if (place !== k) pickBar(k);
   }
   GD.html = ''; guideTick(true);
+});
+$('guide').addEventListener('pointerover', e => { // resting on the line opens the list
+  if (e.pointerType !== 'mouse' || GD.list || !e.target.closest('[data-gd-list]')) return;
+  clearTimeout(GD.dwell); GD.dwell = setTimeout(() => { if (GD.list || !$('guide').querySelector('[data-gd-list]:hover')) return; GD.list = true; GD.listAt = performance.now(); GD.html = ''; guideTick(true); }, 240);
 });
 document.addEventListener('keydown', e => { // I turns the guide on and off (G is a build tab's since 2026-12-23)
   if (keyOf(e) !== 'i' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
@@ -2744,7 +3058,7 @@ const FAITH_ICON = {
   storm: '<path d="M13.5 2L5 13.5h6L9.5 22 19 10h-6.5z"/>',
   ancestors: '<path d="M12 3c-4 0-6.5 3-6.5 7 0 2.5 1 4 2.5 5v4.5l2-1.5 2 1.5 2-1.5 2 1.5V15c1.5-1 2.5-2.5 2.5-5 0-4-2.5-7-6.5-7z"/><circle cx="9.5" cy="10" r="1"/><circle cx="14.5" cy="10" r="1"/>'
 };
-ICON.faith = '<path d="M3 9.5l9-5.5 9 5.5M5 10v8.5M9.5 10v8.5M14.5 10v8.5M19 10v8.5M2.5 20.5h19"/>';
+ICON.faith = '<path d="M12 1.2l11.2 6.6v2.6H.8V7.8zM3 12.2h3.8v6.6H3zM10.1 12.2h3.8v6.6h-3.8zM17.2 12.2H21v6.6h-3.8zM1 20.2h22V23H1z"/>';
 const faithSym = (k, col) => `<svg class="fsym" viewBox="0 0 24 24" fill="none" stroke="${col || 'currentColor'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FAITH_ICON[k] || ICON.faith}</svg>`;
 const faithLines = e => `<small class="fgood">${/^\+/.test(e.good) ? '' : '+ '}${esc(e.good)}</small>${e.bad ? `<small class="fbad">− ${esc(e.bad)}</small>` : ''}`;
 // my base's religion (on the island my ally chooses their own)
@@ -2754,7 +3068,7 @@ function faithPanel(b, P, mm) {
   if (!P.faith) {
     h += `<p class="mute">Choose one religion for your side, for the whole match. Each has a direction; most trade a small drawback for a bigger gift. Every later Age opens two or three tenets of your religion: you take one.</p><div class="faiths">`;
     h += Object.keys(S.FAITHS).map(k => { const f = S.FAITHS[k];
-      return `<button class="mi fa" data-faith="${k}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${faithSym(k, f.col)} ${esc(S.faithName(f, P.age).replace('Religion of the ', '').replace('Religion of ', ''))}</span><span class="c">${off.cost}</span></span><small><span class="dtag" style="background:${f.col};color:#111">${esc(f.tag)}</span> ${esc(f.theme)}</small><small class="fname">${esc(f.rite.n)}</small>${faithLines(f.rite)}</button>`; }).join('');
+      return `<button class="mi fa" data-faith="${k}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${faithSym(k, f.col)} ${esc(S.faithName(f, P.age).replace('Religion of the ', '').replace('Religion of ', ''))}</span><span class="c p">${off.cost}</span></span><small><span class="dtag" style="background:${f.col};color:#111">${esc(f.tag)}</span> ${esc(f.theme)}</small><small class="fname">${esc(f.rite.n)}</small>${faithLines(f.rite)}</button>`; }).join('');
     return h + '</div>';
   }
   const f = S.FAITHS[P.faith.key], k = 1 + S.FAITH_LV * (b.level - 1);
@@ -2767,7 +3081,7 @@ function faithPanel(b, P, mm) {
     h += `<div class="mc">Age ${a} tenet${took == null ? ` · choose one of ${list.length === 2 ? 'two' : 'three'}${open ? '' : ' (after the Age ' + (off && off.age) + ' tenet)'}` : ''}</div><div class="faiths">` + list.map((x, i) => {
       if (took === i) return `<div class="mi on fa" style="--fc:${f.col}"><span class="n">✓ ${esc(x.n)}</span>${faithLines(x)}</div>`;
       if (took != null || !open) return `<div class="mi fa off" style="--fc:${f.col}"><span class="n">${esc(x.n)}</span>${faithLines(x)}</div>`;
-      return `<button class="mi fa" data-faith="${a}:${i}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c">${off.cost}</span></span>${faithLines(x)}</button>`;
+      return `<button class="mi fa" data-faith="${a}:${i}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c p">${off.cost}</span></span>${faithLines(x)}</button>`;
     }).join('') + '</div>';
   }
   return h;
@@ -2787,7 +3101,7 @@ const WAR_ICON = {
   arms: '<circle cx="12" cy="8" r="5"/><circle cx="8" cy="15" r="5"/><circle cx="16" cy="15" r="5"/>',
   fleet: '<circle cx="12" cy="4.5" r="2"/><path d="M12 6.5V21M8 10h8M4 13.5c.5 4.5 4 7.5 8 7.5s7.5-3 8-7.5M4 13.5l-1.7 2.4M4 13.5l2.4 1.7M20 13.5l1.7 2.4M20 13.5l-2.4 1.7"/>'
 };
-ICON.war = '<path d="M3 6l6-2.5L15 6l6-2.5V18l-6 2.5L9 18l-6 2.5z"/><path d="M9 3.5V18M15 6v14.5M5.5 13l1.8-2.5 3.6 3 3.4-4.5 3.7 2.2"/>';
+ICON.war = '<path d="M1 5.4L7.8 2.6l8.4 2.8L23 2.6v16l-6.8 2.8-8.4-2.8L1 21.4zM7 6v10l1.8.6v-10zM15.2 8v10l1.8-.6v-10z"/>';
 const warSym = (k, col) => `<svg class="fsym" viewBox="0 0 24 24" fill="none" stroke="${col || 'currentColor'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WAR_ICON[k] || ICON.war}</svg>`;
 const warTag = D => `<span class="dtag" style="background:${D.col};color:#111">${esc(D.tag)}</span>`;
 function warPanel(b, P, mm) {
@@ -2796,7 +3110,7 @@ function warPanel(b, P, mm) {
   if (!b.war) {
     h += `<p class="mute">The first rule of the doctrine you choose works at once.</p><div class="faiths">`;
     return h + off.list.map(k => { const D = S.DOCTRINES[k], wait = (D.from || 1) > P.age;
-      return `<button class="mi fa" data-war="${k}" style="--fc:${D.col}" ${wait || mm < off.cost ? 'disabled' : ''}><span class="n"><span>${warSym(k, D.col)} ${esc(D.name.replace(' doctrine', ''))}</span><span class="c">${wait ? 'Age ' + D.from : off.cost}</span></span><small>${warTag(D)} ${esc(D.theme)}</small><small class="fgood"><b>${esc(D.core.n)}.</b> ${esc(S.warText(D.core, S.warK(b, null)))}</small><small>Branches: ${D.paths.map(p => esc(p.n)).join(' · ')}</small></button>`; }).join('') + '</div>';
+      return `<button class="mi fa" data-war="${k}" style="--fc:${D.col}" ${wait || mm < off.cost ? 'disabled' : ''}><span class="n"><span>${warSym(k, D.col)} ${esc(D.name.replace(' doctrine', ''))}</span><span class="c${wait ? '' : ' p'}">${wait ? 'Age ' + D.from : off.cost}</span></span><small>${warTag(D)} ${esc(D.theme)}</small><small class="fgood"><b>${esc(D.core.n)}.</b> ${esc(S.warText(D.core, S.warK(b, null)))}</small><small>Branches: ${D.paths.map(p => esc(p.n)).join(' · ')}</small></button>`; }).join('') + '</div>';
   }
   const D = S.DOCTRINES[b.war.key], K = S.warK(b, null), took = a => b.war.t[a], open = off && off.kind === 'tactic' ? off.age : 0;
   h += `<div class="fhead" style="--fc:${D.col}"><b>${warSym(b.war.key, D.col)} ${esc(D.name)}</b> ${warTag(D)}<small>${esc(D.theme)}</small>${b.level > 1 ? `<small class="fgood">Level ${b.level}: every number ${up(K)}% stronger</small>` : ''}</div>`;
@@ -2812,7 +3126,7 @@ function warPanel(b, P, mm) {
   if (lk && lk[0] !== open) h += card(D.paths[lk[1]].t[lk[0] - 2], lk[0], lk[1], took(lk[0]) === lk[1] ? 'on' : 'read', took(lk[0]) != null && took(lk[0]) !== lk[1] ? 'not taken' : 'Age ' + lk[0]);
   if (open) h += `<div class="mc">Age ${open} tactic · choose one of ${off.list.length === 2 ? 'two' : 'three'}</div><div class="faiths">` + off.list.map((x, i) => {
     const n = S.warDepth(b, i);
-    return `<button class="mi fa" data-war="${open}:${i}" style="--fc:${D.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c">${off.cost}</span></span><small class="fgood">${esc(S.warText(x, S.warK(b, i, 1)))}</small><small>${esc(D.paths[i].n)}${n ? `: goes deeper, this branch grows to +${Math.round(n * S.WAR_FOCUS * 100)}%` : ''}</small></button>`; }).join('') + '</div>';
+    return `<button class="mi fa" data-war="${open}:${i}" style="--fc:${D.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c p">${off.cost}</span></span><small class="fgood">${esc(S.warText(x, S.warK(b, i, 1)))}</small><small>${esc(D.paths[i].n)}${n ? `: goes deeper, this branch grows to +${Math.round(n * S.WAR_FOCUS * 100)}%` : ''}</small></button>`; }).join('') + '</div>';
   else if (P.age < S.MAX_AGE) h += `<small class="mute">Age ${P.age + 1} opens the next row. Each further tactic in one branch makes that branch ${Math.round(S.WAR_FOCUS * 100)}% stronger.</small>`;
   h += '<div class="mc">In force</div><div class="faiths">' + card(D.core, 1, null, 'on');
   for (let a = 2; a <= S.MAX_AGE; a++) if (took(a) != null) h += card(D.paths[took(a)].t[a - 2], a, took(a), 'on');
@@ -2934,7 +3248,8 @@ const hkTag = document.createElement('div'); hkTag.id = 'hkTag'; hkTag.hidden = 
 // Only my own side's clocks (an enemy strike building is reported elsewhere). Rows show up only when they mean something: a strike
 // row once I own a strike building, a satellite row once I own an uplink, and so on. Times are battle seconds, like the strike
 // panel's "next launch in" (2x speed runs them twice as fast). A row of a building opens that building's panel on a click, the
-// Age row opens the HQ. The header folds the panel down to one line (remembered on this device).
+// Age row opens the HQ. The header folds the panel down to one line (remembered on this device). Round 9 of the critics ("interface repeats 168/300
+// and 'Age 2 ready'"): the rows the top bar has as well (units and their cap, an Age that is ready or on its way) are marked .said and not shown.
 const TM_KIND = { icbm: 'ICBM launch', orbital: 'Orbital lance' };
 let tmFold = false; try { tmFold = localStorage.getItem('lf.timers') === '0'; } catch (e) { /* storage blocked: start open */ }
 const tmBox = document.createElement('div'); tmBox.id = 'timers'; tmBox.className = 'slate'; tmBox.hidden = true; tmBox.setAttribute('aria-label', 'Timers and stats'); document.body.appendChild(tmBox);
@@ -2956,7 +3271,7 @@ function tmTimers(P) {
       if (!best || t < best.t || (t === best.t && f > best.f)) best = { b, t, f };
     }
     const b = best.b, name = b.def.strike ? TM_KIND[b.def.strike.kind] || 'Base strike' : 'Bomber raid', marked = S.aimOf(b).x != null;
-    out.push(tmRow({ k: `${name}${stk.length > 1 ? ` <small>×${stk.length}</small>` : ''}`, v: best.t === Infinity ? `building ${Math.floor(best.f * 100)}%` : tmClock(best.t), f: best.f, cls: 'stk', open: b.id,
+    out.push(tmRow({ k: `${name}${stk.length > 1 ? ` <small>×${stk.length}</small>` : ''}`, v: best.t === Infinity ? `<small class="bw">building </small>${Math.floor(best.f * 100)}%` : tmClock(best.t), f: best.f, cls: 'stk', open: b.id,
       tip: `Next ${b.def.strike ? 'launch' : 'raid'} from your ${b.def.name}${marked ? ', on your marked spot' : ', at the target it picks itself'}. Click to open it and aim.` + (P.ratio < 1 ? ` Slowed to ${Math.round(P.ratio * 100)}% by low ${nrg(P.age)}.` : '') }));
   }
   // satellite passes (uplink, augur spire): every 30 s of charge the whole map shows for a while
@@ -2965,30 +3280,30 @@ function tmTimers(P) {
     const bs = own.filter(b => b.def[flag]); if (!bs.length) continue;
     let best = null;
     for (const b of bs) { const per = period(b), t = b.cons != null ? Infinity : (per - b.timer) / ratio; if (!best || t < best.t) best = { b, t, f: b.cons != null ? b.cons : b.timer / per }; }
-    if (now > 0) out.push(tmRow({ k: label, v: `<span class="live">${what === 'whole map' ? 'map' : 'bases'} seen ${tmClock(now)}</span>`, f: 1, cls: 'sat on', open: best.b.id, tip: `Your ${what} ${what === 'whole map' ? 'is' : 'are'} in view for ${Math.ceil(now)} s more` }));
-    else out.push(tmRow({ k: `${label}${bs.length > 1 ? ` <small>×${bs.length}</small>` : ''}`, v: best.t === Infinity ? `building ${Math.floor(best.f * 100)}%` : tmClock(best.t), f: best.f, cls: 'sat', open: best.b.id, tip: `Next ${label.toLowerCase()} from your ${best.b.def.name}: it reveals the ${what}` }));
+    if (now > 0) out.push(tmRow({ k: label, v: `<span class="live">${what === 'whole map' ? 'map' : 'bases'} seen ${tmClock(now)}</span>`, f: 1, cls: flag === 'spy' ? 'sat spy on' : 'sat on', open: best.b.id, tip: `Your ${what} ${what === 'whole map' ? 'is' : 'are'} in view for ${Math.ceil(now)} s more` }));
+    else out.push(tmRow({ k: `${label}${bs.length > 1 ? ` <small>×${bs.length}</small>` : ''}`, v: best.t === Infinity ? `<small class="bw">building </small>${Math.floor(best.f * 100)}%` : tmClock(best.t), f: best.f, cls: flag === 'spy' ? 'sat spy' : 'sat', open: best.b.id, tip: `Next ${label.toLowerCase()} from your ${best.b.def.name}: it reveals the ${what}` }));
   }
   // the next Age: researching, or saving up for it (Material and the time it takes at the current income)
   const hq = S.hqOf(g, MEP);
-  if (P.research) { const T = S.AGE_TIME[P.age] || 1; out.push(tmRow({ k: `Age ${P.age + 1}`, v: tmClock(P.research), f: 1 - P.research / T, cls: 'age on', open: hq && hq.id, tip: `Advancing to ${eraOf(P.age + 1, P)}` })); }
+  if (P.research) { const T = S.AGE_TIME[P.age] || 1; out.push(tmRow({ k: `Age ${P.age + 1}`, v: tmClock(P.research), f: 1 - P.research / T, cls: 'age on said', open: hq && hq.id, tip: `Advancing to ${eraOf(P.age + 1, P)}` })); }
   else if (P.age < S.MAX_AGE) {
     const cost = S.ageUpCost(g, MEP), have = myMat(), inc = P.income, gap = cost - have;
-    out.push(tmRow({ k: `Age ${P.age + 1}`, v: gap <= 0 ? '<span class="live">ready</span>' : inc > 0 ? '~' + tmClock(gap / inc) : '—', f: have / cost, cls: 'age', open: hq && hq.id,
+    out.push(tmRow({ k: `Age ${P.age + 1}`, v: gap <= 0 ? '<span class="live">ready</span>' : inc > 0 ? '~' + tmClock(gap / inc) : '—', f: have / cost, cls: gap <= 0 ? 'age said' : 'age', open: hq && hq.id,
       tip: `${eraOf(P.age + 1, P)}: ${cost} Material. ${gap <= 0 ? 'Click your HQ to advance.' : `${Math.ceil(gap)} more; about ${tmClock(gap / Math.max(0.01, inc))} at your income if you spend nothing.`}` }));
   }
   // a perk offer still open while the battle runs (the first one holds the battle and has its own screen)
   // perks still to buy (the HQ's perk market: two more each Age, a slot left open is kept)
   const pl = S.perkSlots(g, MEP);
-  for (const k of S.HERO_KINDS) { const t = S.heroTraining(g, MEP, k); if (t) out.push(tmRow({ k: `${heroSym(k)} ${S.HERO_NAME[k]}`, v: tmClock(t.left), f: 1 - t.left / t.T, cls: 'age on', open: 'units', tip: `${S.UNITS[t.key].name} is training at your HQ. Click (or press H) to open the unit shop` })); } // heroes training at the HQ (GEP 2026-12-21)
+  for (const k of S.HERO_KINDS) { const t = S.heroTraining(g, MEP, k); if (t) out.push(tmRow({ k: S.HERO_NAME[k], v: tmClock(t.left), f: 1 - t.left / t.T, cls: 'age on hero', open: 'units', tip: `${S.UNITS[t.key].name} is training at your HQ. Click (or press H) to open the unit shop` })); } // heroes training at the HQ (GEP 2026-12-21)
   if (pl > 0) out.push(tmRow({ k: 'Perks to buy', v: `${pl}<small>/${S.PERKS_PER_AGE * P.age}</small>`, f: 1 - pl / (S.PERKS_PER_AGE * P.age), cls: 'perk', open: 'perks', tip: `You can buy ${pl} more ${pl === 1 ? 'perk' : 'perks'} (a slot left open is kept for later Ages). Click (or press P) to open the perk market` }));
   return out;
 }
 function tmStats(P) {
   const out = [];
   const n = S.armyOf(g, MEP, MYK), cap = S.unitCap(g, MEP, MYK), solo = !g.cmdrs || g.cmdrs.filter(c => c.side === ME).length < 2; // my own units against my own cap: allies have theirs
-  out.push(tmRow({ k: 'Units', v: `${n}<small>/${cap}</small>`, f: n / cap, cls: n >= cap ? 'cap low' : 'cap',
+  out.push(tmRow({ k: 'Units', v: `${n}<small>/${cap}</small>`, f: n / cap, cls: n >= cap ? 'cap low said' : 'cap said',
     tip: (n >= cap ? 'At your unit cap: your buildings wait until your units fall' : `Your units on the field; at ${cap} your buildings stop sending more`) + (solo ? '' : '. Every player has a cap of their own: your allies\' units never count against yours') }));
-  out.push(tmRow({ k: 'Kills · lost', v: `${P.kills}<small> · </small>${P.lost}`, tip: `Enemy units your side has killed, and units your side has lost` }));
+  out.push(tmRow({ k: 'Kills · lost', v: `${P.kills}<small> · </small>${P.lost}`, cls: P.kills > 999 || P.lost > 999 ? 'kill long' : 'kill', tip: `Enemy units your side has killed, and units your side has lost` }));
   const veil = g.buildings.filter(b => b.alive && mine(b) && b.def.shield && b.cons == null);
   if (veil.length) { const sh = veil.reduce((a, b) => a + b.sh, 0), mx = veil.reduce((a, b) => a + b.shMax, 0); out.push(tmRow({ k: 'Aegis veil', v: Math.round(sh / mx * 100) + '%', f: sh / mx, cls: 'veil', open: veil[0].id, tip: 'Strength left in your veil over the base (it recharges after a few seconds without hits)' })); }
   return out;
@@ -3030,7 +3345,7 @@ const EA_NAME = { inf: 'Infantry', hinf: 'Heavy infantry', cav: 'Cavalry', veh: 
 // one fixed colour per class, never by rank (the dataviz palette's dark steps, in an order that keeps every neighbour, the last
 // and the first included, apart for colour-blind eyes on the panel's dark ground)
 const EA_COL = { inf: '#d28e05', hinf: '#00a888', cav: '#e76624', veh: '#9887ef', arm: '#e24d8b', air: '#338ced' }, EA_OTHER = '#8a8f80';
-const EA_MAX = 4; // counter rows at most
+const EA_MAX = 3; // counter rows at most (a fourth, for a tenth of the army, made the panel a list nobody reads)
 let eaFold = false; try { eaFold = localStorage.getItem('lf.foes') === '0'; } catch (e) { /* storage blocked: start open */ }
 const eaBox = document.createElement('div'); eaBox.id = 'foes'; eaBox.className = 'slate'; eaBox.hidden = true; eaBox.setAttribute('aria-label', 'Enemy army in sight'); document.body.appendChild(eaBox);
 let eaGame = null, eaLast = null, eaPress = false, eaHi = null, eaKey = '', eaPicks = [];
@@ -3082,32 +3397,25 @@ function eaCounters(types) {
   }
   return eaAnswers(own, types);
 }
-// a plain pie: slices in class order from twelve o'clock, a thin gap of the panel's colour between them
+// what the army is made of: one bar, a piece for each class in class order
 function eaPie(parts) {
-  const R = 30, C = 32, pt = a => `${(C + R * Math.cos(a)).toFixed(2)} ${(C + R * Math.sin(a)).toFixed(2)}`;
-  let a = -Math.PI / 2, h = '';
-  if (parts.length === 1) h = `<circle cx="${C}" cy="${C}" r="${R}" fill="${parts[0].col}" data-c="${parts[0].c}"/>`;
-  else for (const p of parts) {
-    const b = a + p.f * Math.PI * 2;
-    h += `<path d="M${C} ${C}L${pt(a)}A${R} ${R} 0 ${p.f > 0.5 ? 1 : 0} 1 ${pt(b)}Z" fill="${p.col}" data-c="${p.c}"/>`;
-    a = b;
-  }
-  return `<svg class="ea-pie" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="${esc(parts.map(p => `${p.name} ${p.p}%`).join(', '))}">${h}</svg>`;
+  return `<div class="ea-pie" role="img" aria-label="${esc(parts.map(p => `${p.name} ${p.p}%`).join(', '))}">${parts.map(p => `<i data-c="${p.c}" style="flex:${(p.f * 100).toFixed(1)} 1 0;--ec:${p.col}"></i>`).join('')}</div>`;
 }
 function eaBody(snap) {
   const known = EA_CLS.filter(c => snap.cls[c]), extra = Object.keys(snap.cls).filter(c => !EA_CLS.includes(c)).sort(), order = [...known, ...extra];
   const pc = eaPct(order.map(c => snap.cls[c].v)), tot = order.reduce((a, c) => a + snap.cls[c].v, 0) || 1;
   const parts = order.map((c, i) => ({ c, name: EA_NAME[c] || S.CLS[c] || c, col: EA_COL[c] || EA_OTHER, p: pc[i], f: snap.cls[c].v / tot }));
   const who = c => Object.entries(snap.cls[c].n).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ×${n}`).join(' · ');
-  const leg = parts.map(p => `<div class="er" data-c="${p.c}" title="${esc(p.name + ': ' + who(p.c))}"><i style="background:${p.col}"></i><span class="ek">${esc(p.name)}</span><b class="mono">${p.p}%</b></div>`).join('');
-  const picks = snap.picks.length ? `<div class="ea-st">Counter</div>` + snap.picks.map(x => `<div class="cr${place === x.k ? ' on' : ''}" data-ea="${x.k}" title="${esc(S.BUILDINGS[x.k].name)}"><span class="ek">${esc(x.name)}</span><b class="mono">${x.p}%</b><span class="tb"><i style="width:${x.p}%"></i></span></div>`).join('') : '';
-  return `<div class="ea-mix">${eaPie(parts)}<div class="ea-leg">${leg}</div></div>${picks}`;
+  const leg = parts.map(p => `<div class="er" data-c="${p.c}" title="${esc(p.name + ': ' + who(p.c))}"><i class="ic ic-${EA_COL[p.c] ? p.c : 'army'}"></i><b class="mono">${p.p}<small>%</small></b><span class="ek">${esc(p.name)}</span></div>`).join(''); // (an emblem for each class; the names show while there is room for them, and in the tip)
+  const picks = snap.picks.length ? `<div class="ea-st">Counter</div><div class="ea-cards">` + snap.picks.map(x => `<div class="cr${place === x.k ? ' on' : ''}" data-ea="${x.k}" title="${esc(S.BUILDINGS[x.k].name)}">${portrait(x.k, S.raceOf(g.players[MEP]))}<i class="fr"></i><span class="ek">${esc(x.name)}</span><b class="mono">${x.p}<small>%</small></b></div>`).join('') + '</div>' : ''; // (the same cards as in the build bar: what to press is found by its picture)
+  return `<div class="ea-mix n${parts.length}">${eaPie(parts)}<div class="ea-leg">${leg}</div></div>${picks}`;
 }
 // Where it goes: straight under the timers; if it would run into the minimap or the build bar, only its header shows.
 function eaPlace() {
-  if (mvPlace('foes')) return innerHeight; // where the player put it
-  const tm = mvBox('timers'), top = tm ? tm.bottom + 6 : topBottom();
-  eaBox.style.top = Math.round(top) + 'px';
+  const own = mvPlace('foes'), tm = mvBox('timers'); tmBox.classList.toggle('own', own || !tm); // (one of the two was moved away: each has a whole plate of its own)
+  if (own) { eaBox.style.setProperty('--up', '0px'); return innerHeight; } // where the player put it
+  const top = tm ? tm.bottom + 6 : topBottom();
+  eaBox.style.top = Math.round(top) + 'px'; eaBox.style.setProperty('--up', (tm ? Math.round(top - tm.top) : 0) + 'px'); // (one panel for both: its plate hangs here and reaches up behind the timers)
   const left = window.innerWidth - eaBox.offsetWidth - 16; let floor = window.innerHeight - 8;
   for (const id of ['guide', 'buildbar', 'minimap']) { const r = mvBox(id); if (r && r.right > left) floor = Math.min(floor, r.top - 6); }
   return floor - top;
@@ -3218,7 +3526,7 @@ setInterval(() => { if (g) trRender(); }, 250);
 // Select, which opens the building's own panel. Like the Age upgrades under it, a row stays when Material is short (its price
 // turns red), nothing moves under the pointer, and it folds to its header. It gives no orders, so online games stay in step.
 let suFold = false; try { suFold = localStorage.getItem('lf.supups') === '0'; } catch (e) { /* storage blocked: start open */ }
-const SU = { g: null, pl: -1, els: new Map(), over: false, press: -1e9, aside: false, placed: false }; // els: building id -> its row
+const SU = { row: 38, g: null, pl: -1, els: new Map(), over: false, press: -1e9, aside: false, placed: false }; // els: building id -> its row
 const suBox = document.createElement('div'); suBox.id = 'supups'; suBox.className = 'slate'; suBox.hidden = true; suBox.setAttribute('aria-label', 'Support choices');
 suBox.innerHTML = `<div class="hp-head" data-sufold><span>Support choices</span><b class="mono"></b><button class="x"></button></div><div class="au"></div>`;
 document.body.appendChild(suBox);
@@ -3236,7 +3544,7 @@ function suFill(o, r) { // no r: nothing is left to choose there (its row waits 
   o.el.classList.toggle('none', !r); auSay(o.sub, 'textContent', r ? r.items.join(', ') : 'Nothing left to choose'); auSay(o.c, 'textContent', r ? nfmt(r.costs[0]) : '✓'); auSay(o.btn, 'disabled', !r);
   if (!r) return;
   const d = r.b.def, poor = myMat() < r.costs[0];
-  if (o.key !== r.b.key) { o.key = r.b.key; o.i.innerHTML = icon(iconKey(d), AGE_COL[d.age]); o.n.textContent = d.name; } // (it can move to a new Age)
+  if (o.key !== r.b.key) { o.key = r.b.key; o.i.innerHTML = portrait(o.key, S.raceOf(g.players[MEP])); o.n.textContent = d.name; } // (it can move to a new Age)
   o.c.classList.toggle('poor', poor);
   auSay(o.btn, 'title', `Open your ${d.name} to choose: ${r.items.map((t, i) => `${t} (${nfmt(r.costs[i])})`).join(', ')}`);
 }
@@ -3323,7 +3631,7 @@ function auFill(o, k, r, mat) { // r: what auScan says of this kind now; none: a
   const n = r ? r.ready.length : 0, c = n ? r.ready[0][0] : 0, to = r && S.BUILDINGS[r.to];
   auSay(o.n, 'textContent', '× ' + n); o.el.classList.toggle('none', !n);
   auSay(o.sub, 'textContent', !r ? 'All upgraded' : r.going ? `${r.going} upgrading${r.left ? `, ${Math.ceil(r.left)}s` : ''}` : n ? 'to ' + to.name : r.cons ? `${r.cons} still being built` : `${r.lv} gaining a level`);
-  o.sub.classList.toggle('go', !!(r && r.going));
+  o.sub.classList.toggle('go', !!(r && r.going)); o.el.classList.toggle('plain', !!(n && !r.going)); // (plain: a name and a price; what it becomes stands in the tip. The row keeps its height: no button moves)
   auSay(o.c, 'textContent', n ? nfmt(c) : r ? '–' : '✓');
   auSay(o.btn, 'disabled', !n || mat < c);
   auSay(o.btn, 'title', !n ? '' : `Upgrade one ${S.BUILDINGS[k].name} to ${to.name} (Age ${to.age}) for ${nfmt(c)} Material${mat < c ? `: ${nfmt(Math.ceil(c - mat))} short` : ''}. Every click upgrades one more, the cheapest first; each keeps its level and works on meanwhile`);
@@ -3357,17 +3665,17 @@ function leftPlace(el, M, fold, ids, now) {
   if (M.placed && !M.aside && now !== true && leftHold(M)) return; // (the guide's tips change as Material is spent: the button under the pointer stays put)
   M.placed = true;
   const bar = topBottom(), over = ids.map(mvBox), gd = mvBox('guide'), sp = mvBox('selpanel'), bb = mvBox('buildbar');
-  const floor = (bb ? bb.top : innerHeight) - 8, w = el.offsetWidth, need = fold ? 26 : Math.min(150, 30 + M.els.size * 38); // (its header and up to three rows)
+  const floor = (bb ? bb.top : innerHeight) - 8, w = el.offsetWidth, need = fold ? 39 : Math.min(160, 42 + M.els.size * (M.row || 31)); // (its header and up to three rows)
   const under = l => { let t = bar; for (const q of over) if (q && q.left < l + w && q.right > l) t = Math.max(t, q.bottom + 8); return Math.round(t); }; // below whatever of those stands in this column
   let left = 12, top = under(left), room = (sp ? sp.top - 8 : floor) - top, head = fold;
   if (sp && room < need) { left = Math.round(sp.right + 8); top = under(left); room = floor - top; head = true;
-    if (gd && room < 26) { // a very low window: past the guide, clear of what stands on the right; no room there either: it waits unseen
+    if (gd && room < 39) { // a very low window: past the guide, clear of what stands on the right; no room there either: it waits unseen
       left = Math.round(Math.max(sp.right, gd.right) + 8); over.push(...['timers', 'foes'].map(mvBox)); top = under(left); room = left + w > innerWidth - 4 ? 0 : floor - top;
     } }
   else if (gd && room < need && gd.right + 8 + w < innerWidth - 230) { const l = Math.round(gd.right + 8), t = under(l); if (floor - t > room) { left = l; top = t; room = floor - t; } }
-  M.aside = head && !fold; el.style.visibility = head && sp && room < 26 ? 'hidden' : '';
-  el.style.left = left === 12 ? '' : left + 'px'; el.style.top = top + 'px'; el.style.maxHeight = Math.max(26, Math.floor(room)) + 'px';
-  el.classList.toggle('tight', head || room < Math.min(need, 80)); // (no room for a row and a half: its header alone)
+  M.aside = head && !fold; el.style.visibility = head && sp && room < 39 ? 'hidden' : '';
+  el.style.left = left === 12 ? '' : left + 'px'; el.style.top = top + 'px'; el.style.maxHeight = Math.max(39, Math.floor(room)) + 'px';
+  el.classList.toggle('tight', head || room < Math.min(need, 95)); // (no room for a row and a half: its header alone)
 }
 const auPlace = now => leftPlace(auBox, AU, auFold, ['testroom', 'guide', 'supups'], now);
 function auUp(k) { // one more of this kind moves up
@@ -3446,10 +3754,15 @@ setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every op
 // from the HQ sighted (champion or warlord; MM_RULES). To ping something new, add a rule to MM_RULES: it is checked four
 // times a second and returns what my side sees now, each with a key; a key is pinged once per match.
 // Only this browser draws it: nothing goes to the battle, so online games stay in step.
-const MM_GROUND = [ // per terrain cell type (terrain.js): rgb, muted so the dots stand out
-  [84, 94, 64], [44, 66, 40], [130, 106, 76], [98, 90, 72], [108, 108, 100], [52, 98, 126], [112, 102, 76], [76, 78, 56], // open, woods, house, ruin, rocks, pond, field wall, felled woods
-  [138, 138, 130], [36, 70, 106], [76, 124, 138], [22, 46, 72], [92, 76, 52]]; // mountain, deep water, shallows, sea, (mud)
-const MM_SIDE = [[92, 160, 240], [240, 96, 72]]; // blue and red, a shade lighter than COL so a dot reads on dark ground
+// The land is painted like the campaign map on a general's table (round 11 of the critics: "a field of little blue and red squares, buildings and
+// troops look alike"): old vellum with washes of colour, inked shores, tree crowns, rock stacks with sheer sides and flat tops as they stand in the
+// world, a winding road from gate to gate. A base is a walled town: a castle for its HQ, every building a dull little roof, walls and gun towers in
+// stone. Troops are the bright enamel on it: a man alone is a bead, a crowd is one calm shape with one dark rim, and the strongest carry a
+// standard, the bigger the more they are. Between the two sides runs the front line, a blue and a red edge laid against each other, and their
+// ground is washed in their colours; sparks burn where they fight.
+const MM_WET = [0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0], mmWet = t => MM_WET[t] || 0; // the terrain's cell types (terrain.js) that are water: pond, deep water, shallows, sea
+const MM_SIDE = [[58, 138, 246], [240, 72, 50]], MM_DARK = ['#0b1a34', '#330d07'], MM_LITE = ['#a9d0ff', '#ffb09a'], MM_BODY = ['#2f69bd', '#b93a26'], MM_WING = ['#7fb4f4', '#f08a72'], MM_WASH = ['66,120,190', '186,70,46']; // troops: the enamel, its dark rim, the light on its upper edge, the fill of a crowd, an aircraft's wings; and the wash over the land each side holds
+const MM_ROOF = [['#68788e', '#4f5f78', '#7c8a9c'], ['#8f6551', '#744c3d', '#a37b66']], MM_INK = '#271a0e', MM_EAVES = 'rgba(39,26,14,.50)'; // a town's roofs, in its side's colour but dull and near to its ground (a town is as quiet as the land, the armies are what one looks for): lit half, dark half, ridge; the gaps between them
 const MM_KIND = { strike: '#ff6a4a', champion: '#ffd35c', info: '#9cd2ff' }; // ping colours
 const MM_PAD = 3, MM_EDGE = MM_PAD * 2 + 2, MM_GAP = 8, MM_FIT = 1.25; // MM_EDGE: padding and border of the frame, MM_GAP: between the bar and the frame
 let mmOn = true; try { mmOn = localStorage.getItem('lf.minimap') !== '0'; } catch (e) { /* storage blocked: on for this visit */ }
@@ -3459,7 +3772,7 @@ mmBox.innerHTML = '<canvas></canvas><i class="mm-grip"></i><div class="mm-cap" r
 document.body.appendChild(mmBox);
 const mmCv = mmBox.querySelector('canvas'), mmCtx = mmCv.getContext('2d'), mmCap = mmBox.querySelector('.mm-cap');
 const MM = { w: 0, h: 0, mx: 0, mw: 0, z: 1, dpr: 1, // w, h: the picture; mx, mw: where the map starts in it and how wide it is; z: how big its marks are
-  g: null, ver: -1, ground: null, fog: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
+  mass: [null, null], massG: null, edge: null, g: null, ver: -1, land: null, ground: null, pic: null, sheet: null, road: null, cell: null, front: null, frontAt: 0, f: null, paintAt: 0, rim: null, mist: null, sheets: '', yards: [], fog: null, holes: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
 // map spot <-> minimap pixel (in canvas pixels). Turned like the 3D view: on the right-hand side (ME 1) the map is upside down.
 const mmX = x => (MM.mx + (ME ? S.W - x : x) * MM.mw / S.W) * MM.dpr, mmY = y => (ME ? S.H - y : y) * MM.h * MM.dpr / S.H;
 const mmShown = () => !!(mmOn && g && g.mode === 'match' && started && !$('topbar').hidden && $('screen').hidden && !$('buildbar').hidden);
@@ -3486,103 +3799,296 @@ function mmLayout() {
   return true;
 }
 
-// The ground, drawn once per map (and again when it changes: houses fall, woods are felled): terrain cells shaded by height,
-// and each base's build area tinted in its side's colour.
-function mmGround() {
-  const map = g.map; MM.g = g; MM.ver = map ? map.ver : 0;
-  const K = 2, cw = 8, nx = map ? map.nx : Math.ceil(S.W / cw), ny = map ? map.ny : Math.ceil(S.H / cw);
-  const cells = document.createElement('canvas'); cells.width = nx; cells.height = ny;
-  const cx = cells.getContext('2d'), img = cx.createImageData(nx, ny), d = img.data;
-  for (let i = 0; i < nx * ny; i++) {
-    const t = map ? map.type[i] : 0, c = MM_GROUND[t] || MM_GROUND[0], y = ((i / nx) | 0) * cw + cw / 2;
-    let k = 1 + (map && t !== 8 && t !== 11 ? Math.min(0.28, Math.max(0, map.hgt[i]) / 50) : 0); // hills a little lighter
-    if (map && map.roll && t !== 11) { const n = nx * ny, l = map.hgt[i ? i - 1 : i], u = map.hgt[i >= nx ? i - nx : i], r = map.hgt[i < n - 1 ? i + 1 : i], b = map.hgt[i < n - nx ? i + nx : i]; k += Math.max(-0.4, Math.min(0.4, (Math.min(9, Math.max(-9, r - l)) + Math.min(9, Math.max(-9, b - u))) * (t === 8 ? 0.022 : 0.07))); } // lit from the top left, so swells, hills and cliffs stand out
-    if (y < S.TOP || y > S.BOT) k *= 0.55; // past the lane's edge
-    d[i * 4] = Math.min(255, c[0] * k); d[i * 4 + 1] = Math.min(255, c[1] * k); d[i * 4 + 2] = Math.min(255, c[2] * k); d[i * 4 + 3] = 255;
+const mmR = (x, y) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) ^ 0x5bf03635; h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; }; // 0..1, always the same for a place
+const mmN = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v); return (mmR(i, j) * (1 - a) + mmR(i + 1, j) * a) * (1 - b) + (mmR(i, j + 1) * (1 - a) + mmR(i + 1, j + 1) * a) * b; };
+const mmTurn = l => ME ? l.slice().reverse() : l; // cells in the order they are shown: on the right-hand side the map lies upside down, but not its rocks and trees
+const mmCanvas = (w, h, cv) => { cv = cv || document.createElement('canvas'); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } return cv; };
+// Where a field lies above a level: its area as one path and its edge as another (marching squares over nx x ny points; sx, sy: canvas
+// pixels from one to the next, ox, oy: where the first one lies). Drawn as lines, a shore or a body of men stays sharp at any size.
+function mmArea(f, nx, ny, t, sx, sy, ox = 0, oy = 0) {
+  const area = new Path2D(), edge = new Path2D(), px = [0, 0, 0, 0], py = [0, 0, 0, 0];
+  for (let y = 0; y < ny - 1; y++) for (let x = 0; x < nx - 1; x++) {
+    const i = y * nx + x, a = f[i] - t, b = f[i + 1] - t, c = f[i + nx + 1] - t, d = f[i + nx] - t, m = (a > 0 ? 1 : 0) | (b > 0 ? 2 : 0) | (c > 0 ? 4 : 0) | (d > 0 ? 8 : 0); if (!m) continue;
+    const X = ox + x * sx, Y = oy + y * sy;
+    if (m === 15) { let w = 1; while (x + w < nx - 1 && f[i + w + 1] > t && f[i + nx + w + 1] > t) w++; area.rect(X, Y, w * sx, sy); x += w - 1; continue; }
+    let n = 0, on = false; const go = (u, v) => { if (on) area.lineTo(u, v); else { area.moveTo(u, v); on = true; } }, cut = (u, v) => { px[n] = u; py[n++] = v; go(u, v); };
+    if (a > 0) go(X, Y); if (a > 0 !== b > 0) cut(X + sx * a / (a - b), Y); if (b > 0) go(X + sx, Y); if (b > 0 !== c > 0) cut(X + sx, Y + sy * b / (b - c));
+    if (c > 0) go(X + sx, Y + sy); if (c > 0 !== d > 0) cut(X + sx * d / (d - c), Y + sy); if (d > 0) go(X, Y + sy); if (d > 0 !== a > 0) cut(X, Y + sy * a / (a - d));
+    area.closePath(); const q = m === 10 ? 1 : 0; for (let k = 0; k < n; k += 2) { const u = (k + q) % n, v = (k + q + 1) % n; edge.moveTo(px[u], py[u]); edge.lineTo(px[v], py[v]); }
+  }
+  return { area, edge };
+}
+// a yes or no for every cell, softened over its neighbours: what mmArea draws a round outline from
+function mmSoft(T, nx, ny, is, n = 1) {
+  let a = new Float32Array(nx * ny), b = new Float32Array(nx * ny); for (let i = 0; i < a.length; i++) a[i] = is(T[i]) ? 1 : 0;
+  for (; n > 0; n--) { for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const l = x ? x - 1 : 0, r = x < nx - 1 ? x + 1 : x, u = y ? y - 1 : 0, d = y < ny - 1 ? y + 1 : y, i = y * nx; b[i + x] = (a[i + x] * 4 + (a[i + l] + a[i + r] + a[u * nx + x] + a[d * nx + x]) * 2 + a[u * nx + l] + a[u * nx + r] + a[d * nx + l] + a[d * nx + r]) / 16; } [a, b] = [b, a]; }
+  return a;
+}
+// The road from gate to gate: the easiest way across for a cart, round rocks, woods and water (once a match; only where two bases face each other)
+function mmRoad(T, nx, ny) {
+  if (!T || g.players.length > 2) return null;
+  const Q = 3, x0 = Math.round(S.FRONT_X / 8), x1 = nx - x0, y0 = Math.ceil(S.TOP / 8) + 2, y1 = Math.floor((S.LANE_H - S.TOP) / 8) - 2, rows = Math.floor((y1 - y0) / Q), cols = Math.floor((x1 - x0) / Q), at = P => { const m = S.homeMid(g, { pl: P.id }) / 8; return ME ? ny - m : m; };
+  if (rows < 3 || cols < 3) return null;
+  const top = ME ? ny - y1 : y0, bad = (x, y) => { let n = 0; for (let j = -2; j <= 2; j += 2) for (let i = -2; i <= 2; i += 2) { const t = T[Math.min(ny - 1, Math.max(0, y + j)) * nx + x + i]; n += t === 8 || mmWet(t) ? 6 : t === 1 || t === 2 || t === 3 ? 2 : 0; } return n; };
+  const mid = Math.round((at(g.players[0]) - top) / Q), cost = new Float32Array(rows * cols).fill(1e9), from = new Int16Array(rows * cols); cost[Math.max(0, Math.min(rows - 1, mid))] = 0;
+  for (let c = 1; c < cols; c++) for (let r = 0; r < rows; r++) { const here = bad(x0 + c * Q, top + r * Q) + Math.abs(r - mid) * 0.05; for (let d = -1; d <= 1; d++) { const p = r + d; if (p < 0 || p >= rows) continue; const v = cost[(c - 1) * rows + p] + here + d * d * 0.7; if (v < cost[c * rows + r]) { cost[c * rows + r] = v; from[c * rows + r] = p; } } }
+  let r = Math.max(0, Math.min(rows - 1, mid)); const pts = []; for (let c = cols - 1; c >= 0; c--) { pts.push([x0 + c * Q, top + r * Q + 0.5]); r = from[c * rows + r]; }
+  for (let n = 0; n < 3; n++) for (let i = 1; i < pts.length - 1; i++) pts[i][1] = (pts[i - 1][1] + pts[i][1] * 2 + pts[i + 1][1]) / 4; // (no elbows)
+  return pts;
+}
+// The land itself, painted once a match and once a size of the frame: vellum with washes of green and dry grass, hills in soft light with their
+// height lines, water with an inked shore, and the rock stacks. (Woods and houses, which fall during a match, go on top in mmGround.)
+function mmLand(W, H) {
+  const map = g.map, nx = map ? map.nx : Math.ceil(S.W / 8), ny = map ? map.ny : Math.ceil(S.H / 8), N = nx * ny, T = map && mmTurn(map.type), hgt = map && mmTurn(map.hgt), k = W / nx, ky = H / ny, u = MM.dpr * MM.z;
+  MM.road = null; MM.cell = [k, ky];
+  const cells = mmCanvas(nx, ny), cx = cells.getContext('2d'), img = cx.createImageData(nx, ny), d = img.data;
+  for (let i = 0; i < N; i++) {
+    const x = i % nx, y = (i / nx) | 0, t = map ? T[i] : 0, a = mmN(x / 30, y / 22), b = mmN(x / 9 + 40, y / 7), g1 = Math.max(0, Math.min(1, (a - 0.36) * 4)), v = 10 * (b - 0.5);
+    let r = 170 - 40 * g1 + v, gr = 148 - 14 * g1 + v, bl = 104 - 30 * g1 + v * 0.8; // vellum, and the green washed over it in broad patches
+    if (t === 1 || t === 7) { r += (92 - r) * 0.5; gr += (100 - gr) * 0.5; bl += (58 - bl) * 0.5; } else if (t === 12) { r *= 0.86; gr *= 0.8; bl *= 0.76; } else if (t === 6) { r *= 0.7; gr *= 0.68; bl *= 0.64; }
+    let q = 1; if (map && t !== 8 && !mmWet(t)) { const l = hgt[i ? i - 1 : i], up = hgt[i >= nx ? i - nx : i], e = hgt[i < N - 1 ? i + 1 : i], w = hgt[i < N - nx ? i + nx : i]; q += Math.max(-0.3, Math.min(0.24, (Math.min(6, Math.max(-6, e - l)) + Math.min(6, Math.max(-6, w - up))) * 0.06)); }
+    d[i * 4] = Math.min(255, r * q); d[i * 4 + 1] = Math.min(255, gr * q); d[i * 4 + 2] = Math.min(255, bl * q); d[i * 4 + 3] = 255;
   }
   cx.putImageData(img, 0, 0);
-  const cv2 = MM.ground || document.createElement('canvas'); cv2.width = nx * K; cv2.height = ny * K;
-  const c = cv2.getContext('2d'), k = K / cw;
-  c.imageSmoothingEnabled = true; c.drawImage(cells, 0, 0, nx * K, ny * K);
-  for (const P of g.players) { // each base's building land: from the back of the base out to the build line, across its rows, and the wall ground in front of it
-    const m = S.homeMid(g, { pl: P.id }), hh = S.LANE_H / 2 - S.TOP + 4, x0 = P.side ? S.W - S.BUILD_X : S.LAND_X, y0 = m - hh, w = S.BUILD_X - S.LAND_X, h = 2 * hh;
-    const s = MM_SIDE[P.side]; c.fillStyle = `rgba(${s},.14)`; c.strokeStyle = `rgba(${s},.45)`; c.lineWidth = 1;
-    c.fillRect(x0 * k, y0 * k, w * k, h * k); c.strokeRect(x0 * k + 0.5, y0 * k + 0.5, w * k - 1, h * k - 1);
-    const fw = S.FRONT_X - S.BUILD_X; c.fillStyle = `rgba(${s},.34)`; c.fillRect((P.side ? S.W - S.FRONT_X : S.BUILD_X) * k, y0 * k, fw * k, h * k);
+  const cv = mmCanvas(W, H), c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(cells, 0, 0, W, H); c.lineCap = c.lineJoin = 'round';
+  // the vellum's grain, at the picture's own pixels
+  const gt = mmCanvas(128, 128), gx = gt.getContext('2d'), gi = gx.createImageData(128, 128);
+  for (let i = 0; i < 16384; i++) { const v = 128 + 54 * (mmN((i % 128) / 9 + 9, (i >> 7) / 6 + 5) - 0.5) + 40 * (mmN((i % 128) / 2.1 + 60, (i >> 7) / 2.1 + 31) - 0.5); gi.data[i * 4] = gi.data[i * 4 + 1] = gi.data[i * 4 + 2] = v; gi.data[i * 4 + 3] = 255; }
+  gx.putImageData(gi, 0, 0); c.globalCompositeOperation = 'overlay'; c.fillStyle = c.createPattern(gt, 'repeat'); c.fillRect(0, 0, W, H); c.globalCompositeOperation = 'source-over';
+  if (!map) return cv;
+  const at = (f, t) => mmArea(f, nx, ny, t, k, ky, k / 2, ky / 2), ink = (p, col, w, dx = 0, dy = 0) => { c.save(); c.translate(dx, dy); c.strokeStyle = col; c.lineWidth = w * u; c.stroke(p); c.restore(); };
+  // hills: two height lines (a rock's own height does not count)
+  const hill = new Float32Array(N); let top = 0; for (let i = 0; i < N; i++) { hill[i] = T[i] === 8 ? 0 : hgt[i]; top = Math.max(top, hill[i]); }
+  if (top > 3) for (const f of [0.3, 0.62]) ink(at(hill, top * f).edge, 'rgba(70,48,24,.34)', 0.7);
+  const road = MM.road = mmRoad(T, nx, ny);
+  if (road) { const way = () => { c.beginPath(); road.forEach((p, i) => i ? c.lineTo(p[0] * k, p[1] * ky) : c.moveTo(p[0] * k, p[1] * ky)); }; way(); c.strokeStyle = 'rgba(66,44,22,.42)'; c.lineWidth = 3.4 * u; c.stroke(); c.strokeStyle = 'rgba(214,190,140,.92)'; c.lineWidth = 1.8 * u; c.stroke(); }
+  // water: sand round it, the wash, deep water darker, a pale line along the inked shore
+  const wet = mmSoft(T, nx, ny, mmWet), sea = at(wet, 0.5), deep = at(mmSoft(T, nx, ny, mmWet, 5), 0.86);
+  ink(sea.edge, 'rgba(222,200,150,.75)', 4.4); c.fillStyle = '#46707c'; c.fill(sea.area); c.fillStyle = 'rgba(28,62,82,.62)'; c.fill(deep.area); ink(deep.edge, 'rgba(176,208,206,.34)', 0.8); ink(sea.edge, 'rgba(30,24,16,.86)', 1);
+  // the rock stacks: their outline drawn upwards step by step is the cliff, fluted, and on it lies the flat green top
+  const rock = at(mmSoft(T, nx, ny, t => t === 8), 0.5), tall = Math.round(6.5 * u), rc = mmCanvas(W, H), r = rc.getContext('2d');
+  r.fillStyle = '#80694c'; for (let i = 0; i <= tall; i++) { r.save(); r.translate(0, -i); r.fill(rock.area); r.restore(); }
+  r.globalCompositeOperation = 'source-atop'; for (let x = 0, i = 0; x < W; i++) { const w = (0.8 + 1.5 * mmR(i, 77)) * u, dark = i % 2; r.fillStyle = dark ? `rgba(40,26,14,${0.34 + 0.3 * mmR(i, 5)})` : `rgba(226,200,152,${0.10 + 0.34 * mmR(i, 9)})`; r.fillRect(x, 0, w, H); x += w; }
+  r.globalCompositeOperation = 'source-over'; r.save(); r.translate(0, -tall); r.lineCap = 'round'; r.fillStyle = '#9aa060'; r.fill(rock.area); r.strokeStyle = '#d9cf96'; r.lineWidth = 1.5 * u; r.stroke(rock.edge); r.strokeStyle = 'rgba(39,26,14,.9)'; r.lineWidth = 0.75 * u; r.stroke(rock.edge); r.restore();
+  c.save(); c.translate(3 * u, 1.6 * u); c.fillStyle = 'rgba(38,26,14,.40)'; c.fill(rock.area); c.restore(); ink(rock.edge, 'rgba(39,26,14,.85)', 1.6); c.drawImage(rc, 0, 0);
+  return cv;
+}
+// The ground: the land, and what can change on it (again when the map does: houses fall, woods are felled), and each base's land.
+function mmGround() {
+  const map = g.map, W = Math.max(1, Math.round(MM.mw * MM.dpr)), H = mmCv.height, u = MM.dpr * MM.z, TAU = Math.PI * 2; if (MM.g !== g || !MM.land || MM.land.width !== W || MM.land.height !== H) MM.land = mmLand(W, H);
+  MM.g = g; MM.ver = map ? map.ver : 0;
+  const cv = MM.ground = mmCanvas(W, H, MM.ground), c = cv.getContext('2d'), fx = W / S.W, fy = H / S.H, X = x => (ME ? S.W - x : x) * fx, Y = y => (ME ? S.H - y : y) * fy; c.drawImage(MM.land, 0, 0); c.lineCap = c.lineJoin = 'round';
+  if (map) {
+    const nx = map.nx, ny = map.ny, T = mmTurn(map.type), kx = W / nx, ky = H / ny, trees = [], stumps = [];
+    for (const f of map.farms || []) { // a field: furrows in its crop's colour
+      c.save(); c.translate(X(f.x), Y(f.y)); c.rotate(f.rot || 0); const w = f.w * fx, h = f.d * fy; c.fillStyle = f.crop === 'wheat' || f.crop === 'corn' ? 'rgba(204,164,72,.55)' : 'rgba(104,116,56,.6)'; c.fillRect(-w / 2, -h / 2, w, h);
+      c.strokeStyle = 'rgba(66,46,20,.55)'; c.lineWidth = 0.7 * u; c.beginPath(); for (let y = -h / 2 + 1.4 * u; y < h / 2; y += 2.2 * u) { c.moveTo(-w / 2, y); c.lineTo(w / 2, y); } c.stroke(); c.restore();
+    }
+    for (let y = 0; y < ny; y += 3) for (let x = 0; x < nx; x += 3) { let n = 0, s = 0; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const t = T[Math.min(ny - 1, y + j) * nx + Math.min(nx - 1, x + i)]; n += t === 1; s += t === 7; } const l = n > 2 ? trees : s > 2 ? stumps : null; if (l) l.push([(x + 0.8 + 1.4 * mmR(x, y)) * kx, (y + 0.8 + 1.4 * mmR(y + 9, x)) * ky, (1.75 + 0.9 * mmR(x + 3, y + 5)) * u]); }
+    const dots = (l, col, dx, dy, m, a = 0) => { c.fillStyle = col; c.beginPath(); for (const [x, y, r] of l) { c.moveTo(x + dx * r + r * m + a * u, y + dy * r); c.arc(x + dx * r, y + dy * r, r * m + a * u, 0, TAU); } c.fill(); };
+    dots(trees, 'rgba(38,26,14,.36)', 0.7, 0.8, 1, 0.2); dots(trees, '#28301a', 0, 0, 1, 0.55); dots(trees, '#566a34', 0, 0, 1); dots(trees, '#8c9a50', -0.26, -0.3, 0.52); dots(stumps, 'rgba(74,52,30,.75)', 0, 0, 0.42);
+    for (const h of (map.houses || []).concat(map.ruins || [])) { // a village: the roofs' two slopes; a ruin is an open square of wall
+      const i = Math.min(ny - 1, Math.max(0, h.y / 8 | 0)) * nx + Math.min(nx - 1, Math.max(0, h.x / 8 | 0)), t = map.type[i]; if (t !== 2 && t !== 3) continue; const ruin = !h.style, w = Math.max(4 * u, h.w * fx * 1.12), d = Math.max(3 * u, h.d * fy * 1.12);
+      c.save(); c.translate(X(h.x), Y(h.y)); c.rotate(h.rot || 0); c.fillStyle = 'rgba(38,26,14,.45)'; c.fillRect(-w / 2 + u, -d / 2 + 1.2 * u, w, d); c.fillStyle = MM_INK; c.fillRect(-w / 2 - 0.6 * u, -d / 2 - 0.6 * u, w + 1.2 * u, d + 1.2 * u);
+      if (ruin) { c.fillStyle = '#a99c80'; c.fillRect(-w / 2, -d / 2, w, d); c.fillStyle = '#5b4a34'; c.fillRect(-w / 2 + u, -d / 2 + u, w - 2 * u, d - 2 * u); } else { c.fillStyle = '#b98a4e'; c.fillRect(-w / 2, -d / 2, w, d / 2); c.fillStyle = '#74502c'; c.fillRect(-w / 2, 0, w, d / 2); }
+      c.restore();
+    }
   }
-  MM.ground = cv2;
+  MM.yards = [];
+  for (const P of g.players) { // each base: a trodden yard inside a low wall with bastions at its corners, the gate where the road comes in; before it the ground for walls, hatched like a map's glacis
+    const rt = P.side !== ME, B = x => (rt ? S.W - x : x) * fx, m = (ME ? S.H - S.homeMid(g, { pl: P.id }) : S.homeMid(g, { pl: P.id })) * fy, hh = (S.LANE_H / 2 - S.TOP + 6) * fy, s = MM_SIDE[P.side], l = B(S.LAND_X), e = B(S.BUILD_X), f = B(S.FRONT_X), o = rt ? -1 : 1, y0 = Math.max(2.5 * u, m - hh), y1 = Math.min(H - 2.5 * u, m + hh), x0 = Math.min(l, e), w = Math.abs(e - l);
+    const yard = c.createLinearGradient(l, 0, e, 0); yard.addColorStop(0, 'rgba(112,88,56,.62)'); yard.addColorStop(1, 'rgba(150,124,82,.40)'); c.fillStyle = yard; c.fillRect(x0, y0, w, y1 - y0); c.fillStyle = `rgba(${MM_WASH[P.side]},.20)`; c.fillRect(x0, y0, w, y1 - y0);
+    const hq = !rt && g.buildings.find(b => b.hq && (b.pl != null ? b.pl : b.side) === P.id), hx = hq ? X(hq.x) : (l + e) / 2, hy = hq ? Y(hq.y) : m; // (the enemy's castle stands in his yard's middle: where his HQ really is is for the scouts to find)
+    if (rt) MM.yards.push({ pl: P.id, side: P.side, x: hx / W, y: hy / H });
+    const gate = MM.road ? MM.road[rt ? 0 : MM.road.length - 1] : null, end = gate && Math.abs(gate[0] * MM.cell[0] - f) < 30 * u ? gate : null, gy = m;
+    for (const [col, lw] of [['rgba(66,44,22,.42)', 3.4], ['rgba(214,190,140,.92)', 1.8]]) { c.strokeStyle = col; c.lineWidth = lw * u; c.beginPath(); c.moveTo(hx, hy); c.lineTo(e, gy); c.lineTo(end ? end[0] * MM.cell[0] : f, end ? end[1] * MM.cell[1] : gy); c.stroke(); }
+    c.strokeStyle = `rgba(${s.map(v => Math.round(v * 0.5))},.5)`; c.lineWidth = 0.8 * u; c.beginPath(); for (let y = y0 + 2 * u, i = 0; y < y1; y += 3.4 * u, i++) if (Math.abs(y - gy) > 4 * u) { c.moveTo(e + o * 2 * u, y); c.lineTo(e + (f - e) * (i % 2 ? 0.62 : 0.95), y); } c.stroke();
+    const wall = () => { c.beginPath(); c.moveTo(l, y0); c.lineTo(e, y0); c.lineTo(e, gy - 4 * u); c.moveTo(e, gy + 4 * u); c.lineTo(e, y1); c.lineTo(l, y1); }, stone = `rgb(${s.map((v, i) => Math.round(v * 0.34 + [206, 184, 142][i] * 0.66))})`;
+    wall(); c.strokeStyle = MM_INK; c.lineWidth = 3.4 * u; c.stroke(); c.strokeStyle = stone; c.lineWidth = 1.5 * u; c.stroke();
+    for (const [x, y, q] of [[e, y0, 2.8], [e, y1, 2.8], [e, gy - 5 * u, 2.3], [e, gy + 5 * u, 2.3], [(l + e) / 2, y0, 2.2], [(l + e) / 2, y1, 2.2]]) { const a = q * u; c.fillStyle = MM_INK; c.fillRect(x - a - 0.8 * u, y - a - 0.8 * u, 2 * a + 1.6 * u, 2 * a + 1.6 * u); c.fillStyle = stone; c.fillRect(x - a, y - a, 2 * a, 2 * a); c.fillStyle = 'rgba(39,26,14,.45)'; c.fillRect(x + a * 0.2, y - a, a * 0.8, 2 * a); }
+  }
+  MM.pic = null;
+}
+// The ground at the frame's own size. Past the map's ends (a frame wider than the map) the land or the sea runs on, mirrored and darker.
+function mmPic() {
+  const W = mmCv.width, H = mmCv.height, x0 = Math.round(MM.mx * MM.dpr), mw = W - 2 * x0, gr = MM.land, q = Math.min(gr.width, gr.width * x0 / mw), cv = MM.pic = MM.sheet = mmCanvas(W, H, MM.sheet);
+  const c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(MM.ground, x0, 0, mw, H); if (x0 < 1) return;
+  c.save(); c.translate(x0, 0); c.scale(-1, 1); c.drawImage(gr, 0, 0, q, gr.height, 0, 0, x0, H); c.restore();
+  c.save(); c.translate(W - x0, 0); c.scale(-1, 1); c.drawImage(gr, gr.width - q, 0, q, gr.height, -x0, 0, x0, H); c.restore();
+  c.fillStyle = 'rgba(28,20,12,.45)'; c.fillRect(0, 0, x0, H); c.fillRect(W - x0, 0, x0, H);
 }
 
-// What my side does not see right now, shaded: a dark sheet with my units' and buildings' sight cut out (and my watch posts'
-// strip). The whole map is clear while a satellite pass shows it, or with no fog at all.
+// What lies over the picture's rim whatever the battle does: the dark, singed edge of an old map. And the shade over what my side does
+// not see right now: dusk with drifts in it and a fine hatching. Both are made when the frame's size changes.
+function mmSheets() {
+  const W = mmCv.width, H = mmCv.height, d = MM.dpr;
+  MM.rim = mmCanvas(W, H); let c = MM.rim.getContext('2d');
+  for (const [x0, y0, x1, y1, r] of [[0, 0, 0, 1, 12], [0, H, 0, -1, 12], [0, 0, 1, 0, 16], [W, 0, -1, 0, 16]]) { const q = c.createLinearGradient(x0, y0, x0 + x1 * r * d, y0 + y1 * r * d); q.addColorStop(0, 'rgba(26,15,6,.78)'); q.addColorStop(0.35, 'rgba(32,20,9,.32)'); q.addColorStop(1, 'rgba(32,20,9,0)'); c.fillStyle = q; c.fillRect(0, 0, W, H); }
+  MM.mist = mmCanvas(W, H); c = MM.mist.getContext('2d'); c.fillStyle = 'rgba(24,21,24,.62)'; c.fillRect(0, 0, W, H);
+  for (let i = 0, n = Math.ceil(W / (17 * d)); i < n; i++) { const x = mmR(i, 3) * W, y = mmR(i, 8) * H, r = (16 + 34 * mmR(i, 5)) * d, q = c.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, 'rgba(150,140,130,.13)'); q.addColorStop(1, 'rgba(150,140,130,0)'); c.fillStyle = q; c.fillRect(x - r, y - r, 2 * r, 2 * r); }
+  c.strokeStyle = 'rgba(224,204,164,.10)'; c.lineWidth = d; c.beginPath(); for (let x = -H; x < W; x += 5 * d) { c.moveTo(x, H); c.lineTo(x + H, 0); } c.stroke();
+  MM.sheets = W + 'x' + H;
+}
+// The mist with my units' and buildings' sight cut out of it (and my watch posts' strip), its edge soft: the holes are drawn small and
+// stretched. The whole map is clear while a satellite pass shows it, or with no fog at all.
 function mmFog() {
-  const W = mmCv.width, H = mmCv.height;
-  if (!MM.fog) MM.fog = document.createElement('canvas');
-  const f = MM.fog; if (f.width !== W || f.height !== H) { f.width = W; f.height = H; }
-  const c = f.getContext('2d'), kx = MM.mw * MM.dpr / S.W, ky = MM.h * MM.dpr / S.H;
-  c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
+  const W = mmCv.width, H = mmCv.height, Q = 1 / (3 * MM.dpr);
+  if (MM.sheets !== W + 'x' + H) mmSheets();
+  if (!MM.fog) { MM.fog = document.createElement('canvas'); MM.holes = document.createElement('canvas'); }
+  const f = MM.fog, o = MM.holes, w = Math.ceil(W * Q), h = Math.ceil(H * Q); if (f.width !== W || f.height !== H) { f.width = W; f.height = H; } if (o.width !== w || o.height !== h) { o.width = w; o.height = h; }
+  const c = f.getContext('2d'), q = o.getContext('2d'), kx = MM.mw * MM.dpr / S.W, ky = MM.h * MM.dpr / S.H;
+  c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H); q.setTransform(1, 0, 0, 1, 0, 0); q.clearRect(0, 0, w, h);
   if (!g.fog || (g.reveal && g.reveal[ME] && g.reveal[ME].all > 0)) return;
-  c.fillStyle = 'rgba(6,8,7,.52)'; c.fillRect(0, 0, W, H);
-  c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000'; c.beginPath();
-  const wx = S.watchOf(g, ME); if (wx > 0) { c.rect(0, 0, mmX(ME ? S.W - wx : wx), H); } // (from my end of the picture)
-  for (const list of [g.units, g.buildings]) for (const o of list) {
-    if (!o.alive || o.side !== ME) continue;
-    const r = S.sightOf(o), x = mmX(o.x), y = mmY(o.y); if (!(r > 0) || x !== x) continue;
-    c.moveTo(x + r * kx, y); c.ellipse(x, y, r * kx, r * ky, 0, 0, Math.PI * 2);
-  }
-  c.fill();
+  q.setTransform(Q, 0, 0, Q, 0, 0); q.fillStyle = '#000';
+  const wx = S.watchOf(g, ME), eyes = []; for (const list of [g.units, g.buildings]) for (const u of list) { if (!u.alive || u.side !== ME) continue; const r = S.sightOf(u), x = mmX(u.x), y = mmY(u.y); if (r > 0 && x === x) eyes.push(x, y, r); }
+  for (const [al, m] of [[0.5, 1.04], [1, 0.94]]) { q.globalAlpha = al; q.beginPath(); if (wx > 0) q.rect(-9, -9, mmX(ME ? S.W - wx : wx) + 9 + (m > 1 ? 3 * MM.dpr : 0), H + 18); // (from my end of the picture)
+    for (let i = 0; i < eyes.length; i += 3) { const x = eyes[i], y = eyes[i + 1], r = eyes[i + 2] * m; q.moveTo(x + r * kx, y); q.ellipse(x, y, r * kx, r * ky, 0, 0, Math.PI * 2); } q.fill(); }
+  q.globalAlpha = 1; c.drawImage(MM.mist, 0, 0); c.globalCompositeOperation = 'destination-out'; c.imageSmoothingEnabled = true; c.drawImage(o, 0, 0, w / Q, h / Q);
+}
+// a base's castle: a keep between two towers, their pointed roofs and the flag in its side's colour (q: whose place is not known: dim, with a question mark)
+function mmCastle(c, x, y, s, col, q, dir = 1) {
+  const u = s / 6, box = (a, b, w, h) => c.rect(x + a * u, y + b * u, w * u, h * u), tri = (a, b, w, h) => { c.moveTo(x + a * u, y + b * u); c.lineTo(x + (a + w / 2) * u, y + (b - h) * u); c.lineTo(x + (a + w) * u, y + b * u); c.closePath(); };
+  const walls = () => { box(-5, 0.4, 10, 4.8); box(-6.4, -2, 3.4, 7.2); box(3, -2, 3.4, 7.2); box(-2.2, -4.6, 4.4, 9.8); }, roofs = () => { tri(-7, -2, 4.6, 4.2); tri(2.4, -2, 4.6, 4.2); tri(-2.9, -4.6, 5.8, 5.4); }, rgb = k => `rgb(${col.map(v => Math.round(Math.min(255, v * k)))})`;
+  c.lineJoin = 'round'; c.fillStyle = 'rgba(30,20,10,.42)'; c.beginPath(); c.ellipse(x + 1.6 * u, y + 5.2 * u, 7.6 * u, 1.9 * u, 0, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = MM_INK; c.lineWidth = 2.2 * u; c.beginPath(); walls(); roofs(); c.stroke();
+  c.fillStyle = '#e6d6b0'; c.beginPath(); walls(); c.fill(); c.fillStyle = 'rgba(96,70,40,.62)'; c.beginPath(); box(-4.3, -2, 1.3, 7.2); box(5, -2, 1.4, 7.2); box(0.6, -4.6, 1.6, 9.8); box(2.2, 0.4, 0.8, 4.8); c.fill();
+  c.fillStyle = rgb(1); c.beginPath(); roofs(); c.fill(); c.fillStyle = rgb(0.55); c.beginPath(); for (const [a, b, w, h] of [[-4.7, -2, 2.3, 4.2], [4.7, -2, 2.3, 4.2], [0, -4.6, 2.9, 5.4]]) { c.moveTo(x + a * u, y + (b - h) * u); c.lineTo(x + (a + w) * u, y + b * u); c.lineTo(x + a * u, y + b * u); c.closePath(); } c.fill();
+  c.fillStyle = MM_INK; c.beginPath(); c.moveTo(x - 1.15 * u, y + 5.2 * u); c.lineTo(x - 1.15 * u, y + 2.6 * u); c.arc(x, y + 2.6 * u, 1.15 * u, Math.PI, 0); c.lineTo(x + 1.15 * u, y + 5.2 * u); c.closePath(); c.fill(); c.fillRect(x - 0.5 * u, y - 2.6 * u, u, 1.9 * u);
+  if (q) { c.font = `700 ${11 * u}px "Barlow Condensed",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 * u; c.strokeStyle = 'rgba(20,12,6,.9)'; c.strokeText('?', x, y); c.fillStyle = '#ffe9bc'; c.fillText('?', x, y); return; }
+  mmFlag(c, x, y - 9.6 * u, 0.62 * u, col, dir, 5);
+}
+// a pennant on its pole, foot at x, y; k: canvas pixels to its unit, up: the pole's length under the cloth
+function mmFlag(c, x, y, k, col, dir, up = 6) {
+  y = Math.max(y, (up + 10) * k); const t = y - (up + 7) * k, L = 9.6 * k * dir, cloth = () => { c.beginPath(); c.moveTo(x, t); c.quadraticCurveTo(x + L * 0.5, t - 1.2 * k, x + L, t + 1.1 * k); c.lineTo(x + L * 0.74, t + 3.5 * k); c.lineTo(x + L, t + 6.3 * k); c.quadraticCurveTo(x + L * 0.5, t + 4.9 * k, x, t + 6.8 * k); c.closePath(); };
+  c.lineCap = c.lineJoin = 'round'; c.strokeStyle = 'rgba(16,10,5,.92)'; c.lineWidth = 2.7 * k; c.beginPath(); c.moveTo(x, y); c.lineTo(x, t - 1.2 * k); c.stroke(); c.lineWidth = 2.2 * k; cloth(); c.stroke();
+  c.fillStyle = `rgb(${col})`; cloth(); c.fill(); c.save(); cloth(); c.clip(); c.fillStyle = 'rgba(255,255,255,.34)'; c.fillRect(Math.min(x, x + L), t - 2 * k, Math.abs(L), 3.6 * k); c.fillStyle = 'rgba(10,6,20,.28)'; c.fillRect(Math.min(x, x + L), t + 4.6 * k, Math.abs(L), 4 * k); c.restore();
+  c.strokeStyle = '#f0d9a4'; c.lineWidth = 1.1 * k; c.beginPath(); c.moveTo(x, y); c.lineTo(x, t - 1.4 * k); c.stroke(); c.fillStyle = '#ffd97e'; c.beginPath(); c.arc(x, t - 1.8 * k, 1.4 * k, 0, Math.PI * 2); c.fill();
 }
 
-// The patch of ground the camera shows, as an outline: the four corners of the screen picked onto the ground (a corner above
-// the horizon, with the camera tipped low, is taken a little lower down the screen).
+// How the war stands, three times a second: from the troops my side sees, the front line (row by row the place that parts blue from red best,
+// smoothed, gliding to where it is now), each side's ground washed in its colour up to it, the strongest bodies (they carry a pennant)
+// and the places where both sides stand in one another's reach (a spark). Nothing under the fog shifts it.
+function mmFront(now, men) {
+  const W = mmCv.width, H = mmCv.height, d = MM.dpr, m = d * MM.z, x0 = MM.mx * d, w = MM.mw * d, NB = 96, NR = 12, bin = w / NB, row = H / NR, F = MM.front && MM.front.W === W && MM.front.H === H && MM.front.g === g ? MM.front : (MM.front = { W, H, g, x: null, flags: [[], []], fights: [], cv: mmCanvas(W, H) });
+  const mass = [new Float32Array((NB + 1) * (NR + 1)), new Float32Array((NB + 1) * (NR + 1))], cell = [new Map(), new Map()], K = 9 * m;
+  for (const side of [0, 1]) { const l = men[side], a = mass[side === ME ? 0 : 1], q = cell[side]; for (let i = 0; i < l.length; i += 2) {
+    const b = Math.max(0, Math.min(NB, Math.round((l[i] - x0) / bin))), v = Math.max(0, Math.min(NR - 0.001, l[i + 1] / row)), r = v | 0; a[r * (NB + 1) + b] += 1 - v + r; a[(r + 1) * (NB + 1) + b] += v - r;
+    const key = (l[i] / K | 0) * 1000 + (l[i + 1] / K | 0), o = q.get(key); if (o) { o.n++; o.x += l[i]; o.y += l[i + 1]; } else q.set(key, { n: 1, x: l[i], y: l[i + 1], i: l[i] / K | 0, j: l[i + 1] / K | 0 }); } }
+  const lo = S.FRONT_X / S.W * NB, hi = NB - lo, want = [];
+  if (g.players.length < 3) {
+    for (let r = 0; r <= NR; r++) { // mine should lie left of the line, his right of it; my foremost and his foremost man set it where the other side is not seen
+      let best = 1e9, a = 0, b = 0, cost = 0, mineMax = -1, hisMin = NB + 1; const M = mass[0], E = mass[1], at = r * (NB + 1), up = Math.max(0, r - 1) * (NB + 1), dn = Math.min(NR, r + 1) * (NB + 1), of = (A, i) => A[at + i] + 0.5 * (A[up + i] + A[dn + i]);
+      for (let i = 0; i <= NB; i++) cost += of(M, i); // the line at the far left: all of mine are past it
+      for (let i = 0; i <= NB; i++) { const mi = of(M, i), hi2 = of(E, i); if (mi > 0.2 && i < hi) mineMax = i; if (hi2 > 0.2 && i > lo && hisMin > NB) hisMin = i; cost += hi2 - mi; if (i < lo || i > hi) continue; if (cost < best - 0.3) { best = cost; a = b = i; } else if (cost < best + 0.3 && b === i - 1) b = i; }
+      want.push(hisMin > NB && mineMax < lo ? NB / 2 : hisMin > NB ? Math.min(hi, Math.max(lo, mineMax + 4)) : mineMax < lo ? Math.max(lo, hisMin - 4) : (a + b) / 2);
+    }
+    for (let n = 0; n < 2; n++) { const q = want.slice(); for (let r = 0; r <= NR; r++) want[r] = (q[Math.max(0, r - 1)] + 2 * q[r] + q[Math.min(NR, r + 1)]) / 4; }
+    F.x = F.x ? F.x.map((v, r) => v + (want[r] - v) * 0.22) : want;
+  } else F.x = null;
+  // the wash and the line, on a sheet of their own: each side's land in its colour, deeper towards the line, and the line itself: a blue edge and a red one, gold between them, on one dark bed
+  const c = F.cv.getContext('2d'); c.clearRect(0, 0, W, H);
+  if (F.x) {
+    const X = r => x0 + F.x[r] * bin, line = () => { c.moveTo(X(0), -4 * d); c.lineTo(X(0), 0); for (let r = 0; r < NR; r++) c.quadraticCurveTo(X(r), (r + 0.25) * row, (X(r) + X(r + 1)) / 2, (r + 0.5) * row), c.quadraticCurveTo(X(r + 1), (r + 0.75) * row, X(r + 1), (r + 1) * row); c.lineTo(X(NR), H + 4 * d); };
+    c.lineJoin = 'round'; c.beginPath(); line(); c.strokeStyle = 'rgba(20,12,6,.88)'; c.lineWidth = 6.6 * m; const bed = () => { c.beginPath(); line(); c.stroke(); };
+    for (const [end, side] of [[x0 - 9, ME], [x0 + w + 9, 1 - ME]]) {
+      const col = MM_WASH[side]; c.save(); c.beginPath(); line(); c.lineTo(end, H + 9); c.lineTo(end, -9); c.closePath(); c.clip();
+      const l = c.createLinearGradient(end < W / 2 ? x0 : x0 + w, 0, W / 2, 0); l.addColorStop(0, `rgba(${col},.06)`); l.addColorStop(1, `rgba(${col},.30)`); c.fillStyle = l; c.fillRect(0, 0, W, H);
+      const pen = [c.strokeStyle, c.lineWidth]; c.strokeStyle = `rgba(${col},.20)`; for (const lw of [22, 13]) { c.lineWidth = lw * m; bed(); } [c.strokeStyle, c.lineWidth] = pen; bed(); c.strokeStyle = `rgb(${MM_SIDE[side]})`; c.lineWidth = 4.6 * m; bed(); c.restore();
+    }
+    c.strokeStyle = '#ffe9b8'; c.lineWidth = 1.2 * m; bed();
+  }
+  // the strongest bodies of each side
+  for (const side of [0, 1]) {
+    const q = cell[side], sum = o => { let n = 0, x = 0, y = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const p = q.get((o.i + i) * 1000 + o.j + j); if (p) { n += p.n; x += p.x; y += p.y; } } return { n, x: x / n, y: y / n }; }, found = [];
+    for (const s of [...q.values()].map(sum).filter(s => s.n >= 6).sort((a, b) => b.n - a.n)) { if (found.length > 2) break; if (!found.some(o => Math.hypot(o.x - s.x, o.y - s.y) < 62 * m)) found.push(s); }
+    const old = F.flags[side]; for (const o of old) o.hit = false;
+    for (const s of found) { const o = old.filter(o => !o.hit).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y))[0]; if (o && Math.hypot(o.x - s.x, o.y - s.y) < 40 * m) { o.hit = true; o.tx = s.x; o.ty = s.y; o.n = s.n; } else old.push({ x: s.x, y: s.y, tx: s.x, ty: s.y, n: s.n, a: 0.05, hit: true }); }
+  }
+  // where they fight
+  const hot = []; for (const o of cell[0].values()) { let n = 0, f = 0, x = 0, y = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = (o.i + i) * 1000 + o.j + j, a = cell[0].get(k), b = cell[1].get(k); if (a) { n += a.n; x += a.x; y += a.y; } if (b) { f += b.n; x += b.x; y += b.y; } } if (n > 1 && f > 1) hot.push({ v: Math.min(n, f), x: x / (n + f), y: y / (n + f) }); }
+  F.fights = []; for (const h of hot.sort((a, b) => b.v - a.v)) if (F.fights.length < 4 && !F.fights.some(o => Math.hypot(o.x - h.x, o.y - h.y) < 30 * m)) F.fights.push(h);
+}
+// One side's troops. Five and more who stand near each other are a crowd: one calm shape without a man to be seen in it, one dark rim round it, lit
+// along its upper edge; it takes a moment to swell, part or melt away (F: how thick it stands at each point, kept from picture to picture), so
+// nothing flickers. Whoever stands alone is a bead, smaller the more of them there are.
+function mmTroops(c, l, side, m, sheet) {
+  const W = mmCv.width, H = mmCv.height, q = 2.4 * m, R = 8.6 * m, e = R / q, nx = Math.ceil(W / q) + 5, ny = Math.ceil(H / q) + 5, n = nx * ny, f = MM.f && MM.f.length === n ? MM.f.fill(0) : (MM.f = new Float32Array(n)), G = 6.5 * m, gx = Math.ceil(W / G) + 2, gy = Math.ceil(H / G) + 2;
+  const men = new Uint16Array(gx * gy), crowd = new Uint16Array(gx * gy), at = i => Math.max(0, Math.min(gy - 1, l[i + 1] / G + 1 | 0)) * gx + Math.max(0, Math.min(gx - 1, l[i] / G + 1 | 0)), todo = [], seen = [];
+  for (let i = 0; i < l.length; i += 2) men[at(i)]++;
+  for (let k = 0; k < men.length; k++) if (men[k] && !crowd[k]) { // who stands next to whom, square by square
+    let sum = 0; seen.length = 0; todo.push(k); crowd[k] = 1; while (todo.length) { const o = todo.pop(), x = o % gx, y = (o / gx) | 0; seen.push(o); sum += men[o]; for (let j = Math.max(0, y - 1); j <= Math.min(gy - 1, y + 1); j++) for (let i = Math.max(0, x - 1); i <= Math.min(gx - 1, x + 1); i++) { const v = j * gx + i; if (men[v] && !crowd[v]) { crowd[v] = 1; todo.push(v); } } }
+    for (const o of seen) crowd[o] = sum;
+  }
+  const r = (l.length > 160 ? 1.1 : l.length > 60 ? 1.3 : 1.6) * m, rim = new Path2D(), beads = new Path2D(), thick = 1.12; let any = false;
+  for (let i = 0; i < l.length; i += 2) {
+    if (crowd[at(i)] < 5) continue; const u = l[i] / q + 2, v = l[i + 1] / q + 2; for (let j = Math.max(0, Math.ceil(v - e)); j <= Math.min(ny - 1, v + e); j++) for (let k = Math.max(0, Math.ceil(u - e)); k <= Math.min(nx - 1, u + e); k++) { const z = 1 - ((k - u) * (k - u) + (j - v) * (j - v)) / (e * e); if (z > 0) f[j * nx + k] += z * z; }
+  }
+  const old = MM.mass[side], F = old && old.length === n && MM.massG === g ? old : (MM.mass[side] = f.slice()); for (let i = 0; i < n; i++) F[i] += (Math.min(2.6, f[i]) - F[i]) * 0.24;
+  for (let i = 0; i < l.length; i += 2) { const x = l[i], y = l[i + 1], k = Math.max(0, Math.min(ny - 1, Math.round(y / q + 2))) * nx + Math.max(0, Math.min(nx - 1, Math.round(x / q + 2))); if (F[k] > thick * 0.94) continue; any = true; beads.moveTo(x + r, y); beads.arc(x, y, r, 0, Math.PI * 2); rim.moveTo(x + r + 0.9 * m, y); rim.arc(x, y, r + 0.9 * m, 0, Math.PI * 2); } // (who stands in no crowd)
+  const body = mmArea(F, nx, ny, thick, q, q, -2 * q, -2 * q); c.lineJoin = c.lineCap = 'round';
+  c.save(); c.translate(1.1 * m, 1.8 * m); c.fillStyle = 'rgba(20,12,5,.40)'; c.fill(body.area); if (any) c.fill(rim); c.restore();
+  c.strokeStyle = c.fillStyle = MM_DARK[side]; c.lineWidth = 2.6 * m; c.stroke(body.edge); c.fillStyle = MM_BODY[side]; c.fill(body.area);
+  const s = sheet.getContext('2d'); s.globalCompositeOperation = 'source-over'; s.clearRect(0, 0, W, H); s.lineWidth = 1.7 * m; s.lineJoin = 'round'; s.save(); s.translate(0.5 * m, 1.1 * m); s.strokeStyle = MM_LITE[side]; s.stroke(body.edge); s.restore(); s.save(); s.translate(-0.5 * m, -1.1 * m); s.strokeStyle = MM_DARK[side]; s.globalAlpha = 0.5; s.stroke(body.edge); s.restore();
+  s.beginPath(); for (let x = -H, w = 3.4 * m; x < W; x += w) { s.moveTo(x, side ? 0 : H); s.lineTo(x + H, side ? H : 0); } s.save(); s.globalAlpha = 0.34; s.strokeStyle = MM_DARK[side]; s.lineWidth = 0.9 * m; s.stroke(); s.restore(); s.globalCompositeOperation = 'destination-in'; s.fill(body.area); // (light and shade along its inner edge, and the fine hatching of an engraved map: mine leans one way, his the other)
+  c.globalAlpha = 0.62; c.drawImage(sheet, 0, 0); c.globalAlpha = 1;
+  if (any) { c.fillStyle = MM_DARK[side]; c.fill(rim); c.fillStyle = `rgb(${MM_SIDE[side]})`; c.fill(beads); }
+}
+
+// The patch of ground the camera shows: the four corners of a thin gold frame (the corners of the screen picked onto the ground; a corner
+// above the horizon, with the camera tipped low, is taken a little lower down the screen).
 function mmCamera(c) {
   if (!V3) return;
   const pk = (sx, sy) => { for (let f = 0; f <= 0.6; f += 0.1) { const p = View3D.pick(sx, sy + CH * f * (sy ? -1 : 1), 0); if (p) return p; } return null; };
   const q = [pk(0, 0), pk(CW, 0), pk(CW, CH), pk(0, CH)];
   if (q.some(p => !p)) return;
-  const cl = (v, m) => Math.max(-m * 0.3, Math.min(m * 1.3, v));
-  c.save(); c.beginPath(); c.rect(0, 0, mmCv.width, mmCv.height); c.clip();
-  c.beginPath(); q.forEach((p, i) => { const x = mmX(cl(p.x, S.W)), y = mmY(cl(p.y, S.H)); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath();
-  c.fillStyle = 'rgba(255,248,225,.1)'; c.fill(); c.lineWidth = Math.max(1, MM.dpr); c.strokeStyle = 'rgba(255,248,225,.85)'; c.stroke();
-  c.restore();
+  const cl = (v, m) => Math.max(-m * 0.3, Math.min(m * 1.3, v)), p = q.map(o => [mmX(cl(o.x, S.W)), mmY(cl(o.y, S.H))]), m = MM.dpr * MM.z;
+  c.save(); c.beginPath(); c.rect(0, 0, mmCv.width, mmCv.height); c.clip(); c.lineJoin = 'miter'; c.lineCap = 'square';
+  c.beginPath(); p.forEach((o, i) => i ? c.lineTo(o[0], o[1]) : c.moveTo(o[0], o[1])); c.closePath(); c.fillStyle = 'rgba(255,240,200,.07)'; c.fill(); c.lineWidth = 0.7 * m; c.strokeStyle = 'rgba(255,232,178,.34)'; c.stroke();
+  c.beginPath(); for (let i = 0; i < 4; i++) { const [x, y] = p[i], leg = j => { const a = p[j][0] - x, b = p[j][1] - y, f = Math.min(0.32, 10 * m / (Math.hypot(a, b) || 1)); return [x + a * f, y + b * f]; }, s = leg((i + 3) % 4), e = leg((i + 1) % 4); c.moveTo(s[0], s[1]); c.lineTo(x, y); c.lineTo(e[0], e[1]); }
+  c.lineWidth = 2.7 * m; c.strokeStyle = 'rgba(20,12,5,.78)'; c.stroke(); c.lineWidth = 1.25 * m; c.strokeStyle = '#ffdf98'; c.stroke(); c.restore();
 }
 
 function mmDraw(now) {
-  if (MM.g !== g || !MM.ground || MM.ver !== (g.map ? g.map.ver : 0)) mmGround();
+  if (MM.g !== g || !MM.ground || MM.ground.height !== mmCv.height || MM.ground.width !== Math.max(1, Math.round(MM.mw * MM.dpr)) || (MM.ver !== (g.map ? g.map.ver : 0) && now - MM.paintAt > 1500)) { MM.paintAt = now; mmGround(); }
   if (now - MM.fogAt > 150 || now < MM.fogAt) { MM.fogAt = now; mmFog(); }
-  const c = mmCtx, W = mmCv.width, H = mmCv.height, d = MM.dpr, m = d * MM.z, TAU = Math.PI * 2; // m: the marks grow a little with the map
+  const c = mmCtx, W = mmCv.width, H = mmCv.height, d = MM.dpr, m = d * MM.z, TAU = Math.PI * 2, kx = MM.mw * d / S.W, ky = MM.h * d / S.H; // m: the marks grow a little with the map
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.clearRect(0, 0, W, H);
-  c.save(); if (ME) { c.translate(W, H); c.scale(-1, -1); } c.imageSmoothingEnabled = true;
-  const x0 = Math.round(MM.mx * d), gr = MM.ground; c.drawImage(gr, x0, 0, W - 2 * x0, H);
-  if (x0 > 0) { c.drawImage(gr, 0, 0, 1, gr.height, 0, 0, x0, H); c.drawImage(gr, gr.width - 1, 0, 1, gr.height, W - x0, 0, x0, H); } // past the map's ends the sea runs on
-  c.restore();
-  c.drawImage(MM.fog, 0, 0);
-  // buildings: squares (the HQ a big one); an enemy building out of sight is drawn hollow where my side last saw it
-  const memo = g.seen && g.seen[ME], sq = (o, ghost) => {
-    const def = o.def || {}, s = (o.hq ? 6 : def.cat === 'wall' ? 2 : def.cat === 'mine' ? 0 : 3.2) * m; if (!s) return;
-    const x = mmX(o.x), y = mmY(o.y), col = MM_SIDE[o.side] || MM_SIDE[1];
-    if (ghost) { c.strokeStyle = `rgba(${col},.75)`; c.lineWidth = d; c.strokeRect(x - s / 2 + d / 2, y - s / 2 + d / 2, s - d, s - d); return; }
-    c.fillStyle = `rgba(${col},${o.cons != null ? 0.5 : 1})`; c.fillRect(x - s / 2, y - s / 2, s, s);
-    if (o.hq) { c.strokeStyle = 'rgba(255,240,200,.9)'; c.lineWidth = d; c.strokeRect(x - s / 2 - d / 2, y - s / 2 - d / 2, s + d, s + d); }
+  if (!MM.pic || MM.pic.width !== W || MM.pic.height !== H) mmPic();
+  // who is to be seen: men on the ground, aircraft and commanders, each at his place on the map
+  const drawn = MM.drawn = { units: [], blds: [], ghosts: [] }, men = [[], []], air = [[], []], big = [];
+  for (const u of g.units) { if (!u.alive || !seeable(u)) continue; drawn.units.push(u.id); const s = u.side ? 1 : 0; if (u.def.commander) big.push(u); else (u.def.fly ? air : men)[s].push(mmX(u.x), mmY(u.y)); }
+  if (!MM.front || MM.front.g !== g || MM.front.W !== W || now - MM.frontAt > 330 || now < MM.frontAt) { MM.frontAt = now; mmFront(now, men.map((l, s) => l.concat(air[s]))); }
+  c.drawImage(MM.pic, 0, 0); c.drawImage(MM.front.cv, 0, 0); c.drawImage(MM.fog, 0, 0); c.drawImage(MM.rim, 0, 0);
+  // buildings: roofs close together, a town; gun towers round, walls in stone; an enemy building out of sight is a faint outline where my side last saw it
+  const memo = g.seen && g.seen[ME], later = [], town = [], eaves = new Path2D(), roof = (o, ghost) => {
+    const def = o.def || {}, cat = def.cat; if (cat === 'mine') return; if (o.hq) { later.push([o, ghost]); return; }
+    const x = mmX(o.x), y = mmY(o.y), h = S.footHalf(def), hw = h[0] * kx, hh = h[1] * ky, s = o.side ? 1 : 0, p = MM_ROOF[s];
+    if (cat === 'defense' && !def.sea && !def.line) { const r = Math.max(2.2 * m, Math.min(hw, hh) * 0.86); c.globalAlpha = ghost ? 0.5 : o.cons != null ? 0.55 : 1; c.fillStyle = MM_INK; c.beginPath(); c.arc(x, y, r + 0.7 * d, 0, TAU); c.fill(); if (!ghost) { c.fillStyle = p[1]; c.beginPath(); c.arc(x, y, r - 0.2 * d, 0, TAU); c.fill(); c.fillStyle = p[2]; c.beginPath(); c.arc(x - 0.3 * d, y - 0.4 * d, r * 0.55, 0, TAU); c.fill(); } c.globalAlpha = 1; return; }
+    const X = Math.round(x - hw), Y = Math.round(y - hh), w = Math.max(2 * d, Math.round(x + hw) - X - d), t = Math.max(2 * d, Math.round(y + hh) - Y - d);
+    if (ghost) { c.globalAlpha = 0.62; c.fillStyle = p[1]; c.fillRect(X, Y, w, t); c.fillStyle = 'rgba(24,14,8,.72)'; c.fillRect(X + d, Y + d, w - 2 * d, t - 2 * d); c.globalAlpha = 1; return; }
+    eaves.rect(X - d, Y - d, w + 2 * d, t + 2 * d); town.push([o, cat === 'wall' || def.line, X, Y, w, t, p]);
+  }, tiles = ([o, wall, X, Y, w, t, p]) => {
+    if (o.cons != null) { c.fillStyle = p[1]; c.globalAlpha = 0.6; c.fillRect(X, Y, w, t); c.globalAlpha = 1; return; }
+    if (wall) { c.fillStyle = '#b5a47e'; c.fillRect(X, Y, w, t); c.fillStyle = p[1]; c.fillRect(X + Math.ceil(w / 2), Y, Math.floor(w / 2), t); return; }
+    if ((o.id || 0) % 3) { const q = Math.ceil(t / 2); c.fillStyle = p[0]; c.fillRect(X, Y, w, q); c.fillStyle = p[1]; c.fillRect(X, Y + q, w, t - q); c.fillStyle = p[2]; c.fillRect(X, Y, w, Math.max(1, Math.round(0.8 * d))); } else { const q = Math.ceil(w / 2); c.fillStyle = p[0]; c.fillRect(X, Y, q, t); c.fillStyle = p[1]; c.fillRect(X + q, Y, w - q, t); c.fillStyle = p[2]; c.fillRect(X, Y, Math.max(1, Math.round(0.8 * d)), t); }
   };
   const live = new Map();
-  const drawn = MM.drawn = { units: [], blds: [], ghosts: [] };
-  for (const b of g.buildings) { if (!b.alive) continue; live.set(b.id, b); if (seeable(b)) { sq(b, false); drawn.blds.push(b.id); } }
-  if (g.fog && memo) for (const [id, m] of memo) { const b = live.get(id); if (!b || !S.visible(g, ME, b)) { sq(m, true); drawn.ghosts.push(id); } }
-  // units: dots in their side's colour, aircraft a shade lighter; a commander from the HQ is a big dot with a gold ring
-  const big = [];
-  for (const side of [0, 1]) for (const air of [false, true]) {
-    const col = MM_SIDE[side]; c.fillStyle = air ? `rgb(${col.map(v => Math.round(v + (255 - v) * 0.45))})` : `rgb(${col})`; c.beginPath();
-    for (const u of g.units) {
-      if (!u.alive || u.side !== side || !!u.def.fly !== air || !seeable(u)) continue;
-      drawn.units.push(u.id);
-      if (u.def.commander) { big.push(u); continue; }
-      const r = (u.cls === 'arm' || u.cls === 'veh' ? 1.5 : 1.15) * m, x = mmX(u.x), y = mmY(u.y);
-      c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU);
-    }
-    c.fill();
-  }
-  for (const u of big) { const x = mmX(u.x), y = mmY(u.y), r = 2.6 * m; c.fillStyle = `rgb(${MM_SIDE[u.side]})`; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.strokeStyle = '#ffd35c'; c.lineWidth = 1.2 * d; c.beginPath(); c.arc(x, y, r + 1.4 * d, 0, TAU); c.stroke(); }
+  for (const b of g.buildings) { if (!b.alive) continue; live.set(b.id, b); if (seeable(b)) { roof(b, false); drawn.blds.push(b.id); } }
+  if (g.fog && memo) for (const [id, o] of memo) { const b = live.get(id); if (!b || !S.visible(g, ME, b)) { roof(o, true); drawn.ghosts.push(id); } }
+  c.fillStyle = MM_EAVES; c.fill(eaves); for (const o of town) tiles(o);
+  // the fights glow under the men
+  const beat = CALM ? 0.5 : 0.5 + 0.5 * Math.sin(now / 210); for (const [i, f] of MM.front.fights.entries()) { const r = (11 + 3 * beat) * m, q = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, r); q.addColorStop(0, 'rgba(255,176,70,.62)'); q.addColorStop(0.45, 'rgba(255,120,40,.26)'); q.addColorStop(1, 'rgba(255,90,20,0)'); c.fillStyle = q; c.fillRect(f.x - r, f.y - r, 2 * r, 2 * r); f.i = i; }
+  MM.edge = mmCanvas(W, H, MM.edge); for (const s of [1 - ME, ME]) mmTroops(c, men[s], s, m, MM.edge); MM.massG = g;
+  // aircraft: small wings over their shadow, flying the way their side goes (those that fly close together are one pair of wings)
+  for (const s of [0, 1]) if (air[s].length) { const seen = new Set(), big = air[s].length > 24 ? 2.1 : air[s].length > 12 ? 1.5 : 1, l = air[s].filter((v, i, a) => { const k = i - i % 2, id = Math.round(a[k] / (9 * big * m)) * 1000 + Math.round(a[k + 1] / (8 * big * m)); if (i % 2) return seen.last; seen.last = !seen.has(id); seen.add(id); return seen.last; }), o = s === ME ? 1 : -1, wing = (dx, dy, k) => { c.beginPath(); for (let i = 0; i < l.length; i += 2) { const x = l[i] + dx, y = l[i + 1] + dy; c.moveTo(x + 2.7 * k * o, y); c.lineTo(x - 2 * k * o, y - 2.6 * k); c.lineTo(x - 0.8 * k * o, y); c.lineTo(x - 2 * k * o, y + 2.6 * k); c.closePath(); } }; c.lineJoin = 'round'; wing(1.6 * m, 2.6 * m, m); c.fillStyle = 'rgba(22,13,5,.40)'; c.fill(); wing(0, 0, m); c.strokeStyle = MM_DARK[s]; c.lineWidth = 1.8 * m; c.stroke(); c.fillStyle = MM_WING[s]; c.fill(); }
+  // the castles, over the men in their yards
+  for (const [o, ghost] of later) { if (ghost) c.globalAlpha = 0.72; mmCastle(c, mmX(o.x), mmY(o.y) + 2 * m, 5.6 * m, MM_SIDE[o.side] || MM_SIDE[1], false, o.side === ME ? 1 : -1); c.globalAlpha = 1; }
+  // an enemy base whose HQ my side has not found: a dim castle with a question mark in the middle of its yard
+  for (const y of MM.yards) { const b = g.buildings.find(o => o.hq && (o.pl != null ? o.pl : o.side) === y.pl); if (!b || !b.alive || drawn.blds.includes(b.id) || drawn.ghosts.includes(b.id)) continue; c.globalAlpha = 0.72; mmCastle(c, (MM.mx + y.x * MM.mw) * d, y.y * H + 2 * m, 5.6 * m, [150, 66, 52], true); c.globalAlpha = 1; }
+  // sparks where they fight, pennants over the strongest bodies, and a commander: a round shield in a gold ring
+  for (const f of MM.front.fights) { const r = (3.4 + 2.6 * (CALM ? 0.5 : 0.5 + 0.5 * Math.sin(now / 130 + f.i * 2.1))) * m; for (const [k, col] of [[1.35, 'rgba(255,120,30,.85)'], [1, '#fff6d8']]) { c.fillStyle = col; c.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.35, q = (i % 2 ? 0.24 : i % 4 ? 0.72 : 1) * r * k; c.lineTo(f.x + Math.cos(a) * q, f.y + Math.sin(a) * q); } c.closePath(); c.fill(); } }
+  for (const s of [1 - ME, ME]) { const l = MM.front.flags[s], F = MM.mass[s], q = 2.4 * m, nx = Math.ceil(W / q) + 5; for (let i = l.length - 1; i >= 0; i--) { const f = l[i]; f.x += (f.tx - f.x) * 0.12; f.y += (f.ty - f.y) * 0.12; const on = f.hit && F && F[Math.round(f.y / q + 2) * nx + Math.round(f.x / q + 2)] > 0.8; f.a += ((on ? 1 : 0) - f.a) * 0.16; if (!f.hit && f.a < 0.04) { l.splice(i, 1); continue; } c.globalAlpha = Math.min(1, f.a); mmFlag(c, f.x, f.y, Math.min(1.4, 0.76 + 0.16 * Math.log2(f.n / 4)) * m, MM_SIDE[s], s === ME ? 1 : -1, 4.5); c.globalAlpha = 1; } }
+  for (const u of big) { const x = mmX(u.x), y = mmY(u.y), r = 3 * m, s = u.side ? 1 : 0; for (const [k, col] of [[2.1, MM_INK], [1.4, '#ffd97e'], [0, `rgb(${MM_SIDE[s]})`]]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r + k * m, 0, TAU); c.fill(); } c.fillStyle = MM_LITE[s]; c.beginPath(); c.arc(x - 0.8 * m, y - 0.9 * m, 1.2 * m, 0, TAU); c.fill(); }
   mmCamera(c);
   // pings: three rings run out from the spot, then a small diamond stays a while
   for (let i = MM.pings.length - 1; i >= 0; i--) {
@@ -3601,7 +4107,7 @@ function mmDraw(now) {
 const mmProbe = () => ({ shown: !mmBox.hidden, w: MM.w, h: MM.h, mx: MM.mx, mw: MM.mw, drawn: MM.drawn, pings: MM.pings.map(p => ({ x: p.x, y: p.y, kind: p.kind, text: p.text })), cap: MM.cap ? MM.cap.text : null, draw: () => { if (g && !mmBox.hidden && MM.w) mmDraw(performance.now()); } });
 function mmLoop(now) {
   requestAnimationFrame(mmLoop);
-  if (mmBox.hidden || document.hidden || !g || now - MM.drawAt < 66) return; // about 15 pictures a second
+  if (mmBox.hidden || document.hidden || !g || now - MM.drawAt < 80) return; // about 12 pictures a second
   MM.drawAt = now; mmDraw(now);
 }
 requestAnimationFrame(mmLoop);
@@ -3827,12 +4333,12 @@ const GFX_NAME = ['Lowest', 'Lower', 'Low', 'Medium', 'High'], GFX_PICK = [null,
 function gfxLabel() {
   if (!V3) return;
   const st = View3D.gfx(), t = st.auto ? `Gfx: Auto · ${GFX_NAME[st.level]}` : `Gfx: ${GFX_NAME[st.level]}`;
-  document.querySelectorAll('[data-gfx]').forEach(b => { if (b.textContent !== t) b.textContent = t; });
+  document.querySelectorAll('[data-gfx]').forEach(b => { const w = b.closest('#screen') ? t.replace('Gfx', 'Graphics') : t; if (b.textContent !== w) b.textContent = w; if (!b.closest('#topbtns')) return; b.dataset.l = st.level; const q = `Graphics: ${GFX_NAME[st.level]}${st.auto ? ', chosen by Auto' : ''}. Click for the next setting (Auto, High down to Lowest). High adds ambient occlusion and glow, the lower levels cut resolution, shadows and far scenery`; if (b.title !== q) b.title = q; }); // (room for the words on the title screen; the top bar's button shows a screen with as many bars as the level, ui/theme.css)
 }
 // Shake button (title screen): whether explosions and the hardest hits shake the camera (GEP 2026-12-26 asked for "No extra screen shake" and
 // for a little of it by how hard a hit is: what there is can be turned off)
 let shaky = true; try { shaky = localStorage.getItem('lf.shake') !== '0'; } catch (e) { /* storage blocked: on */ }
-function shakeLabel() { document.querySelectorAll('[data-shake]').forEach(b => { b.textContent = CALM ? 'Shake: Off (your system)' : shaky ? 'Shake: On' : 'Shake: Off'; }); }
+function shakeLabel() { document.querySelectorAll('[data-shake]').forEach(b => { const w = CALM ? 'Shake: Off (your system)' : shaky ? 'Shake: On' : 'Shake: Off'; b.textContent = b.closest('#screen') ? w.replace('Shake', 'Camera shake') : w; }); }
 // A full-screen cover (title screen, online lobby, sandbox list) all but hides the battle behind it: that battle is
 // then drawn at the lowest graphics level a few times a second, which leaves a slow computer free for the menus (GEP
 // 2026-12-17: a friend's computer lagged before even joining the lobby).
@@ -3856,12 +4362,11 @@ function guard(what, f, a, b) {
 }
 function frame(ts) {
   try {
-    const raw = Math.min(1, (ts - last) / 1000 || 0), dt = Math.min(0.1, raw); last = ts;
+    const raw = Math.max(0, Math.min(1, (ts - last) / 1000 || 0)), dt = Math.min(0.1, raw); last = ts;
     const simDt = guard('battle', simFrame, dt) || 0;
     guard('effects', eventFrame, simDt);
     lastDt = dt; lastFx = simDt; lastRaw = raw;
     guard('picture', drawFrame, dt, simDt);
-    if (!simDt && !isPaused()) guard('battle', () => S.Terrain.ahead(g)); // (a frame with no step in it: the ground's next piece of work, beside the battle)
     uiT -= raw; // real time: the countdowns keep up when frames are slow
     if (uiT <= 0) { uiT = 0.25; guard('panels', panelFrame); }
     if (!covered) JU('frame', dt, { g, mep: MEP, place, ghost }); // (after the panels: it rolls the Material number they wrote)

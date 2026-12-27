@@ -43,6 +43,23 @@ export const waterAt = (xz, e) => {
   return { all: sound(here), slope: sound(slope, vec2).mul(RIPPLE.gain) };
 };
 
+// how much of its far bank a spot of still water mirrors as the camera looks over it, 0 .. 1: is there land a few steps further on that way (for the corners of a pond's sheet, water.js)
+export const bankAhead = xz => { const f = V.fwd.xz.div(max(length(V.fwd.xz), 0.05)).toVar(); return [[3, 0.32], [8, 0.27], [15, 0.23], [25, 0.18]].reduce((n, [t, k]) => n.add(smoothstep(0.3, -0.5, bedAt(uvOf(xz.add(f.mul(t)))).r).mul(k)), float(0)).mul(select(RIPPLE.at.z.lessThan(0.5), float(1), float(0))); };
+
+// is a spot of what the picture shows water, 0 .. 1 (its bed, seen through it: under the water's level)
+export const isWater = p => { const bed = bedAt(uvOf(p.xz)).toVar(); return smoothstep(0.7, 0.1, p.y.sub(bed.r.add(bed.g))).mul(smoothstep(-0.4, 0.4, bed.r)); };
+// The bank by still water, for the ground's own shader (world.js): x how wet the earth is there, 0 .. 1: a dark band above the line, broad here and narrow
+// there, for the bank drinks the water up; y the film that stands on the lowest of it and mirrors the sky. The bed is wet as well: so the ground runs on under
+// the water without a seam. p: the spot (world)
+export const shoreWet = p => Fn(() => {
+  const uv = uvOf(p.xz).toVar(), bed = bedAt(uv).toVar(), out = vec2(0).toVar();
+  If(bed.r.greaterThan(-3).and(RIPPLE.at.z.lessThan(0.5)), () => {
+    const web = waterTex().webs, up = p.y.sub(bed.r.add(bed.g)).toVar(), rough = texture(web, p.xz.mul(1 / 71)).level(float(0)).b.mul(0.6).add(texture(web, vec2(p.z, p.x).mul(1 / 21)).level(float(0)).b.mul(0.4)).sub(0.5).mul(1.7).add(0.5).toVar(), tide = smoothstep(0.12, 0.05, abs(bed.r.add(bed.g).add(1.2))).toVar() /* (the sea, by its level: its waves run up a sand beach and leave a wet band) */, top = clamp(rough, 0, 1).mul(0.95).add(0.16).add(tide.mul(0.1));
+    out.assign(vec2(smoothstep(top, top.mul(0.45), up), smoothstep(rough.mul(0.2).add(0.05), 0, up).mul(smoothstep(-0.5, 0, up)).mul(0.08).add(tide.mul(smoothstep(0.75, 0.3, up)).mul(smoothstep(-0.3, 0.1, up)).mul(0.3)))); // (only a hand's breadth of it shines: all the way up and under the water it was a mauve ring round every pond)
+  });
+  return out;
+})();
+
 export function createRipples(renderer, scene) {
   // a rectangle or a box drawn many times: `cap` copies of `names`, four numbers each
   const copies = (geo, names, cap) => {
@@ -76,8 +93,8 @@ export function createRipples(renderer, scene) {
       const h = max(c.r.add(rise.mul(dt)).mul(exp(dt.mul(-1).mul(rest.mul(7).add(0.12)))), low).toVar(), top = max(deep, 0).mul(0.8).add(2.2), steep = length(g).div(2 * LOOK);
       If(h.greaterThan(top), () => { h.assign(top); rise.assign(min(rise, 0)); }); // (a pond holds only so much: a whole bomb line in it does not stand up as a hill)
       // foam: on crests that grow too steep, and where a wave runs aground; it spreads a little and goes in a few seconds
-      const breaks = smoothstep(0.24, 0.55, steep).mul(smoothstep(0.1, 0.7, h)).add(smoothstep(0.12, 0.5, h.sub(max(deep, 0).mul(0.22))).mul(smoothstep(3.4, 1.2, deep)).mul(0.8));
-      const foam = mix(c.b, mean.b, clamp(dt.mul(1.1), 0, 1)).mul(exp(dt.mul(-1).mul(rest.mul(3).add(0.5)))).add(breaks.mul(dt).mul(4.5));
+      const breaks = smoothstep(0.4, 0.9, steep).mul(smoothstep(0.4, 1.5, h)).mul(0.5).add(smoothstep(0.12, 0.5, h.sub(max(deep, 0).mul(0.22))).mul(smoothstep(3.4, 1.2, deep)).mul(0.42));
+      const foam = mix(c.b, mean.b, clamp(dt.mul(1.1), 0, 1)).mul(exp(dt.mul(-1).mul(rest.mul(3).add(0.3).add(smoothstep(0.6, 0.12, c.b).mul(0.32))))).add(breaks.mul(dt).mul(3)); // (thin foam goes sooner than thick: clear water opens between)
       const mud = mix(c.a, mean.a, clamp(dt.mul(0.9), 0, 1)).mul(exp(dt.mul(-1).mul(rest.mul(3).add(0.2))));
       // on land the water stands as high as what lies round it, as far as that is higher than the ground: so a wave climbs the beach, from
       // spot to spot, with a line of foam at its front, and sinks back with the water behind it. What it has covered is wet
@@ -127,7 +144,7 @@ export function createRipples(renderer, scene) {
   const dark = new THREE.Mesh(damps.g, damp); dark.frustumCulled = false; dark.renderOrder = 1; dark.visible = false; if (scene) scene.add(dark); // (before the water, which covers the rest)
 
   // ---------------------------------------------------------------- the map
-  let x0 = 0, z0 = 0, nx = 0, nz = 0, kind = new Uint8Array(0), till = new Float32Array(0), damped = new Float32Array(0), range = new Float32Array(0), clock = 0, moving = 0, from = A, to = B, warm = 0, thirst = 0, bed = null;
+  let x0 = 0, z0 = 0, nx = 0, nz = 0, kind = new Uint8Array(0), oldest = 0, till = new Float32Array(0), damped = new Float32Array(0), range = new Float32Array(0), clock = 0, moving = 0, from = A, to = B, warm = 0, thirst = 0, bed = null;
   const live = [], half = THREE.DataUtils.toHalfFloat; // live: what goes on for a while: { t, end, run }
   const R = {
     target: () => from, // (the picture as it stands, for a test)
@@ -167,7 +184,7 @@ export function createRipples(renderer, scene) {
     },
     // one touch of the water in this frame (see marks)
     put(x, z, a, b, dh, dv, foam, stir, turn = 0, hole = 0, seed = 0, shove = 0) {
-      if (marks.count >= marks.cap || !(Math.abs(x + z + a + b + dh + dv) < 1e6)) return; const d = marks.a, k = marks.count++ * marks.n;
+      if (!(Math.abs(x + z + a + b + dh + dv) < 1e6)) return; const d = marks.a, k = (marks.count < marks.cap ? marks.count++ : oldest++ % marks.cap) * marks.n; // (no room: the oldest goes. When nothing was drawn for a while the last ones are what counts)
       d[k] = x; d[k + 1] = z; d[k + 2] = a; d[k + 3] = b; d[k + 4] = dh; d[k + 5] = dv; d[k + 6] = foam; d[k + 7] = stir; d[k + 8] = turn; d[k + 9] = hole; d[k + 10] = seed; d[k + 11] = shove;
     },
     // something that goes on for `end` seconds: run(t 0 .. end, dt) puts its touches; wait: seconds until it starts
@@ -189,9 +206,9 @@ export function createRipples(renderer, scene) {
       }
       if (warm && !n) { a.fill(0, 0, 8); n = 1; } // (its shaders are made ready while the game loads)
       moving = n; RIPPLE.on.value = n && !warm ? 1 : 0; if (warm) warm--; if (!n) return idle();
-      tiles.count = n; tiles.send(); if (!marks.count) marks.a.fill(0, 0, marks.n); marks.count = Math.max(1, marks.count); marks.send(); marks.count = 0;
+      tiles.count = n; tiles.send(); if (!marks.count) marks.a.fill(0, 0, marks.n); marks.count = Math.max(1, marks.count); marks.send(); marks.count = oldest = 0;
       dry.value = thirst > 0.0015 ? thirst : 0; if (dry.value) thirst = 0;
-      const time = Math.min(dt.value, 0.17), parts = Math.max(1, Math.ceil(time / 0.036)); dt.value = time / parts; // (a slow picture: several steps)
+      const time = Math.min(dt.value, 0.4), parts = Math.max(1, Math.ceil(time / 0.036)); dt.value = time / parts; // (a slow picture: several steps)
       for (let i = 0; i < parts; i++) {
         hits.visible = i === 0; now.value = from.texture; renderer.setRenderTarget(to); renderer.render(both, cam); renderer.setRenderTarget(null);
         now.value = to.texture; const t = from; from = to; to = t; dry.value = 0;

@@ -28,6 +28,7 @@ const shim = {
   height(o) { return ready() ? real.height(o) : 0; },
   barLift(o) { return ready() && real.barLift ? real.barLift(o) : 1; },
   top(o) { return ready() && real.top ? real.top(o) : null; },
+  head(o) { return ready() && real.head ? real.head(o) : null; },
   covers(list) { state.covers = list || []; if (ready()) real.covers(list); },
   zoom(f, sx, sy) { if (ready()) real.zoom(f, sx, sy); },
   dragStart(sx, sy) { return ready() ? real.dragStart(sx, sy) : null; },

@@ -8,14 +8,35 @@
 //   sink()   a ship going down: air boils up round it, and the sea closes over it with a last gush
 //   fall()   whatever falls in: a man, an aircraft, a piece of a wreck
 // Only the view knows of all this; the battle's rules never see it.
-import { SPEED, createRipples } from './ripples.js';
+import * as THREE from 'three/webgpu';
+import { Fn, abs, dot, float, ivec2, max, min, screenUV, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { V, load, spotAt } from './frame.js';
+import { SPEED, createRipples, isWater } from './ripples.js';
 import { WATERS, createSpray } from './spray.js';
+import { GLARE, MIRROR } from './water.js';
 
 const TAU = 6.28318, clamp = (v, a, b) => v < a ? a : v > b ? b : v, rnd = (a, b) => a + Math.random() * (b - a);
 const WETFOR = 4.5; // s that who has waded drips
 
 export function createSplash({ S, st, scene, camera, world }) {
   const rip = createRipples(st.renderer, scene), spray = createSpray(scene, { rip, dry: (x, z) => world.surface(x + S.W / 2, z + S.MID) == null });
+  // What glares, for the water to mirror (water.js GLARE): flames, beams and blasts are see-through, so the picture of the solid things does not know them. It is
+  // taken out of the last frame's whole picture, a quarter as wide: what is hot of hue, and what is brighter than anything the sun shines on
+  const last = st.finish && st.finish.picture, glare = last ? new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false }) : null, px = uniform(new THREE.Vector2(1, 1)); let shine = null;
+  if (glare) {
+    const whole = texture(last.texture), m = new THREE.NodeMaterial(); m.name = 'glare'; m.depthTest = m.depthWrite = false; m.blending = THREE.NoBlending; m.fog = false; m.lights = false;
+    m.fragmentNode = Fn(() => {
+      const sum = vec3(0).toVar();
+      for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const v = whole.sample(screenUV.add(px.mul(vec2(x, y)))).toVar(), c = select(abs(dot(v, vec4(1))).lessThan(1e5), v, vec4(0)).rgb.toVar();
+        sum.addAssign(min(c, vec3(6)).mul(max(smoothstep(0.3, 0.8, c.r.sub(max(c.g.mul(0.72), c.b.mul(1.15)))), smoothstep(1.3, 2.4, dot(c, vec3(0.2126, 0.7152, 0.0722))))));
+      }
+      const wet = float(0).toVar(); // (not what glares on the water itself: mirrored again and again the whole lake would catch fire. Nor what touches it on the picture: the outlines of lilies, dead wood and the shore fed on each other in the rain until they glowed red)
+      for (const [x, y] of [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4]]) { const uv = min(max(screenUV.add(px.mul(vec2(x, y))), vec2(0.001)), vec2(0.999)).toVar(); wet.assign(max(wet, isWater(spotAt(uv, load('far', ivec2(uv.mul(V.size.xy))).r)))); }
+      return vec4(sum.mul(wet.oneMinus()).mul(0.25), 1);
+    })();
+    shine = new THREE.QuadMesh(m); GLARE.value = glare.texture;
+  }
   let K = 1, clock = 0;
   const waves = []; // the blasts whose waves still run: { x, z, t, k }
   const doing = []; // what goes on for a while: { t, end, run }
@@ -39,10 +60,14 @@ export function createSplash({ S, st, scene, camera, world }) {
   // the waves of a blow of size k on the water: a hollow first, the water rushes back and stands up in the middle, and so on; froth over it
   function blow(x, z, k, shallow = 1) {
     const r = 9 * Math.pow(k, 0.7), P = 0.62 * Math.pow(k, 0.3), A = 880 * Math.pow(k, 0.22) * (0.4 + 0.6 * shallow), seed = Math.random() * 9;
-    const last = 5.5 + 0.45 * k; rip.wake(x, z, r + SPEED * (last - 0.5), last, 1);
+    const last = 7 + 0.45 * k; rip.wake(x, z, r + SPEED * (last - 0.5), last, 1);
     rip.add(P * 2.4, (t, dt) => rip.put(x, z, r * 2.2, r * 2.2, 0, -Math.cos(TAU * t / P) * Math.exp(-t / (P * 0.8)) * A * dt, 0, 0, 0, 0, seed));
-    rip.add(0.5, (t, dt) => { const q = t / 0.5, R = r * (1 + q * 1.8); rip.put(x, z, R, R, 0, 0, dt * 3.4 * (1 - q * 0.6), dt * 4, seed, q > 0.4 ? 0.55 : 0, seed); });
-    if (k > 2) rip.add(k * 0.4, (t, dt) => { const R = r * rnd(0.3, 1), a = Math.random() * TAU, q = r * 1.6 * Math.random(); rip.put(x + Math.cos(a) * q, z + Math.sin(a) * q, R, R, 0, 0, dt * 1.6, dt, 0, 0, Math.random() * 9); }, 0.6); // (a big one leaves the water white for longer)
+    // froth: white under the plume itself, and from there long streaks and a broken ring run out over the dark water and thin as they go
+    const L = 1.3 + 0.1 * Math.min(k, 6), arms = Array.from({ length: 5 + Math.round(Math.min(k, 6)) }, (_, i, A) => [(i + rnd(-0.35, 0.35)) / 9 * TAU * 9 / (5 + Math.round(Math.min(k, 6))), rnd(0.7, 1.25), rnd(0.1, 0.24), rnd(0.35, 0.75)]);
+    rip.add(L, (t, dt) => {
+      const q = t / L, u = Math.sqrt(q), R = r * (0.62 + 0.55 * u); rip.put(x, z, R, R, 0, 0, dt * 3.6 * (1 - q), dt * 2.4 * (1 - q), seed, q > 0.45 ? 0.6 * q : 0, seed);
+      for (const [dir, far, wide, long] of arms) { const o = r * (0.6 + 1.9 * u * far); rip.put(x + Math.cos(dir) * o, z + Math.sin(dir) * o, r * long * (0.6 + u), r * wide * (1 + u), 0, 0, dt * 2.3 * (1 - q), 0, -dir, 0, seed + dir); }
+    });
     if (k > 0.5) { waves.push({ x, z, t: 0, k }); if (waves.length > 14) waves.shift(); }
   }
   const W = {
@@ -140,7 +165,11 @@ export function createSplash({ S, st, scene, camera, world }) {
       for (let i = doing.length - 1; i >= 0; i--) { const e = doing[i]; e.t += dt; if (e.t < 0) continue; if (dt > 0) e.run(Math.min(e.t, e.end), dt); if (e.t >= e.end) { doing[i] = doing[doing.length - 1]; doing.pop(); } }
       spray.update(dt); rip.tick(dt); rip.damp();
     },
-    draw(seen) { rip.draw(seen); }
+    draw(seen) {
+      rip.draw(seen); if (!shine || !seen || !(MIRROR.value > 0)) return; const w = Math.ceil(last.width / 4), h = Math.ceil(last.height / 4);
+      if (glare.width !== w || glare.height !== h) { glare.setSize(w, h); px.value.set(1 / last.width, 1 / last.height); }
+      st.renderer.setRenderTarget(glare); shine.render(st.renderer); st.renderer.setRenderTarget(null);
+    }
   };
   return W;
 }

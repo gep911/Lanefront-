@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build 0aaf97f, 2026-12-27. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build 8e5777d, 2026-12-27. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -197,6 +197,9 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .bbtn .c{font:10.5px var(--f-mono);color:var(--amber)}
 .bbtn .nm{width:100%;height:24px;display:flex;align-items:center;justify-content:center;overflow:hidden;overflow-wrap:anywhere} /* two lines; ui.js fitNames shrinks a longer name */
 .bslot{border:1px dashed rgba(150,160,140,.18);clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px)} /* a line that ended or joined another: its slot stays */
+/* the rest of a tab's row, under the cards: what comes in a later Age, and a plate over what it never uses (ui.js soonDraw; its look: ui/bar.css) */
+#bsoon{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(var(--cols,8),var(--slot,68px));grid-template-rows:repeat(var(--rows,1),var(--row,70px));gap:8px;padding:5px;justify-content:start;overflow:hidden;pointer-events:none}
+#bsoon svg{width:24px;height:24px}
 #buildbar.tight .bbtn{font-size:10.5px;padding:3px 2px 2px}#buildbar.tight .bbtn svg{width:20px;height:20px}#buildbar.tight .bbtn .nm{height:22px}#buildbar.tight .bbtn .c{font-size:10px}
 .bbtn.act{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber) inset,0 0 10px rgba(224,176,82,.3);color:var(--amber)}
 .bbtn.poor .c{color:#e36a6a}
@@ -212,7 +215,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 #btip .tt-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 10px;background:linear-gradient(180deg,#1d2620,#121813);border-bottom:1px solid #3a463c;font:12px var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--term)}
 #btip .tt-head span::before{content:"+++ ";color:var(--brass)}
 #btip .tt-head .c{font:16px var(--f-mono);letter-spacing:.04em;color:var(--amber)}
-#btip .tt-head .c.poor{color:#e36a6a}
+
 #btip .tt-cols{display:flex;gap:12px;padding:8px 10px 8px;min-height:0;overflow:hidden}
 #btip .tt-main{width:290px;flex:none;display:flex;flex-direction:column;gap:6px}
 #btip .tt-main .tt-sec{margin-top:2px;font-size:14px;line-height:1.3}
@@ -589,17 +592,19 @@ ul.help li::marker{color:var(--brass)}
 }
 @media (prefers-reduced-motion:reduce){#banner,.alert{transition:none}}
 </style>
+<!-- the interface's look: the theme (read its head first), then one file for each part of the interface -->
+<link rel="stylesheet" href="ui/theme.css"><link rel="stylesheet" href="ui/bar.css"><link rel="stylesheet" href="ui/menus.css"><link rel="stylesheet" href="ui/marks.css">
 </head>
 <body>
 <div id="stage">
   <canvas id="cv" width="1200" height="470"></canvas>
 </div>
 <div id="topbar">
-  <div class="trow"><div class="brand">Empires Front</div><div class="res" id="hudP"></div></div>
+  <div class="trow"><div class="brand"><i></i><span>Empires <em>Front</em></span></div><div class="res" id="hudP"></div></div>
   <div class="trow"><div class="foe" id="hudE"></div><div id="topbtns">
     <span id="netchip" hidden title="Online room"></span>
     <button id="pause" aria-label="Pause" title="Pause (Space). Online the others vote on it; only the player who asked can end it, and it ends by itself after 5 minutes">Pause</button>
-    <button data-sp="1" class="on">1x</button><button data-sp="2">2x</button><button data-sp="4">4x</button>
+    <button data-sp="1" class="on" title="Normal speed (1x)">1x</button><button data-sp="2" title="Double speed (2x)">2x</button><button data-sp="4" title="Four times as fast (4x)">4x</button>
     <span class="sep"></span>
     <button id="lines" title="Show what every unit is shooting at">Targets</button>
     <button id="guideB" title="New player guide: what to build next, Manpower/Energy, idle Material, when to advance an Age (I)">Guide</button>
@@ -635,8 +640,8 @@ ul.help li::marker{color:var(--brass)}
         <li>New units march out as soon as they are trained, straight from their building towards the enemy.</li>
         <li>Online, a pause needs the others: they get a message with 20 seconds to say yes or no, and half of the votes is enough (in a 1v1 your opponent has to agree). Only the player who asked can end the pause; after 5 minutes it ends by itself.</li>
         <li><b>Fighting for their home</b>: in the quarter of the field next to your base (up to the faint dashed line in your colour) and in the base itself, your units fight harder: Humanity +25% damage, Orcs +25% health, Elves +25% attack speed, Dwarves +50% armor (20% less damage taken). The enemy gets the same in its own quarter, so an army that is winning slows down once it pushes in. A warm ring under a unit shows it is fighting for its home.</li>
-        <li>The <b>Guide</b> at the top left tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; <b>Got it</b> hides a tip for a while. A small <b>!</b> stands over your HQ and your support buildings while they have something you can pay for now (an Age, perks, upgrades for a hero you have, doctrines, a religion, a war doctrine, a level): click it to open the building. The guide lists the same buildings. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
-        <li>The <b>minimap</b> at the bottom right shows the whole battlefield: your side's units and buildings as dots, the enemy only where your side sees it now (enemy buildings seen before stay as outlines). Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
+        <li>The <b>Guide</b> at the top left tells a new player what to do next: Material buildings first, then enough unit buildings to hold the lane, Manpower or Energy running short or going to waste, Material lying idle, when to advance an Age and which buildings still need upgrading to it. Its button does the first step for you; the tick hides a tip for a while, and the count at its foot (1/3) turns to the next one. A small <b>!</b> stands over your HQ and your support buildings while they have something you can pay for now (an Age, perks, upgrades for a hero you have, doctrines, a religion, a war doctrine, a level): click it to open the building. The guide lists the same buildings. The <b>Guide</b> button at the top (or <span class="kbd">I</span>) turns it off and on.</li>
+        <li>The <b>minimap</b> at the bottom right shows the whole battlefield as a painted map: both bases as walled towns with a castle for the HQ, your side's troops in blue and the enemy's in red where your side sees them now (enemy buildings seen before stay as dim outlines). Men who stand close together run into one shape, the strongest carry a standard, the bigger the more they are, aircraft are small wings, sparks burn where the sides fight, and the blue and red line between them is the front. Click or drag on it to move the camera. It rings the spot when your side scouts an enemy strike building or sights the enemy's champion or commander; click the caption to look there. <span class="kbd">N</span> hides it.</li>
         <li>Your HQ opens three windows: the <b>Unit shop</b> (<span class="kbd">H</span>: the Age's recruits and anti-air guns at once, a commander and a champion trained at the HQ first, one of each in the field), the <b>Perk market</b> (<span class="kbd">P</span>) and <b>Hero upgrades</b> (<span class="kbd">U</span>: stats, aura buffs and talents for your commander and champion, one more rank each Age).</li>
         <li>Perks are for sale at your HQ: open its panel and press <b>Perk market</b> (or <span class="kbd">P</span>). Its 30 perks sit in five tabs: army, unit types, commanders (a stronger champion or warlord, cheaper commanders), defenses and economy. Buy up to two in each Age; each lasts the whole match, a slot you leave unused stays yours in the later Ages, and prices rise with each Age. Destroy the enemy HQ to win (on the 2v2 island, both of them). The enemy base is hidden until you scout it: scouts, recon planes, spies and satellites reveal it, and a cheap watch post keeps your own half in view all the time. Artillery only fires at what your side can see.</li>
         <li>The <b>War council</b> (Support tab; later a Staff college, General staff, Joint command and Strategy conclave) gives your army a <b>war doctrine</b>: Infantry, Mobile, Artillery, Air, Logistics, Fortress, Command, Combined arms, and Naval on maps with a sea. Each changes how your units fight and has three branches (Logistics two); Ages 2 to 5 each open one tactic in every branch and you take one. Staying with one branch makes it stronger. The choices belong to the building: to change them, sell it and start over. If the enemy destroys it, they are lost. The codex lists them all.</li>
@@ -656,26 +661,51 @@ ul.help li::marker{color:var(--brass)}
 <!-- the end of a match (next/juice.js stages and styles it) -->
 <div id="over" class="overlay" style="flex-direction:column;align-items:center" hidden><div class="ov-head"><div class="ov-rays"></div><div class="eyebrow">Engagement over</div><div class="title" id="overT"></div></div><div class="slate" style="width:min(620px,100%);text-align:center;align-items:center"><p id="overP"></p><div class="ov-stats" id="overS"></div><div class="menuopts"><button id="overB" class="primary">New match</button><button id="overM">Main menu</button></div></div></div>
 <div id="online" class="overlay" hidden></div>
-<div id="screen" class="overlay" style="z-index:12;background:radial-gradient(ellipse at 50% 30%,rgba(18,26,21,.9),rgba(4,6,5,.98))">
-  <div class="slate" style="width:min(760px,100%)">
-    <div class="eyebrow">Auto battler prototype · five Ages, one lane</div>
-    <div class="title name">Empires Front</div>
-    <p>Build anywhere on your land around your HQ, then watch your army fight on its own. Advance from Medieval through the Gunpowder Age, World War and Modern to Techgothic, and destroy the enemy HQ.</p>
-    <div class="menuopts">
-      <button id="startB" class="primary">New match</button>
-      <label class="mono mute" style="display:flex;gap:6px;align-items:center" title="The 1v1 map: on the coast a sea runs along the lane, for fishing boats, warships and submarines">Map <select id="mapsel" aria-label="Map"><option value="coast" selected>Coast</option><option value="lane">Inland</option></select></label>
-      <button id="isleB" title="You and an AI ally against two AIs on the island map: two bases a side, one way across the sea in the middle">2v2 island</button>
-      <label class="mono mute" style="display:flex;gap:6px;align-items:center" title="Your race: Humanity does everything well, Orcs fight hand to hand and recover, Elves are fast and magical, Dwarves build, trade and shell">You <select id="race" aria-label="Your race"><option value="human">Humanity</option><option value="orc">Orcs</option><option value="elf">Elves</option><option value="dwarf">Dwarves</option><option value="random">Random</option></select></label>
-      <label class="mono mute" style="display:flex;gap:6px;align-items:center">AI <select id="airace" aria-label="AI race"><option value="human">Humanity</option><option value="orc">Orcs</option><option value="elf">Elves</option><option value="dwarf">Dwarves</option><option value="random" selected>Random</option></select> <select id="diff" aria-label="AI difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option><option value="expert" title="Spends all its Material where it adds the most: upgrades and doctrines for the units it fields">Expert</option></select></label>
-      <button id="resumeB" hidden>Resume</button>
-      <button id="onlineB" title="Play with friends on their own computers, or set up teams against AIs">Play online</button>
-      <button id="sandB">Counter sandbox</button>
-      <button id="testB" title="Test your army on the Coast map: the red side only defends, counters what you send with defenses (no artillery) and sea defenses, rebuilds at once, and its HQ cannot fall. A wall that cannot fall stands across the middle, on land and sea; drop it to attack the base. The panel sets the Age you test and can switch to the inland map">Test room</button>
-      <button data-gfx title="Graphics quality. Auto starts high and settles on what this computer runs smoothly; it remembers that for next time">Gfx: Auto</button>
-      <button data-shake title="Whether explosions and the hardest hits shake the camera a little. It is off as well while your computer asks for less motion">Shake: On</button>
-      <button data-panels title="Put every panel you have moved back where it was" hidden>Reset panels</button>
+<!-- The title screen and the match set-up. Looks: ui/menus.css; steps, picture cards and the moving picture: ui/title.js. The lists in .mm-lists are
+     what the game reads and remembers (#mapsel #race #airace #diff): the cards only set them. -->
+<div id="screen" class="overlay mm first" data-step="title" style="z-index:12">
+  <div class="mm-art" aria-hidden="true"><div class="mm-img"></div><canvas class="mm-live"></canvas><i class="mm-more"></i></div>
+  <div class="mm-shade" aria-hidden="true"></div>
+  <main class="mm-title">
+    <h1 class="mm-mark">Empires Front</h1>
+    <p class="mm-line">Build your base, lead your people through five Ages<br>and destroy the enemy HQ.</p>
+    <nav class="mm-nav" aria-label="Main menu">
+      <button id="resumeB" class="mm-b mm-gold" hidden><i class="sg" style="--n:7"></i><b>Resume</b><small>Back to your battle</small></button>
+      <button id="playB" class="mm-b mm-gold"><i class="sg" style="--n:0"></i><b><span class="n0">Play</span><span class="n1">New match</span></b><small>Choose race, battlefield and enemy</small></button>
+      <button class="mm-b" data-mm="isle"><i class="sg" style="--n:1"></i><b>Island 2v2</b><small>You and an ally against two enemies</small></button>
+      <button id="onlineB" class="mm-b" title="Play with friends on their own computers, or set up teams against AIs"><i class="sg" style="--n:2"></i><b>Play online</b><small>Friends, teams and AIs in one room</small></button>
+      <button id="testB" class="mm-b" title="Test your army on the Coast map: the red side only defends, counters what you send with defenses (no artillery) and sea defenses, rebuilds at once, and its HQ cannot fall. A wall that cannot fall stands across the middle, on land and sea; drop it to attack the base. The panel sets the Age you test and can switch to the inland map"><i class="sg" style="--n:3"></i><b>Test room</b><small>Your army against a wall that cannot fall</small></button>
+      <div class="mm-trio">
+        <button id="sandB" class="mm-b" title="Armies fight with no bases and no fog, so you can see each counter on its own"><i class="sg" style="--n:4"></i><b>Counter sandbox</b></button>
+        <button class="mm-b" data-mm="codex" title="How to play, terrain and the damage table"><i class="sg" style="--n:5"></i><b>Codex</b></button>
+        <button class="mm-b" data-mm="set" aria-expanded="false" aria-controls="mmSet"><i class="sg" style="--n:6"></i><b>Settings</b></button>
+      </div>
+    </nav>
+    <section class="mm-set" id="mmSet" aria-label="Settings" hidden>
+      <h3>Settings</h3>
+      <div class="row"><button data-gfx title="Graphics quality. Auto starts high and settles on what this computer runs smoothly; it remembers that for next time">Gfx: Auto</button>
+        <button data-shake title="Whether explosions and the hardest hits shake the camera a little. It is off as well while your computer asks for less motion">Shake: On</button>
+        <button data-panels title="Put every panel you have moved back where it was" hidden>Reset panels</button></div>
+      <small>Graphics on Auto start high and settle on what this computer runs smoothly.</small>
+    </section>
+  </main>
+  <main class="mm-setup" aria-label="Match set-up">
+    <header class="mm-head"><button class="mm-back" data-mm="back">Back</button><h2>Muster your army</h2></header>
+    <div class="mm-races" role="radiogroup" aria-label="Your race" data-list="race"></div>
+    <div class="mm-low">
+      <section class="mm-maps"><h3>Battlefield</h3><div role="radiogroup" aria-label="Map" data-list="mapsel"></div></section>
+      <section class="mm-enemy"><h3>Enemy</h3><div class="mm-foes" role="radiogroup" aria-label="Enemy race" data-list="airace"></div><h3>Difficulty</h3><div class="mm-diffs" role="radiogroup" aria-label="Difficulty" data-list="diff"></div></section>
+      <section class="mm-go"><div class="mm-duel" aria-hidden="true"></div><p class="mm-vs" aria-live="polite"></p>
+        <button id="startB" class="mm-start">To battle</button>
+        <button id="isleB" class="mm-start" title="You and an AI ally against two AIs on the island map: two bases a side, one way across the sea in the middle" hidden>To battle</button></section>
     </div>
-    <p id="gfxNote" class="mono" style="color:var(--amber)" hidden></p>
+  </main>
+  <p id="gfxNote" class="mm-note" hidden></p>
+  <div class="mm-lists" aria-hidden="true">
+    <select id="mapsel" tabindex="-1" aria-label="Map" title="The 1v1 map: on the coast a sea runs along the lane, for fishing boats, warships and submarines"><option value="coast" selected>Coast</option><option value="lane">Inland</option></select>
+    <select id="race" tabindex="-1" aria-label="Your race" title="Your race: Humanity does everything well, Orcs fight hand to hand and recover, Elves are fast and magical, Dwarves build, trade and shell"><option value="human">Humanity</option><option value="orc">Orcs</option><option value="elf">Elves</option><option value="dwarf">Dwarves</option><option value="random">Random</option></select>
+    <select id="airace" tabindex="-1" aria-label="AI race"><option value="human">Humanity</option><option value="orc">Orcs</option><option value="elf">Elves</option><option value="dwarf">Dwarves</option><option value="random" selected>Random</option></select>
+    <select id="diff" tabindex="-1" aria-label="AI difficulty"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option><option value="expert" title="Spends all its Material where it adds the most: upgrades and doctrines for the units it fields">Expert</option></select>
   </div>
 </div>
 <script>window.LF_PACKED = true;</script>
@@ -691,5 +721,6 @@ ul.help li::marker{color:var(--brass)}
 <script src="next/juice.js"></script>
 <script src="next/music.js"></script>
 <script src="net.js"></script>
+<script src="ui/title.js"></script>
 </body>
 </html>

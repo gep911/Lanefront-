@@ -12,7 +12,9 @@
 // What is broken is kept per map (STATE), so the packs' late arrival, a new graphics level or a restarted view (shim.js) do not
 // put it back; a player who joins a running battle has no such memory, and reads it off the sim's craters.
 import { Pool, STRIDE } from './rig.js';
+import * as THREE from 'three/webgpu';
 import { Kit, P, F as KF, rng } from './kit.js';
+import { chunk, pebble, turnBy, trianglesOf } from './stone.js';
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, rnd = (a, b) => a + Math.random() * (b - a);
 const STATE = new WeakMap(); // the sim's map -> Map(id -> strength left; 0 broken)
@@ -75,19 +77,21 @@ const DEBRIS = {
     for (let i = 0; i < 26; i++) { const a = k.r(0, 6.28), d = k.r(1, 7.5); k.box(k.r(1.4, 2.8), 0.14, 0.2, Math.cos(a) * d, k.r(0.05, 0.5), Math.sin(a) * d, i % 3 ? P.thatch : '#dcc37a', 0, { ry: k.r(0, 3.1), rz: k.r(-0.2, 0.2) }); }
   },
   blocks(k) { // (TEAM: the stone's colour comes with the instance, each land's own)
-    for (let i = 0; i < 11; i++) { const s = k.r(0.9, 2.3), a = k.r(0, 6.28), d = 5.2 * Math.sqrt(k.rand()); k.tbox(s * 1.2, s, s, s * 0.8, s * 0.75, Math.cos(a) * d, -0.2, Math.sin(a) * d, ['#ffffff', '#d8d8d8', '#bfbfbf'][i % 3], KF.TEAM, { ry: k.r(0, 3.1), rz: k.r(-0.4, 0.4), rx: k.r(-0.4, 0.4) }); }
-    for (let i = 0; i < 9; i++) { const a = k.r(0, 6.28), d = k.r(3, 7); k.box(k.r(0.4, 0.9), 0.5, k.r(0.4, 0.9), Math.cos(a) * d, -0.1, Math.sin(a) * d, '#c8c8c8', KF.TEAM, { ry: k.r(0, 3) }); }
+    for (let i = 0; i < 7; i++) { const a = k.r(0, 6.28), d = 5 * Math.sqrt(k.rand()); stone(k, Math.cos(a) * d, 0.15, Math.sin(a) * d, i < 2 ? k.r(2.6, 3.6) : k.r(1.1, 2.2), ['#ffffff', '#d8d8d8', '#bfbfbf'][i % 3]); }
+    for (let i = 0; i < 22; i++) { const a = k.r(0, 6.28), d = 1.5 + 6.5 * k.rand(); stone(k, Math.cos(a) * d, 0, Math.sin(a) * d, 0.35 + k.rand() ** 2 * 1.1, ['#c8c8c8', '#a8a8a8', '#e6e6e6'][i % 3], true); }
   },
   twigs(k) {
     for (let i = 0; i < 8; i++) k.ball(k.r(0.7, 1.7), k.r(-5, 5), 0.25, k.r(-4, 4), [P.leafD, '#4b5f2c', '#5f5a30'][i % 3], 0, 0, { ry: k.r(0, 3) }, 0.4);
     for (let i = 0; i < 12; i++) { const x = k.r(-5, 5), z = k.r(-4, 4), a = k.r(0, 6.28), l = k.r(1.5, 3.4); k.beam([x, 0.1, z], [x + Math.cos(a) * l, k.r(0.3, 1.7), z + Math.sin(a) * l], 0.28, i % 2 ? P.bark : P.barkL); }
   },
-  heap(k) { // a fallen wall: a low mound of rubble with blocks of it on top and rolled off round it
-    k.ball(4.6, 0, -0.3, 0, '#9c9c9c', 1, KF.TEAM, null, 0.3);
-    for (let i = 0; i < 17; i++) { const a = k.r(0, 6.28), q = Math.sqrt(k.rand()), d = 6.4 * q, s = k.r(1.1, 3) * (1.15 - 0.45 * q); k.tbox(s * 1.35, s, s * 1.15, s * 0.85, s * 0.8, Math.cos(a) * d, Math.max(-0.3, 1.1 * (1 - q)), Math.sin(a) * d, ['#ffffff', '#dadada', '#b9b9b9', '#eeeeee'][i % 4], KF.TEAM, { ry: k.r(0, 3.1), rz: k.r(-0.5, 0.5), rx: k.r(-0.5, 0.5) }); }
-    for (let i = 0; i < 12; i++) { const a = k.r(0, 6.28), d = k.r(5, 9); k.box(k.r(0.5, 1.1), 0.6, k.r(0.5, 1.1), Math.cos(a) * d, -0.15, Math.sin(a) * d, '#cccccc', KF.TEAM, { ry: k.r(0, 3) }); }
+  heap(k) { // a fallen wall: a low mound of mortar and dust, a few great pieces sunk in it, stones of every size on it and rolled off round it
+    k.ball(4.4, 0.4, -0.5, 0, '#8e8a84', 1, KF.TEAM, { ry: k.r(0, 3) }, 0.32); k.ball(3, -2.4, -0.4, 1.4, '#9c9892', 1, KF.TEAM, null, 0.26);
+    for (let i = 0; i < 10; i++) { const a = k.r(0, 6.28), q = Math.sqrt(k.rand()), d = 6 * q; stone(k, Math.cos(a) * d, Math.max(-0.1, 1.2 * (1 - q)), Math.sin(a) * d, i < 3 ? k.r(3, 4.6) : k.r(1.3, 2.6), ['#ffffff', '#dadada', '#b9b9b9', '#eeeeee'][i % 4]); }
+    for (let i = 0; i < 30; i++) { const a = k.r(0, 6.28), q = k.rand(), d = 1.5 + 8 * q; stone(k, Math.cos(a) * d, Math.max(0, 0.9 * (1 - q * 1.6)), Math.sin(a) * d, 0.35 + k.rand() ** 2 * 1.3, ['#cccccc', '#a9a9a9', '#e2e2e2'][i % 3], true); }
   }
 };
+// a broken stone, s across, turned anyhow and a third sunk; small: of few faces
+function stone(k, x, y, z, s, c, small) { const g = new THREE.BufferGeometry(), B = small ? pebble(k.rand, k.rand() < 0.5 ? 4 : 5) : chunk(k.rand, 4, 0.9); g.setAttribute('position', new THREE.BufferAttribute(trianglesOf([B.scale(s * 1.2).turn(turnBy(k.r(0, 6.28), k.r(0, 0.7), k.r(0, 6.28))).move(x, y + s * 0.12, z)]), 3)); k.add(g, c, KF.TEAM); }
 function chips(k, n, cols) { for (let i = 0; i < n; i++) { const a = k.r(0, 6.28), d = k.r(3.5, 7.5); k.box(k.r(0.6, 1.6), 0.25, k.r(0.25, 0.5), Math.cos(a) * d, 0.02, Math.sin(a) * d, cols[i % cols.length], 0, { ry: k.r(0, 3.1), rz: k.r(-0.2, 0.2) }); } }
 const NV = 3; // variants of each
 
@@ -162,7 +166,7 @@ export function createWreckables(w) {
     const fx = w.fx(); if (!fx || !vis || !w.seen(it.x, it.y)) return;
     // the bits it throws up, and its dust
     const h = hS(it.x, it.y), n = Math.max(it.hw, it.hd), big_ = K.steps ? 2.2 : 1;
-    fx.chunks(X(it.x), h + Math.min(it.h * 0.5, 14), Z(it.y), K.steps ? 9 : 5, 15 + 7 * big_, K.cols, { size: (K.steps ? 1.7 : 0.8), life: 1.4 });
+    fx.chunks(X(it.x), h + Math.min(it.h * 0.5, 14), Z(it.y), K.steps ? 9 : 5, 15 + 7 * big_, K.cols, { size: (K.steps ? 1.7 : K.cols === LEAF ? 0.46 : 0.8), thin: K.cols === LEAF ? 0.3 : 1, life: K.cols === LEAF ? 0.8 : 1.4 }); // (a bush throws small torn leaves: blocks of green hung in the air like chips)
     for (let i = 0; i < (K.steps ? 12 : 3); i++) fx.dust(X(it.x) + rnd(-n, n), h + rnd(1, Math.max(3, it.h * 0.4)), Z(it.y) + rnd(-n, n), 3 + n * 0.45, 0.5);
   }
   // ---------------------------------------------------------------- what is left of them

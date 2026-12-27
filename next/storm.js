@@ -13,6 +13,7 @@ import { attribute, cameraProjectionMatrix, cameraViewMatrix, exp, float, max, n
 import { AIR, WIND } from './air.js';
 import { SUN } from './sky.js';
 import { createWindLines, past, rocksOf } from './wind.js';
+import { createMotes } from './motes.js';
 import { Pool } from './rig.js';
 import { Kit, F, col } from './kit.js';
 
@@ -20,7 +21,13 @@ const rnd = (a, b) => a + Math.random() * (b - a), clamp = (v, a, b) => v < a ? 
 const GUST = 430, CALM_WIND = 0.26;          // how fast a gust travels (world px a second, more or less), the wind between gusts
 const FLASH = [[0, 1, 0.075], [0.19, 0.7, 0.13]]; // a stroke's light: two pulses (when, how bright, how fast it dies); two in any second at most
 // what the wind carries, by the land it blows over
-const LEAF = { human: ['#7d7a35', '#8a6a2c', '#5f6b2f'], elf: ['#b08a35', '#9a7a3a', '#6d7f3d'], orc: ['#5a4630', '#6d5136', '#3f362c'], dwarf: ['#dfe7ee', '#cfd9e2', '#eef3f7'] };
+const LEAF = { human: ['#7d7a35', '#8a6a2c', '#5f6b2f'], elf: ['#b08a35', '#9a7a3a', '#6d7f3d'], orc: ['#5a4630', '#6d5136', '#3f362c'], dwarf: ['#6d543c', '#574536', '#7d674c'] };
+// a leaf that the wind carries: its rib bent, its halves folded up along it, pointed at both ends, with an upper and an under side
+const leafShape = () => {
+  const at = [-0.85, -0.42, 0.1, 0.55, 0.95], wide = [0, 0.4, 0.44, 0.24, 0], T = [], p = (i, e) => [at[i], 0.42 * at[i] * at[i] - 0.12 + Math.abs(e) * wide[i] * 0.6, e * wide[i]], tri = (a, b, c) => T.push(...a, ...b, ...c, ...a, ...c, ...b);
+  for (let i = 0; i < 4; i++) for (const e of [-1, 1]) { if (i < 3) tri(p(i, 0), p(i + 1, 0), p(i + 1, e)); if (i) tri(p(i, 0), p(i + 1, e), p(i, e)); }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(T, 3));
+};
 
 // ---------------------------------------------------------------- the stroke: one ribbon per branch, always turned to the camera
 const MAXP = 420;
@@ -74,7 +81,7 @@ function createStroke(scene) {
 // c: { S, scene, camera, fx, world, mat (rig material), sound() -> storm-sfx.js or null, level() }
 export function createStorm(st, c) {
   const { S, scene, camera, fx, world } = c, stroke = createStroke(scene);
-  const lk = new Kit(3); lk.box(2.3, 0.14, 1.4, 0, -0.07, 0, '#ffffff', F.TEAM); const leafPool = new Pool(scene, lk.geometry(), c.mat, { cap: 96, shadow: false });
+  const lk = new Kit(3); lk.add(leafShape(), '#ffffff', F.TEAM); const leafPool = new Pool(scene, lk.geometry(), c.mat, { cap: 96, shadow: false });
   const leaves = [];
   let gustIn = rnd(2, 6), boltIn = rnd(6, 12), flash = null, thunder = [], wash = 0;
   const gusts = AIR.gusts.map(g => ({ on: false, at: g.at.value, is: g.is.value })), blowing = () => gusts.filter(g => g.on);
@@ -84,6 +91,10 @@ export function createStorm(st, c) {
   const snowAt = (x, z) => { const u = x + S.W / 2, yard = S.FRONT_X || S.BUILD_X || S.BASE_W; return u > yard && u < S.W - yard && landOf(x, z) === 'dwarf' ? 1 : 0; }; // (a base's yard is swept)
   let rocks = [], rocksFor = null; const rocksNow = () => { if (rocksFor !== world.map) { rocksFor = world.map; rocks = rocksOf(world.map, -S.W / 2, -S.MID); } return rocks; }; // (the wind goes round them)
   const lines = createWindLines(scene, gy, snowAt, rocksNow), due = [], near = []; let lineIn = rnd(0.5, 2); // the lines' waiting list; where the last ones went
+  // what floats in the air near the camera (motes.js); a blast and what burns send up ash and embers
+  const woodAt = (x, z) => { let k = 0; for (const w of (world.map && world.map.woods) || []) k = Math.max(k, clamp(1.5 - Math.hypot(w.x - S.W / 2 - x, w.y - S.MID - z) / ((w.r || 40) + 60), 0, 1)); return k; };
+  const motes = createMotes(scene, camera, { land: landOf, wood: woodAt });
+  for (const [k, f] of [['onBlast', motes.blast], ['onFire', motes.fire]]) { const was = fx[k]; fx[k] = (...a) => { if (was) was(...a); f(...a); }; }
   const _v = new THREE.Vector3(), onScreen = (x, y, z) => { _v.set(x, y, z).project(camera); return _v.z < 1 ? _v : null; };
 
   function still() { for (const g of gusts) { g.on = false; g.is.x = 0; g.at.x = -1e6; } AIR.blows.value = 0; }
@@ -94,7 +105,7 @@ export function createStorm(st, c) {
     const d = Math.min(cam.dist, 2200), long = d * rnd(0.28, 0.6), c0 = Math.cos(a), s0 = Math.sin(a), life = rnd(1.8, 3.2);
     if (clear(x, z, c0, s0) < d * 0.085 || past(rocksNow(), x, z, c0, s0).q < 1.12) return false;
     near.push({ x, z, t: life * 0.8 });
-    lines.add(x, z, a, long, life, { k, high: rnd(9, 20) * clamp(d / 520, 0.7, 2.4), curl: Math.random() < 0.16 }); return true;
+    lines.add(x, z, a, long, life, { k, high: rnd(9, 20) * clamp(d / 520, 0.7, 2.4) }); return true;
   }
   // one anywhere in the view, where there is the most room for it
   function breeze(cam) {
@@ -196,12 +207,12 @@ export function createStorm(st, c) {
         stroke.k = flash.bolt ? clamp(k * 1.7 - 0.13, 0, 1) : 0;
         if (t > (o.calm ? 1.6 : 1.8)) { flash = null; k = 0; stroke.k = 0; }
       }
-      light(k, o.calm);
+      light(k, o.calm); motes.step(dt, cam, st.L.fx, st.sky, o.calm || o.backdrop);
       const snd = c.sound(); for (let i = thunder.length - 1; i >= 0; i--) { const q = thunder[i]; q.in -= dt; if (q.in <= 0) { thunder.splice(i, 1); if (snd && !o.backdrop) snd.thunder(q.k, q.near, clamp((q.x - cam.tx - S.W / 2) / cam.dist, -0.8, 0.8)); } }
       wash += (CALM_WIND + here * 0.75 - wash) * Math.min(1, dt * 2.5); if (snd) snd.wind(o.backdrop ? 0 : wash);
     },
-    reset() { leaves.length = 0; thunder.length = 0; flash = null; stroke.k = 0; still(); lines.clear(); due.length = near.length = 0; gustIn = rnd(2, 6); lineIn = rnd(0.5, 2); boltIn = rnd(6, 12); },
+    reset() { leaves.length = 0; thunder.length = 0; flash = null; stroke.k = 0; still(); lines.clear(); motes.clear(); due.length = near.length = 0; gustIn = rnd(2, 6); lineIn = rnd(0.5, 2); boltIn = rnd(6, 12); },
     // tests: start one now (cam: view.js's camera)
-    gust, strike, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, lines: near.length, strands: lines.live, sun: +SUN.col.value.length().toFixed(3), hour: +st.sky.hour.toFixed(2), storm: +st.sky.storm.toFixed(2), wind: fx.wind.slice() }; }
+    gust, strike, motes, get sound() { return c.sound() && { ...c.sound().state, ...c.sound().played }; }, get state() { return { gusts: blowing().map(g => ({ x: g.at.x | 0, z: g.at.y | 0, k: +g.is.x.toFixed(2), wide: g.is.y | 0, long: g.is.z | 0, life: +g.life.toFixed(1) })), next: +gustIn.toFixed(2), blow: +wash.toFixed(2), flash: flash ? +AIR.bolt.value.z.toFixed(3) : 0, bolt: !!(flash && flash.bolt), at: [AIR.bolt.value.x | 0, AIR.bolt.value.y | 0], leaves: leaves.length, lines: near.length, strands: lines.live, sun: +SUN.col.value.length().toFixed(3), hour: +st.sky.hour.toFixed(2), storm: +st.sky.storm.toFixed(2), wind: fx.wind.slice() }; }
   };
 }

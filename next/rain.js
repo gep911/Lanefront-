@@ -21,7 +21,7 @@ const all = v => uniform(v).setGroup(renderGroup), wrap = v => v - Math.floor(v)
 const BOX = { eye: all(new THREE.Vector3()), x: all(new THREE.Vector3()), y: all(new THREE.Vector3()), z: all(new THREE.Vector3()), dist: all(500) };
 const SNOWY = all(new THREE.Vector4()); // the map's quarters: 1 where the land lies under snow (left and right of the far half, then of the near half)
 const snowAt = (xz, h) => { const right = step(0, xz.x.add(h.sub(0.5).mul(150))), near = step(0, xz.y); return mix(mix(SNOWY.x, SNOWY.y, right), mix(SNOWY.z, SNOWY.w, right), near); }; // (at the border a few of each)
-const RAIN = { long: 0.021, speed: 0.75, slant: 0.17 }, SNOW = { speed: 0.085, slant: 1.5 }; // (in shares of the camera's distance: they look the same from any height)
+const RAIN = { long: 0.02, speed: 0.75, slant: 0.38 }, SNOW = { speed: 0.085, slant: 1.5 }; // (in shares of the camera's distance: they look the same from any height)
 
 export function createRain(scene, camera, most = 9000) {
   const geometry = () => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); g.instanceCount = 0; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); return g; };
@@ -37,7 +37,7 @@ export function createRain(scene, camera, most = 9000) {
     const a = seen.mul(vec4(P, 1)).toVar(), b = seen.mul(vec4(P.sub(way.mul(BOX.dist.mul(RAIN.long).mul(h(3).mul(0.7).add(0.65)))), 1)).toVar(), half = V.size.xy.mul(0.5);
     const along = a.xy.div(a.w).sub(b.xy.div(b.w)).mul(half).toVar(), l = max(length(along), 1e-3), side = vec2(along.y.negate(), along.x).div(l), near = u.z.oneMinus();
     const w = thick(mix(0.75, 2.1, near.mul(near))), c = mix(a, b, positionGeometry.y);
-    rk.assign(mix(0.25, 0.1, near).mul(smoothstep(0, 0.1, u.z)).mul(h(4).mul(0.6).add(0.4)).mul(clamp(l.div(thick(5)), 0.25, 1)).mul(snowAt(P.xz, h(3)).oneMinus()));
+    rk.assign(mix(0.25, 0.1, near).mul(smoothstep(0, 0.1, u.z)).mul(h(4).mul(h(4)).mul(0.85).add(0.2)).mul(clamp(l.div(thick(5)), 0.25, 1)).mul(snowAt(P.xz, h(3)).oneMinus()));
     rc.assign(lit(P));
     return vec4(c.xy.add(side.mul(positionGeometry.x).mul(w).div(half).mul(c.w)), c.zw);
   })();

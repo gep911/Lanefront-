@@ -1,7 +1,9 @@
 // Lanefront "next" renderer: the wind you can see: fine, pale lines that swoop along with it, as an artist draws wind (GEP
-// 2026-12-23, with two pictures: "thinner and more spread out"). A line runs a gently bending course over the ground, now and
-// then with a curl in it; only a stretch of it shows at a time, tapering to nothing at both ends, and one to three hairlines part
-// from it and come back. storm.js says where the wind blows; this file only draws.
+// 2026-12-23, with two pictures: "thinner and more spread out"). A line runs a gently bending course over the ground and never closes a
+// loop (a curl stood in the picture like a piece of wire); only a stretch of it shows at a time, tapering to nothing at both ends, and
+// one to three hairlines part from it and come back. storm.js says where the wind blows; this file only draws.
+// In fair weather they are a hint: half as many, half as bright, soft, running out to nothing at both ends
+// (`rage`: 0 calm .. 1 a storm overhead, when they are what they were).
 // A course is worked out once, when its line is born, and written to its own place in the buffers; the shader does the moving,
 // so a line costs nothing on the processor while it flies. Mountains part the wind (`rocksOf`, `past`): a line bends round one, as
 // a stream round a stone; it glides over anything lower.
@@ -10,10 +12,12 @@ import { Fn, attribute, cameraProjectionMatrix, cameraViewMatrix, clamp, exp, ma
 import { AIR, mistPlain } from './air.js';
 import { frontAt } from './front.js';
 import { sightAt } from './rig.js';
+import { SUN } from './sky.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const LINES = 160, SEG = 56, ROW = (SEG + 1) * 2;  // strands at a time, pieces in each, vertices in each
 const SHOWS = 0.62;                               // how much of a course its line covers, head to tail
+const wild = () => Math.min(1, Math.max(0, (SUN.storm.value - 0.25) / 0.35)); // how much of a storm it is
 const PALE = vec3(0.74, 0.82, 0.9), DARK = vec3(0.1, 0.13, 0.19); // over dark ground, and round the line over snow
 
 // ---------------------------------------------------------------- mountains in the wind's way (GEP 2026-12-23: "make sure the wind goes around mountains")
@@ -74,12 +78,12 @@ export function createWindLines(scene, ground, snow, rocks) {
   g.setAttribute('position', pos); g.setAttribute('wDir', dir); g.setAttribute('wRun', run); g.setAttribute('wLook', look); g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
   for (let i = 0; i < LINES * ROW; i++) run.setY(i, -1e6); // (none alive yet)
-  const now = uniform(0), D = attribute('wDir', 'vec4'), R = attribute('wRun', 'vec4'), K = attribute('wLook', 'vec4');
+  const now = uniform(0), rage = uniform(0), D = attribute('wDir', 'vec4'), R = attribute('wRun', 'vec4'), K = attribute('wLook', 'vec4');
   // how much of the line shows here now, 0 .. 1: it runs in from the start of its course and out at the end
   const shows = Fn(() => {
     const t = now.sub(R.y).div(R.z), back = t.mul(1 + SHOWS).sub(R.x).div(SHOWS); // (0 at its head, 1 at its tail)
     const live = smoothstep(0, 0.4, back).mul(smoothstep(0.35, 1, back).oneMinus()), u = clamp(R.x.sub(K.z).div(K.w.sub(K.z)), 0, 1);
-    return live.mul(pow(max(sin(u.mul(Math.PI)), 0.0001), 0.55));
+    return live.mul(pow(max(sin(u.mul(Math.PI)), 0.0001), mix(1.5, 0.55, rage)));
   })();
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }); m.fog = false; m.forceSinglePass = true; // (it thins out in the mist by itself)
   const across = varying(D.w, 'vWindEdge'), at = attribute('position', 'vec3'),
@@ -88,11 +92,11 @@ export function createWindLines(scene, ground, snow, rocks) {
   m.vertexNode = Fn(() => {
     const p = cameraViewMatrix.mul(vec4(attribute('position', 'vec3'), 1)), t = cameraViewMatrix.mul(vec4(D.xyz, 0)).xy, n = normalize(vec2(t.y.negate(), t.x).add(vec2(1e-5, 0)));
     // its width is a share of the picture's height, whatever the zoom: a fine line close up, still a line from far off
-    const w = K.x.mul(p.z.negate()).div(cameraProjectionMatrix.element(1).element(1)).mul(shows.mul(0.75).add(0.25));
+    const w = K.x.mul(p.z.negate()).div(cameraProjectionMatrix.element(1).element(1)).mul(mix(shows.mul(0.92).add(0.06), shows.mul(0.75).add(0.25), rage));
     return cameraProjectionMatrix.mul(vec4(p.xy.add(n.mul(D.w).mul(w)), p.z, 1));
   })();
-  const a2 = across.mul(across), core = exp(a2.mul(-9)), soft = exp(a2.mul(-3.2)).sub(0.04).max(0); // a fine bright line in a faint soft one; over snow the soft one is a shadow, so the line still shows
-  const halo = soft.mul(mix(0.22, 0.6, white));
+  const a2 = across.mul(across), core = exp(a2.mul(mix(-4.5, -9, rage))).mul(mix(0.62, 1, rage)).mul(across.abs().oneMinus().mul(3).clamp(0, 1)), soft = exp(a2.mul(-3.2)).sub(0.04).max(0); // a fine bright line in a faint soft one; over snow the soft one is a shadow, so the line still shows
+  const halo = soft.mul(mix(0.22, 0.6, white)).mul(mix(0.6, 1, rage));
   m.colorNode = vec4(mix(mix(PALE, DARK, white), PALE, core.mul(mix(1, 0.75, white))).mul(AIR.lit), max(core, halo).mul(k));
   const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 7; mesh.visible = false; scene.add(mesh);
   const ends = new Float64Array(LINES).fill(-1); // when each strand's time is up
@@ -115,22 +119,22 @@ export function createWindLines(scene, ground, snow, rocks) {
 
   return {
     mesh, clear,
-    // a line with its middle at (x, z), heading a (radians), its course long world px, for life seconds; o: { k strength, high over the ground, curl }
+    // a line with its middle at (x, z), heading a (radians), its course long world px, for life seconds; o: { k strength, high over the ground }
     add(x, z, a, long, life, o = {}) {
+      const w = wild(); if (Math.random() > 0.62 + 0.38 * w) return; // (its place stays empty)
       const R = rocks(), bend = rnd(0.22, 0.5) * (Math.random() < 0.5 ? -1 : 1), waves = rnd(0.75, 1.2), at = rnd(0, 0.35), high = o.high || 14, rise = rnd(0.3, 1.3);
-      const curl = o.curl && past(R, x, z, 1, 0).q > 2 ? rnd(0.03, 0.05) : 0, c0 = rnd(0.36, 0.56), c1 = c0 + curl * 6.283, turn = Math.random() < 0.5 ? -1 : 1, part = c1 - c0, pre = Math.round(SEG / 2 * c0 / (1 - part)), IN = SEG / 2; // (half of its pieces go into the curl, so that it's round)
-      for (let i = 0; i <= SEG; i++) U[i] = !curl ? i / SEG : i <= pre ? c0 * i / pre : i <= pre + IN ? c0 + part * (i - pre) / IN : c1 + (1 - c1) * (i - pre - IN) / (SEG - pre - IN);
+      for (let i = 0; i <= SEG; i++) U[i] = i / SEG;
       // the way it takes from its middle, forward and back: gently bending, round the mountains
       const mid = SEG / 2; let near = false;
       for (const d of [1, -1]) for (let i = mid, px = x, pz = z; i >= 0 && i <= SEG; i += d) {
-        const u = U[i], h = a + bend * Math.sin((u * waves + at) * 6.283) + (curl ? turn * 6.283 * Math.min(1, Math.max(0, (u - c0) / part)) : 0);
+        const u = U[i], h = a + bend * Math.sin((u * waves + at) * 6.283);
         if (i !== mid) { const step = (u - U[i - d]) * long; px += Math.cos(H[i - d]) * step; pz += Math.sin(H[i - d]) * step; }
         const v = past(R, px, pz, Math.cos(h) * d, Math.sin(h) * d); X[i] = px; Z[i] = pz; H[i] = Math.atan2(v.s * d, v.c * d); if (v.q < 1.7) near = true; // (backwards it is still pushed out, not in)
-        Q[i] = (curl ? 1 - 0.8 * Math.min(1, 1.7 * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - c0 + 0.12) / (part + 0.24))))) : 1) * Math.min(1, Math.max(0.15, (v.q - 1) * 1.4)); // (its hairlines close up round a curl and past a mountain)
+        Q[i] = Math.min(1, Math.max(0.15, (v.q - 1) * 1.4)); // (its hairlines close up past a mountain)
       }
       if (near) { // no sharp turn where it meets one: smoothed, and the odd line that still has one is left out
         for (let n = 0; n < 5; n++) for (let i = 1, wx = X[0], wz = Z[0]; i < SEG; i++) { const ax = X[i], az = Z[i]; X[i] = (wx + ax * 2 + X[i + 1]) / 4; Z[i] = (wz + az * 2 + Z[i + 1]) / 4; wx = ax; wz = az; }
-        for (let i = 1; i < SEG; i++) { const ax = X[i] - X[i - 1], az = Z[i] - Z[i - 1], bx = X[i + 1] - X[i], bz = Z[i + 1] - Z[i]; if (ax * bx + az * bz < 0.8 * Math.hypot(ax, az) * Math.hypot(bx, bz) && !curl) return; }
+        for (let i = 1; i < SEG; i++) { const ax = X[i] - X[i - 1], az = Z[i] - Z[i - 1], bx = X[i + 1] - X[i], bz = Z[i + 1] - Z[i]; if (ax * bx + az * bz < 0.8 * Math.hypot(ax, az) * Math.hypot(bx, bz)) return; }
         for (let i = 0; i <= SEG; i++) { const p = Math.max(0, i - 1), n = Math.min(SEG, i + 1); H[i] = Math.atan2(Z[n] - Z[p], X[n] - X[p]); }
       }
       let y = ground(X[0], Z[0]);
@@ -138,11 +142,11 @@ export function createWindLines(scene, ground, snow, rocks) {
         const g = ground(X[i], Z[i]); if (i) y += (g - y) * Math.min(1, (U[i] - U[i - 1]) * 12.3);
         Y[i] = Math.max(y, g - high * 0.6) + high * (1 + rise * Math.sin(Math.PI * U[i])); W[i] = snow(X[i], Z[i]); // (glides over bumps)
       }
-      const k = o.k || 1, n = 1 + (Math.random() * 3 | 0); let side = Math.random() < 0.5 ? -1 : 1;
+      const k = (o.k || 1) * (0.56 + 0.44 * w), n = w > 0.5 || Math.random() < 0.3 ? 1 + (Math.random() * 3 | 0) : Math.random() * 2 | 0; let side = Math.random() < 0.5 ? -1 : 1;
       strand(life, 0.78 * k, 0.0075, 0, 0, 1, 0);
       for (let i = 0; i < n; i++, side = -side) { const u0 = rnd(0, 0.2); strand(life * rnd(0.95, 1.1), rnd(0.44, 0.64) * k, 0.0045, side * long * (0.02 + 0.018 * i + rnd(0, 0.016)), u0, rnd(0.75, 1), rnd(0.03, 0.2)); }
     },
-    step(dt) { clock += dt; if (clock > 1800 && clock > last) clear(); now.value = clock; mesh.visible = clock < last; }, // (starts over now and then: the shader's numbers are short)
+    step(dt) { clock += dt; if (clock > 1800 && clock > last) clear(); now.value = clock; rage.value = wild(); mesh.visible = clock < last; }, // (starts over now and then: the shader's numbers are short)
     get live() { let n = 0; for (const e of ends) if (e > clock) n++; return n; }
   };
 }

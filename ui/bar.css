@@ -1,0 +1,151 @@
+/* The build bar, its cards and the tooltip (#buildbar #btip #bhint), and the portraits every panel can show.
+   Loaded after the page's own <style> (layout) and ui/theme.css (the shared look): the theme's colours and metal are used where it
+   brings them, with the same values here for a page without it. The metal is baked by tools/ui-art/cards.py (two device pixels to
+   one), the portraits by tools/ui-art/portraits.js; ui.js portrait() puts them in.
+
+   A card (68 x 70, ui.js renderBuildBar), from the back: .portrait the picture, .fr the frame with the price plate, .em the emblem
+   on its enamel (rng shoots, mel hand to hand, aid helps, cast spells, pay earns, far strikes, none: stands), .k the slot's key,
+   .c the price, .bn the count's seal. States on the button: .act picked, .poor cannot pay, :disabled shut, .full one of each, built. */
+#buildbar,#btip,#bhint,.ucard{--c-paper:var(--paper,#ece4cf);--c-soft:var(--soft,#a9b0bd);--c-faint:var(--faint,#8791a1);--c-gold:var(--gold,#d8ad5f);--c-hi:var(--gold-hi,#ffe7b0);--c-bad:var(--bad,#ff6b57);--c-good:var(--good,#83dd7f);--c-warn:var(--warn,#ffc24a);
+  --c-ui:var(--f-ui,"Barlow Condensed","Arial Narrow",system-ui,sans-serif);--c-title:var(--f-head,"Cinzel",Georgia,serif);--c-small:var(--art-icons-s,url(../assets/ui/bar-small.webp))}
+
+/* ---------- a portrait: the picture fills its box; until its sheet is there, the icon stands in ---------- */
+.portrait{position:relative;display:grid;place-items:center;flex:none;background:radial-gradient(circle at 50% 38%,#3c4b62 0,#1c2532 48%,#090c12 100%)}
+.portrait > svg{width:62%;height:62%;filter:drop-shadow(0 2px 2px rgba(0,0,0,.7))}
+.portrait.on > *{display:none}
+
+/* ---------- the bar ---------- */
+#buildbar{padding:0;background:none;border:1px solid transparent;border-image:var(--art-slim,url(../assets/ui/slim.webp)) 32 fill/16px/5px stretch;box-shadow:0 0 26px 5px rgba(0,2,8,.36)}
+#buildbar::before,#buildbar::after,#btip::before{content:none}
+#buildbar .tabs{position:relative;z-index:1;gap:3px 15px;padding:2px 6px 0;border:0;margin-bottom:-1px}
+.tgrp + .tgrp::before{left:-9px;top:4px;bottom:5px;width:3px;background:linear-gradient(90deg,#04060a 0 1px,#5d6a7d 1px 2px,#04060a 2px)}
+/* a tab: its name on the bar's own plate; the chosen one is lit and stands on the tray's gold edge, one under the pointer gets its plate */
+#btabs .tabb{position:relative;height:24px;gap:3px;padding:0 4px;border:1px solid transparent;border-image:none;background:none;clip-path:none;box-shadow:none;filter:none;opacity:1;
+  font:600 var(--t3,14px)/1 var(--c-ui);letter-spacing:.01em;text-transform:none;color:#b4becc;text-shadow:0 1px 0 rgba(0,0,0,.85)}
+#btabs .tabb svg{width:14px;height:14px;color:#8594a9;filter:drop-shadow(0 1px 0 rgba(0,0,0,.9))}
+#btabs .tabb span{line-height:1.25}
+#btabs .tabb:hover:not(:disabled){color:#fff;border-image:url(../assets/ui/tab-hot.webp) 24 fill/12px/0 stretch}#btabs .tabb:hover:not(:disabled) svg{color:var(--c-hi)}
+#btabs .tabb.act,#btabs .tabb.act:hover:not(:disabled){z-index:2;color:var(--c-hi);border-image:url(../assets/ui/tab-on.webp) 24 fill/12px/0 stretch;text-shadow:0 1px 1px rgba(0,0,0,.9)}#btabs .tabb.act svg{color:#ffd27a}
+#btabs .tabb:disabled{color:#7d8899}#btabs .tabb:disabled svg{color:#566173}
+#buildbar.small #btabs .tabb{height:22px;font-size:12px;letter-spacing:0;gap:3px;padding:0 5px}#buildbar.small #btabs .tabb svg{width:13px;height:13px}
+/* the tray: a gold edge under the tabs, and a socket for every card the bar will ever hold */
+#bbtns{--gap:8px;position:relative;gap:var(--gap);padding:9px 7px 6px;border-top:1px solid #b98a3c;box-shadow:inset 0 1px 0 #04060a,inset 0 9px 12px -8px rgba(255,186,92,.16),inset 0 12px 14px -10px #000}
+#bbtns::before{content:"";position:absolute;left:7px;top:9px;width:calc(var(--cols,8)*(var(--slot) + var(--gap)) - var(--gap));height:calc(var(--rows,1)*(var(--row) + var(--gap)) - var(--gap));background:url(../assets/ui/card-socket.webp) 0 0/calc(var(--slot) + var(--gap)) calc(var(--row) + var(--gap));pointer-events:none}
+#bbtns .bslot{position:relative;opacity:1;border:1px solid transparent;border-image:var(--art-row-off,url(../assets/ui/row-off.webp)) 28 fill/14px/1px stretch;background:none;clip-path:none;filter:brightness(1.32)} /* (a line that ended: its place is closed with a plate) */
+#bbtns .bslot::after{content:"";position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid rgba(150,172,205,.30);box-shadow:0 0 0 1px rgba(0,0,0,.6),inset 0 0 0 3px #1a212c,inset 0 0 0 8px rgba(150,172,205,.22)}
+/* under the cards of the open tab (ui.js soonDraw): what comes in a later Age, an engraving: the unit's outline cut into a dark plate, with a lit
+   edge (a canvas, ui.js strike; its dim portrait until that is there) and the Age on a small seal in the corner. The next Age's stand in front
+   (.nx), the later ones step back. And a closed plate over the places this tab never uses */
+#bsoon{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(var(--cols,8),var(--slot));grid-template-rows:repeat(var(--rows,1),var(--row));gap:8px;padding:9px 7px 6px;justify-content:start;pointer-events:none}
+#bsoon > *{position:relative;min-width:0;pointer-events:auto}
+#bsoon .portrait{position:absolute;left:2px;right:2px;top:2px;width:auto;height:auto;aspect-ratio:1;filter:grayscale(1) contrast(1.25) brightness(.62);opacity:.62;-webkit-mask-image:radial-gradient(ellipse 74% 74% at 50% 44%,#000 46%,rgba(0,0,0,.12) 100%);mask-image:radial-gradient(ellipse 74% 74% at 50% 44%,#000 46%,rgba(0,0,0,.12) 100%)}
+#bsoon .portrait > svg{width:36px;height:36px;margin-bottom:12px;opacity:.5}
+#bsoon .portrait::after{content:"";position:absolute;inset:0;border:0;background:linear-gradient(180deg,#5f7ba8,#30415f);mix-blend-mode:color}
+#bsoon canvas{position:absolute;left:2px;top:2px;width:calc(100% - 4px);height:auto;aspect-ratio:1;opacity:.72;filter:saturate(.6)}#bsoon .nx canvas{opacity:1;filter:none}#bsoon .cut::before{content:"";position:absolute;inset:2px;background:#161c26}#bsoon .cut .portrait{display:none}
+#bsoon .cut::after{content:"";position:absolute;inset:2px;background:linear-gradient(180deg,rgba(9,12,18,0) 60%,rgba(9,12,18,.5) 100%)}
+#bsoon .fr{position:absolute;z-index:1;inset:0;border:1px solid transparent;border-image:url(../assets/ui/plate-off.webp) 20 fill/10px/0 stretch}
+#bsoon .soon > b{position:absolute;z-index:2;right:1px;bottom:1px;width:22px;height:22px;text-align:center;font:700 12px/22px var(--c-title);letter-spacing:-.04em;color:#c9b385;text-shadow:0 -1px 0 #000,0 1px 0 rgba(255,240,200,.18);background:url(../assets/ui/age-coin.webp) center/22px 22px no-repeat}
+#bsoon .nx > b{color:#e6c98d}#bsoon .soon:hover canvas{opacity:1;filter:brightness(1.25)}#bsoon .soon:hover > b{color:var(--c-hi)}
+#bsoon .lid{border:1px solid transparent;border-image:var(--art-row-off,url(../assets/ui/row-off.webp)) 28 fill/14px/1px stretch;filter:brightness(1.32)}
+#bsoon .lid::before{content:"";position:absolute;inset:6px;border:1px solid rgba(150,172,205,.13);box-shadow:0 0 0 1px rgba(0,0,0,.55),inset 0 0 0 1px rgba(0,0,0,.5);clip-path:polygon(7px 0,calc(100% - 7px) 0,100% 7px,100% calc(100% - 7px),calc(100% - 7px) 100%,7px 100%,0 calc(100% - 7px),0 7px)}
+#bsoon .lid{display:flex;align-items:center;justify-content:center;gap:16px;overflow:hidden;color:#51617a}
+#bsoon .lid > svg{flex:none;width:42px;height:42px;filter:drop-shadow(0 -1px 0 rgba(0,0,0,.9)) drop-shadow(0 1px 0 rgba(190,212,245,.28))}
+#bsoon .lid > span{position:relative;min-width:0;padding:2px 0 3px 17px}#bsoon .lid > span::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(90deg,#04060a 50%,rgba(150,172,205,.35) 50%)}
+#bsoon .lid b{position:static;display:block;text-align:left;font:700 var(--t3,14px)/1.15 var(--c-title);letter-spacing:.05em;color:#b89a63;text-shadow:0 -1px 0 #000,0 1px 0 rgba(255,255,255,.06)}
+#bsoon .lid small{display:block;margin-top:3px;font:500 var(--t3,14px)/1.2 var(--c-ui);color:#93a0b3;text-shadow:0 1px 0 #000}
+
+/* ---------- a card ---------- */
+#buildbar #bbtns .bbtn{display:block;height:100%;padding:0;overflow:visible;clip-path:none;border:0;border-image:none;background:none;box-shadow:none;filter:none;opacity:1;color:var(--c-paper);text-shadow:none}
+#bbtns .bbtn > *{position:absolute;opacity:1;pointer-events:none}
+#bbtns .bbtn .portrait{left:2px;right:2px;top:2px;width:auto;height:auto;aspect-ratio:1}#bbtns .bbtn .portrait::after{content:none}
+#buildbar #bbtns .portrait > svg{width:36px;height:36px;margin-bottom:12px}
+#bbtns .fr{inset:-2px;border:1px solid transparent;border-image:url(../assets/ui/card.webp) 28 28 44 28/14px 14px 22px 14px/0 stretch}
+#bbtns .em{left:-5px;top:-5px;width:22px;height:22px;display:grid;place-items:center;background:url(../assets/ui/card-badge.webp) -88px 0/154px 22px no-repeat;color:#fff3d6}
+.em.rng{background-position-x:0!important}.em.mel{background-position-x:-22px!important}.em.aid{background-position-x:-44px!important}.em.cast{background-position-x:-66px!important}.em.pay{background-position-x:-110px!important}.em.far{background-position-x:-132px!important}
+#buildbar #bbtns .em svg{width:14px;height:14px;filter:drop-shadow(0 1px 0 rgba(0,0,0,.75))}
+#bbtns .k{left:2px;top:auto;bottom:2px;width:12px;text-align:center;font:600 12px/15px var(--c-ui);color:#97a2b3}
+#bbtns .c{left:13px;right:2px;bottom:2px;height:15px;display:flex;align-items:center;justify-content:center;gap:1px;font:700 var(--t3,14px)/15px var(--c-ui);font-variant-numeric:tabular-nums;letter-spacing:.01em;color:var(--c-hi);text-shadow:0 1px 0 #000}
+#bbtns .c::before,#btip .tt-head .c::before{content:"";flex:none;width:15px;height:15px;margin-left:-3px;background:var(--c-small) 0 0/90px auto no-repeat}
+#buildbar #bbtns .nm{width:max-content;height:auto;display:block;left:0;top:0;overflow:visible;white-space:nowrap;opacity:0;font-size:6px;line-height:1.3}
+#bbtns .bn{right:-6px;top:-5px;left:auto;min-width:21px;height:20px;padding:0 5px;border:1px solid transparent;border-image:url(../assets/ui/card-seal.webp) 18 20 18 20 fill/9px 10px/0 stretch;background:none;text-align:center;font:700 var(--t5,13px)/18px var(--c-ui);font-variant-numeric:tabular-nums;color:#2a1604;text-shadow:0 1px 0 rgba(255,240,200,.55)}
+#bbtns .bn[hidden]{display:none}
+/* its states: under the pointer, picked, cannot pay, shut, one of each and built */
+#bbtns .bbtn:hover:not(:disabled) .fr{border-image-source:url(../assets/ui/card-hot.webp)}#bbtns .bbtn:hover:not(:disabled) .portrait{filter:brightness(1.14)}
+#bbtns .bbtn.act .fr,#bbtns .bbtn.act:hover:not(:disabled) .fr{border-image-source:url(../assets/ui/card-on.webp);box-shadow:0 0 14px 1px rgba(255,186,80,.62),0 0 4px rgba(255,214,130,.8)}
+#bbtns .bbtn.act .k{color:#e8c98c}
+#bbtns .bbtn.poor .portrait{filter:brightness(.72) saturate(.66)}#bbtns .bbtn.poor:hover:not(:disabled) .portrait{filter:brightness(.9) saturate(.8)}
+#bbtns .bbtn.poor .c{color:#f08a72}#bbtns .bbtn.poor .c::before{filter:saturate(.7) brightness(.78)} /* (what the stock cannot pay is red, here and in the tooltip) */
+#bbtns .bbtn:disabled .portrait{filter:grayscale(1) sepia(.4) hue-rotate(172deg) saturate(1.5) brightness(.95)}#bbtns .bbtn:disabled .fr{border-image-source:url(../assets/ui/card-off.webp)}#bbtns .bbtn:disabled .em{filter:grayscale(.85) brightness(.62)}#bbtns .bbtn:disabled .c{color:#7e8795}#bbtns .bbtn:disabled .c::before{filter:grayscale(1) brightness(.6)}
+#bbtns .bbtn.full:disabled .portrait{filter:brightness(.74) saturate(.8)}#bbtns .bbtn.full:disabled .em{filter:none}#bbtns .bbtn.full .bn{color:#0c2a10;filter:hue-rotate(62deg) saturate(.85) brightness(.96)}
+#bbtns .bbtn:focus-visible{outline:none}#bbtns .bbtn:focus-visible .fr{outline:2px solid var(--c-hi);outline-offset:1px}
+#buildbar.tight #bbtns .c{font-size:12px;left:12px}#buildbar.tight #bbtns .c::before{width:13px;height:13px;background-size:78px auto}
+
+/* the hint over the battlefield: what a click does now */
+#bhint{padding:5px 16px;border:1px solid transparent;border-image:var(--art-tag,url(../assets/ui/bar-tag.webp)) 18 fill/9px/1px stretch;background:none;font:600 14px/1.3 var(--c-ui);letter-spacing:.02em;text-transform:none;color:var(--c-paper);text-shadow:0 1px 0 #000}
+#bhint b{font-weight:700;color:var(--c-hi)}
+
+/* ---------- the tooltip: a unit's card ---------- */
+#btip{width:318px;padding:0;background:none;border:1px solid transparent;border-image:var(--art-slim,url(../assets/ui/slim.webp)) 32 fill/16px/5px stretch;box-shadow:0 8px 24px rgba(0,2,8,.55);font:500 14px/1.32 var(--c-ui);color:var(--c-paper)}
+#btip.full{width:772px}
+#btip::after{bottom:-13px;width:11px;height:11px;background:linear-gradient(135deg,#1a212c 50%,#8a6328 50%);border:0;border-right:2px solid #d8ad5f;border-bottom:2px solid #d8ad5f;z-index:1}
+#btip .tt-head{display:flex;align-items:center;gap:8px;height:34px;margin:0;padding:0 4px 2px 10px;border:0;background:var(--art-strap,url(../assets/ui/bar-strap.webp)) 0 0/auto 100% repeat-x;letter-spacing:0;text-transform:none}
+#btip .tt-head::before{content:none}
+#btip .tt-name{flex:1;min-width:0;font:700 17px/1.15 var(--c-title);letter-spacing:.01em;text-transform:none;color:#f6d99f;text-shadow:0 1px 0 #000,0 0 6px rgba(0,0,0,.6)}#btip .tt-name.long{font-size:15px}
+#btip .tt-head .tt-name::before{content:none}
+#btip .tt-head .c{flex:none;display:flex;align-items:center;gap:2px;min-width:34px;height:25px;padding:0 9px 0 8px;border:1px solid transparent;border-image:var(--art-tag,url(../assets/ui/bar-tag.webp)) 18 fill/9px/1px stretch;font:700 17px/1 var(--c-ui);font-variant-numeric:tabular-nums;letter-spacing:.01em;color:var(--c-hi);text-shadow:0 1px 0 #000}
+#btip .tt-head .c::before{width:19px;height:19px;background-size:114px auto}
+#btip .tt-cols{gap:14px;padding:9px 11px 7px}
+#btip .tt-main{width:294px;gap:7px}
+#btip .tt-ico{width:auto;display:flex;align-items:stretch;gap:11px;padding:0;border:0;border-image:none;background:none;box-shadow:none}
+#btip .tt-ico.bare{height:auto;justify-content:flex-start}
+#btip .tt-pic{position:relative;flex:none;width:112px;height:126px;display:block}
+#btip .tt-pic .portrait{width:112px;height:112px}#btip .tt-pic .portrait::after{content:none}#btip .tt-pic .portrait > svg{width:64px;height:64px}
+#btip .tt-pic .fr{position:absolute;inset:-2px;border:1px solid transparent;border-image:url(../assets/ui/card-face.webp) 28 28 52 28/14px 14px 26px/0 stretch}
+#btip .tt-pic .em{position:absolute;left:-7px;top:-7px;width:33px;height:33px;display:grid;place-items:center;background:url(../assets/ui/card-badge.webp) -132px 0/231px 33px no-repeat;color:#fff3d6}
+#btip .em.rng{background-position-x:0!important}#btip .em.mel{background-position-x:-33px!important}#btip .em.aid{background-position-x:-66px!important}#btip .em.cast{background-position-x:-99px!important}#btip .em.pay{background-position-x:-165px!important}#btip .em.far{background-position-x:-198px!important}
+#btip .tt-pic .em svg{width:19px;height:19px;filter:drop-shadow(0 1px 0 rgba(0,0,0,.7))}
+#btip .tt-nums{position:absolute;left:4px;right:4px;bottom:2px;height:18px;display:flex;align-items:center;justify-content:center;gap:9px;font:700 14px/18px var(--c-ui);font-variant-numeric:tabular-nums;color:var(--c-paper);text-shadow:0 1px 0 #000;white-space:nowrap}
+#btip .tt-nums span{display:flex;align-items:center;gap:1px}#btip .tt-nums span::before{content:"";width:16px;height:16px;background:var(--c-small) -80px 0/96px auto no-repeat}#btip .tt-nums .man::before{background-position-x:-16px}#btip .tt-nums .nrg::before{background-position-x:-32px}
+#btip .tt-role{gap:4px;justify-content:flex-start;padding-top:0}
+#btip .tt-tags{gap:4px;align-items:center}#btip .tt-cap{margin-left:auto;font:600 13px/1 var(--c-ui);color:var(--c-faint)}
+#btip .tg{padding:1px 6px 2px;border:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 1px #04060a;background:linear-gradient(180deg,#36424f,#232c38);font:600 13px/1.3 var(--c-ui);letter-spacing:.02em;text-transform:none;color:#cfd6e0}
+#btip .tg.m{padding:1px 8px 2px;font-size:14px;color:#fff1cf;background:linear-gradient(180deg,#6d7b8f,#3a4657);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 0 0 1px #04060a,0 0 0 2px #a67a35}
+#btip .tg.m.rng{color:#f1f8ff;background:linear-gradient(180deg,#3f86dd,#164a94)}#btip .tg.m.mel{color:#fff3e6;background:linear-gradient(180deg,#d8713a,#8a3515)}
+#btip .tt-line{font-size:14px;line-height:1.22;color:var(--c-soft)}
+/* the key figures: up to three sunk fields with a raised sign and a number; a single one stands big (the unit shop's cards have them too) */
+:is(#btip,.ucard) .tt-figs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin-top:2px}
+:is(#btip,.ucard) .fg{position:relative;display:grid;grid-template-columns:auto 1fr;grid-template-rows:20px 13px;column-gap:2px;align-items:center;padding:2px 3px 3px 2px;border:1px solid transparent;border-image:var(--art-well,url(../assets/ui/well.webp)) 16 fill/8px/1px stretch}
+:is(#btip,.ucard) .fg .emb{--s:17px}:is(#btip,.ucard) .fg b{text-align:center;font:700 17px/20px var(--c-ui);font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;color:var(--c-hi);text-shadow:0 1px 0 #000}
+:is(#btip,.ucard) .n3 .fg b.lg{font-size:15px;letter-spacing:-.025em}
+:is(#btip,.ucard) .fg small{grid-column:1/3;text-align:center;font:600 12px/13px var(--c-ui);white-space:nowrap;color:var(--c-soft)}
+:is(#btip,.ucard) .n2 .fg{padding-left:6px}:is(#btip,.ucard) .n2 .fg .emb{--s:22px}
+:is(#btip,.ucard) .n1 .fg{grid-template-columns:auto auto minmax(0,1fr);grid-template-rows:auto;column-gap:8px;min-height:62px;padding:5px 8px 6px 7px;border-image:var(--art-wellgold,url(../assets/ui/well-gold.webp)) 20 fill/10px/1px stretch}
+:is(#btip,.ucard) .n1 .fg .ic{--s:42px}:is(#btip,.ucard) .n1 .fg .emb{--s:38px}:is(#btip,.ucard) .n1 .fg b{font-size:34px;line-height:36px;letter-spacing:0;text-shadow:0 2px 0 #000,0 0 14px rgba(255,190,90,.28)}:is(#btip,.ucard) .n1 .fg small{grid-column:auto;font-size:14px;line-height:15px;text-align:left;white-space:normal;color:var(--c-paper)}
+#btip .tt-left{flex:none;width:112px;display:flex;flex-direction:column;gap:6px}#btip .tt-left .tt-line{text-align:center;color:#c3c9d2}
+#btip .tt-nums .short{color:var(--c-bad)}
+/* what it can hit: emblem, a bar of four and the word */
+:is(#btip,.ucard) .tt-hits{display:grid;grid-template-columns:auto auto 1fr;gap:2px 7px;align-items:center;margin-top:1px}
+:is(#btip,.ucard) .tt-hits .hk{display:flex;align-items:center;gap:5px;font:600 13px/17px var(--c-ui);letter-spacing:0;text-transform:none;color:var(--c-paper)}
+:is(#btip,.ucard) .tt-hits .hk svg{width:16px;height:16px;color:#d9c9a0}
+:is(#btip,.ucard) .tt-hits .hb{display:flex;gap:2px;--h:#5d6a7d}:is(#btip,.ucard) .tt-hits .hb i{width:9px;height:8px;background:#0a0e15;box-shadow:inset 0 0 0 1px #2c3749}
+:is(#btip,.ucard) .tt-hits .hb.g1{--h:#c98a4a}:is(#btip,.ucard) .tt-hits .hb.g2{--h:#ffc24a}:is(#btip,.ucard) .tt-hits .hb.g3{--h:#a9d96a}:is(#btip,.ucard) .tt-hits .hb.g4{--h:#62d06a}
+:is(#btip,.ucard) .tt-hits .hb.g1 i:nth-child(-n+1),:is(#btip,.ucard) .tt-hits .hb.g2 i:nth-child(-n+2),:is(#btip,.ucard) .tt-hits .hb.g3 i:nth-child(-n+3),:is(#btip,.ucard) .tt-hits .hb.g4 i{background:linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0) 55%,rgba(0,0,0,.3)) var(--h);box-shadow:0 0 0 1px #04060a}
+:is(#btip,.ucard) .tt-hits b{font:700 13px/17px var(--c-ui);letter-spacing:.01em;text-transform:none}
+:is(#btip,.ucard) .tt-hits b.g4{color:#8fe58a}:is(#btip,.ucard) .tt-hits b.g3{color:#c3e28a}:is(#btip,.ucard) .tt-hits b.g2{color:#ffcf6e}:is(#btip,.ucard) .tt-hits b.g1{color:#e0a56c}:is(#btip,.ucard) .tt-hits b.g0{color:var(--c-faint)}
+:is(#btip,.ucard) .tt-hits .hk.g0{color:var(--c-faint)}:is(#btip,.ucard) .tt-hits .hk.g0 svg{color:#525d6d}
+#btip .tt-what{font-size:15px;line-height:1.3;color:var(--c-paper)}
+#btip .tt-have{padding:4px 8px;border-left:2px solid var(--c-gold);background:rgba(216,173,95,.09);font-size:14px;color:#d9d2bd}#btip .tt-have b{font:700 14px var(--c-ui);color:var(--c-hi)}
+#btip .tt-stat{font:600 14px/1.3 var(--c-ui);letter-spacing:0;color:var(--c-soft)}#btip .tt-stat .bad{display:flex;align-items:center;gap:4px;margin:0;font-weight:700;color:var(--c-bad)}#btip .tt-stat:empty{display:none}
+#btip .tt-main b.c,#btip .tt-more b.c{font:700 14px var(--c-ui);color:var(--c-hi)}
+#btip .tt-more{gap:9px;padding-left:14px;border-left:1px solid #04060a;box-shadow:inset 1px 0 0 #34404f}
+#btip .tt-st{display:flex;align-items:center;gap:8px;margin-bottom:4px;font:600 13px/1.2 var(--c-ui);letter-spacing:.03em;text-transform:none;color:var(--c-gold)}#btip .tt-st::after{content:"";flex:1;min-width:10px;height:1px;background:linear-gradient(90deg,rgba(216,173,95,.5),rgba(216,173,95,0))}
+#btip .tt-kv i{font:500 13px var(--c-ui);letter-spacing:0;text-transform:none;color:var(--c-soft)}#btip .tt-kv b{font:700 14px var(--c-ui);font-variant-numeric:tabular-nums;color:var(--c-hi)}
+#btip .tt-unit > div > b{font:700 16px var(--c-title);letter-spacing:0;text-transform:none;color:#f1cf90}#btip .tt-unit small{font-size:14px;color:var(--c-soft)}
+#btip .tt-w{font:500 13px var(--c-ui);font-variant-numeric:tabular-nums;letter-spacing:0}#btip .tt-w th{font-size:12px;letter-spacing:0;text-transform:none;color:var(--c-soft);border-bottom:1px solid #34404f}#btip .tt-w td{color:var(--c-paper)}#btip .tt-w td:nth-child(5){font-weight:700;color:var(--c-hi)}#btip .tt-w tr:nth-child(odd) td{background:rgba(120,140,170,.07)}
+#btip .tt-tr,#btip .tt-ab,#btip .tt-more p.mute,#btip .tt-docs small{color:var(--c-soft)}#btip .tt-kit i{color:var(--c-hi)}
+#btip .tt-mu > span:first-child{width:64px;font:600 13px var(--c-ui);letter-spacing:0;text-transform:none;color:var(--c-soft)}
+#btip .tt-chip{padding:0 7px 1px;border:0;font:600 14px/1.4 var(--c-ui);letter-spacing:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1px #04060a}#btip .tt-chip.ok{color:#d6f5c6;background:linear-gradient(180deg,#39653a,#22422a)}#btip .tt-chip.bad{color:#ffd8cb;background:linear-gradient(180deg,#78382c,#4c1f1a)}
+#btip .tt-foot{padding:5px 11px 3px;border-top:1px solid #04060a;box-shadow:inset 0 1px 0 #34404f;font:500 13px/1.4 var(--c-ui);letter-spacing:0;text-transform:none;color:var(--c-soft)}
+#btip .tt-foot .kbd{display:inline-block;min-width:16px;padding:0 5px 1px;text-align:center;font:600 12px/1.35 var(--c-ui);color:var(--c-paper);background:linear-gradient(180deg,#3a4658,#1c2431);border:1px solid #0a0d13;border-bottom-width:2px;border-radius:3px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+@media (max-width:900px){#bbtns{--gap:6px}}
+@media (max-width:900px){#bsoon{gap:6px}}

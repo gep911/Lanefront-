@@ -18,8 +18,9 @@
 // world (view.js drawSkin). The parts' matrices go to pose.js. No three.js in here: tools/steps-check.js runs it in Node.
 import { PARTS, MAN, BEAST, jointsIn, jointsOf, lowOf, contactOf, soleCount, solePoint } from './parts.js';
 import { WALKER } from './gait.js';
+import { BEND, FL, FR, HEAD, HIPS, KL, KR, KW, LUNGE, ROLL, TWIST, UL, UR, WR, fray } from './fray.js';
 
-const TAU = Math.PI * 2, clamp = (v, a, b) => v < a ? a : v > b ? b : v, wrap = (a) => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+const TAU = Math.PI * 2, clamp = (v, a, b) => v < a ? a : v > b ? b : v, wrap = a => a > Math.PI || a < -Math.PI ? a - TAU * Math.round(a / TAU) : a; // (in one step: a loop never came back from a clock that had jumped)
 const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }, mod1 = (x) => x - Math.floor(x);
 const len2 = (x, y) => Math.sqrt(x * x + y * y), len3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z); // (Math.hypot is several times slower)
 const ease = (dt, t) => 1 - Math.exp(-dt / t); // the share of the way gone in dt for something that takes t to follow
@@ -223,7 +224,7 @@ export function createSteps({ poses, ground }) {
     return (f.hy - T.y) / (T.S * T.sy);
   }
   const toWorld = (T, x, z, o) => { const k = T.S * T.sw; o.wx = T.x + (x * T.c + z * T.s1) * k; o.wz = T.z + (z * T.c - x * T.s1) * k; };
-  const W = { wx: 0, wz: 0 }, HOW = { lead: 0.6, still: false, half: 9, on: 1, base: 1 }; // (feet(): lead: how far past its place a step of its own goes; still: halted in mid step; half: half the length a foot stands for (metres); on: -1 going backwards; base: walking aside, how far the places of its feet turn with its steps: a man's hips do, on four legs only the steps go aside)
+  const W = { wx: 0, wz: 0 }, HOW = { lead: 0.6, still: false, half: 9, on: 1, base: 1, plant: false }; // (feet(): lead: how far past its place a step of its own goes; still: halted in mid step; half: half the length a foot stands for (metres); on: -1 going backwards; base: walking aside, how far the places of its feet turn with its steps: a man's hips do, on four legs only the steps go aside)
 
   // where a clip has the feet in the rows ro: F (feetOf()), AN, the ankles, and SP, the spots they are to stand on (x, z, the way they point): halted, those of
   // the stance it goes over to from the first moment on, or a foot would still slide after them as it comes down
@@ -245,7 +246,7 @@ export function createSteps({ poses, ground }) {
     // (turning on the spot: its feet step to where the body will have turned to, and quicker)
     const ta = moving ? 0 : clamp(L.rate * 0.22 * L.slow, -0.6, 0.6), ct = Math.cos(ta), st = Math.sin(ta), quick = moving ? 0.7 : 1 - 0.35 * Math.min(1, Math.abs(ta) / 0.4);
     for (let i = 0; i < n; i++) {
-      const f = L.f[i], e = i * NF, on = F[e + 2] >= 0.5, zn = F[e + 4], sx = SP[i * 3], sz = zn + (SP[i * 3 + 1] - zn) * k;
+      const f = L.f[i], e = i * NF, on = o.plant || F[e + 2] >= 0.5, zn = F[e + 4], sx = SP[i * 3], sz = zn + (SP[i * 3 + 1] - zn) * k;
       const way = yaw + th + SP[i * 3 + 2], go = sz - zn, mx = sx * cb + zn * sb + go * sth, mz = zn * cb - sx * sb + go * cth; toWorld(T, mx, mz, W); // where the clip would have the spot now
       // the ankle over its spot, as the clip rolls the foot (heel, sole, toes) or carries it through the air
       const ox = AN[i * 3] - F[e] - F[e + 8], oy = AN[i * 3 + 1], oz = AN[i * 3 + 2] - F[e + 1] - F[e + 9];
@@ -297,7 +298,7 @@ export function createSteps({ poses, ground }) {
       const u = f.q >= 0 ? f.q : f.down ? 1 : F[e + 3], air1 = u < 0.85 ? Math.sin(Math.PI * u / 0.85) : 0, lay = 1 - 0.45 * air1 * air1; f.sl = f.sl < 0 ? lay : f.sl + (lay - f.sl) * E[T06]; hs[i] += (1 - f.sl) * len2(f.gx, f.gz) * 0.24 * size * w;
       const R = onSlope(TILT[i], f.gx * f.sl * w, f.gz * f.sl * w, fy);
       // (a foot that has come down before its clip put it down, or that steps on its own: the ankle as it stands, eased over)
-      const own = f.q >= 0 || (f.down && !on) ? 1 : 0; f.own = L.fresh ? own : f.own + (own - f.own) * E[T05]; const y0 = oy + (F[e + 5] - oy) * f.own, z0 = oz * (1 - f.own); f.high = f.down ? 0 : oy - F[e + 5];
+      const own = f.q >= 0 || (f.down && F[e + 2] < 0.5) ? 1 : 0; f.own = L.fresh ? own : f.own + (own - f.own) * E[T05]; const y0 = oy + (F[e + 5] - oy) * f.own, z0 = oz * (1 - f.own); f.high = f.down ? 0 : oy - F[e + 5];
       A[i][0] = x + R[0] * ox + R[1] * y0 + R[2] * z0; A[i][1] = hs[i] + f.up * w + R[3] * ox + R[4] * y0 + R[5] * z0; A[i][2] = z + R[6] * ox + R[7] * y0 + R[8] * z0;
       f.ax = A[i][0] - x; f.az = A[i][2] - z; f.mx = x; f.mz = z; f.my = fy; f.on = on ? 1 : 0; f.sw = F[e + 3];
     }
@@ -353,6 +354,30 @@ export function createSteps({ poses, ground }) {
     move(n1, RC, J, MAN.head * 3, c0, c1); euler(RH, yaw0 + L.v[HY] * w, L.v[HP] * w + lean * 0.35 - b * 0.004, roll0 - L.v[HY + 1] * 0.012 * w); part(d, at, MAN.head, RH, J[MAN.head * 3], J[MAN.head * 3 + 1], J[MAN.head * 3 + 2], n1[0], n1[1], n1[2]);
   }
 
+  // the arms of one who fights hand to hand (fray.js): upper arm, forearm and weapon led from where the clip has them toward where they are to point, about shoulder, elbow and wrist. After torso()
+  const M1 = mat(), M2 = mat(), M3 = mat(), Q1 = mat(), S1a = vec(), E1a = vec(), W1a = vec(), DA = vec(), WD = vec();
+  // o: the turn that takes the unit direction a by the share k of the way to v[i..], at most `most` rad
+  function toward(o, a, v, i, k, most) {
+    let x = v[i], y = v[i + 1], z = v[i + 2]; const l = len3(x, y, z) || 1; x /= l; y /= l; z /= l; let ax = a[1] * z - a[2] * y, ay = a[2] * x - a[0] * z, az = a[0] * y - a[1] * x; const s = len3(ax, ay, az), c = a[0] * x + a[1] * y + a[2] * z, th = Math.min(most, Math.atan2(s, c) * k);
+    if (s < 1e-5) { o.fill(0); o[0] = o[4] = o[8] = 1; return o; } ax /= s; ay /= s; az /= s; const C = Math.cos(th), S = Math.sin(th), q = 1 - C;
+    o[0] = C + ax * ax * q; o[1] = ax * ay * q - az * S; o[2] = ax * az * q + ay * S; o[3] = ax * ay * q + az * S; o[4] = C + ay * ay * q; o[5] = ay * az * q - ax * S; o[6] = ax * az * q - ay * S; o[7] = ay * az * q + ax * S; o[8] = C + az * az * q; return o;
+  }
+  const times = (o, A, B) => { for (let r = 0; r < 9; r += 3) for (let c = 0; c < 3; c++) Q1[r + c] = A[r] * B[c] + A[r + 1] * B[3 + c] + A[r + 2] * B[6 + c]; o.set(Q1); return o; };
+  const turnBy = (o, R, x, y, z) => { o[0] = R[0] * x + R[1] * y + R[2] * z; o[1] = R[3] * x + R[4] * y + R[5] * z; o[2] = R[6] * x + R[7] * y + R[8] * z; const l = len3(o[0], o[1], o[2]) || 1e-6; o[0] /= l; o[1] /= l; o[2] /= l; return l; };
+  function arm(d, at, up, fore, hand, held, V, iu, iv, k, iw, kw, armed) {
+    const s = up * 3, e = fore * 3, h = hand * 3; move(S1a, RC, J, s, c0, c1);
+    let l = turnBy(DA, RC, J[e] - J[s], J[e + 1] - J[s + 1], J[e + 2] - J[s + 2]); toward(M1, DA, V, iu, k, 1.5); times(M1, M1, RC); part(d, at, up, M1, J[s], J[s + 1], J[s + 2], S1a[0], S1a[1], S1a[2]);
+    l = turnBy(DA, M1, J[e] - J[s], J[e + 1] - J[s + 1], J[e + 2] - J[s + 2]); for (let i = 0; i < 3; i++) E1a[i] = S1a[i] + DA[i] * l;
+    l = turnBy(DA, M1, J[h] - J[e], J[h + 1] - J[e + 1], J[h + 2] - J[e + 2]); toward(M2, DA, V, iv, k, 1.9); times(M2, M2, M1); part(d, at, fore, M2, J[e], J[e + 1], J[e + 2], E1a[0], E1a[1], E1a[2]);
+    l = turnBy(DA, M2, J[h] - J[e], J[h + 1] - J[e + 1], J[h + 2] - J[e + 2]); for (let i = 0; i < 3; i++) W1a[i] = E1a[i] + DA[i] * l;
+    if (armed && kw > 0) { turnBy(DA, M2, WD[0], WD[1], WD[2]); toward(M3, DA, V, iw, kw, 1.9); times(M2, M3, M2); }
+    for (const i of [hand, held]) part(d, at, i, M2, J[h], J[h + 1], J[h + 2], W1a[0], W1a[1], W1a[2]);
+  }
+  function arms(d, at, m, ro, V, k) {
+    if (V[KR] * k > 0.01) arm(d, at, MAN.armR, MAN.foreR, MAN.handR, MAN.heldR, V, UR, FR, V[KR] * k, WR, V[KW] * k, fray.weapon(m, ro, WD));
+    if (V[KL] * k > 0.01) arm(d, at, MAN.armL, MAN.foreL, MAN.handL, MAN.heldL, V, UL, FL, V[KL] * k, 0, 0, false);
+  }
+
   // ---------------------------------------------------------------- a soldier, a dwarf, a giant on two legs
   // m: the model, a: its clip's state (animate() in skins.js), ro: its rows, T: { x, y, z, yaw, S (world px a metre), sw, sy }, st: see common(), and w: how much of
   // all this (0..1: it fades out far from the camera), dir (rad left of ahead: which way it goes), back: it goes backwards. Returns the place of its parts
@@ -363,7 +388,9 @@ export function createSteps({ poses, ground }) {
     // which way the legs go: turned toward the way it walks when that is not where it looks (up to three quarters of a right angle)
     const th0 = g ? clamp(st.dir || 0, -1.3, 1.3) : 0; L.th += (th0 - L.th) * (L.fresh ? 1 : E[T11]); const th = L.th * st.w;
     L.k = g ? a.k || 1 : 1; // (skins.js counts the walk by the same length)
-    const rise = clipFeet(m, ro, a.fade > 0, g) * st.w; HOW.lead = 0.6; HOW.still = g && st.still; HOW.half = g ? g[8].L / 2 : 9; HOW.on = st.spd < 0 ? -1 : 1; HOW.base = 1; feet(L, T, dt, th, L.k, !!g, HOW);
+    const rise = clipFeet(m, ro, a.fade > 0, g) * st.w, Q = st.fr && st.fr.k > 0.004 ? st.fr : null, fk = Q ? Q.k * st.w * (1 - L.mv) : 0, V = Q ? Q.v : null, tw = Q ? V[TWIST] * fk : 0, bd = Q ? V[BEND] * fk : 0, rl = Q ? V[ROLL] * fk : 0;
+    if (Q && !g && fk > 0.2) { const f = Q.lead, b = 1 - f, sf = f ? -1 : 1, e = V[LUNGE], z = L.size, k = Math.min(1, fk * 1.25), to = (i, x, y, w) => { SP[i * 3] += (x * z - SP[i * 3]) * k; SP[i * 3 + 1] += (y * z - SP[i * 3 + 1]) * k; SP[i * 3 + 2] += (w - SP[i * 3 + 2]) * k; }; to(f, sf * 0.12, 0.46 * e, sf * 0.1); to(b, -sf * 0.17, -0.4 * e, -sf * 0.75); } // (he fights with his feet apart, one ahead and the other turned out behind him, and steps into the blow: fray.js)
+    HOW.lead = 0.6; HOW.still = g && st.still; HOW.half = g ? g[8].L / 2 : 9; HOW.on = st.spd < 0 ? -1 : 1; HOW.base = 1; HOW.plant = !g && fk > 0.2; feet(L, T, dt, th, L.k, !!g, HOW); HOW.plant = false; // (plant: both his feet are for standing on, whatever his clip does with them)
     // ---- the body
     const w = st.w, mv = L.mv * w, id = (1 - L.mv) * w * (1 - L.busy), G = GAIT[g ? roleOf(a.clip) : 'gait1'] || GAIT.gait1, B = BUILDS[m.race] || BUILDS.hum;
     if (g) L.ph = mod1(a.ph + g[8].ph[0]), L.s = g[8].s; const ph = (L.ph || 0) * TAU, over = Math.cos(ph - Math.PI * (L.s || 0.5)), reach = Math.cos(ph);
@@ -379,9 +406,9 @@ export function createSteps({ poses, ground }) {
     // the hips
     const mx = (L.f[0].mx + L.f[1].mx) / 2 - (F[0] + F[NF]) / 2, mz = (L.f[0].mz + L.f[1].mz) / 2 - (F[1] + F[NF + 1]) / 2; // (standing on feet a little out of place, the body stands between them)
     const px = sway * Math.cos(th) + clamp(mx, -0.08, 0.08) * 0.6 * id, pz = -sway * Math.sin(th) + clamp(mz, -0.08, 0.08) * 0.6 * id;
-    euler(RP, th * 0.72 + turn, lean * 0.3, -bank * 0.35 + list); euler(RB, th * 0.36 + turn * 0.1, lean * 0.62 - b * 0.006, -bank * 0.7 - list * 0.25);
-    const cy = L.v[HY] * 0.2 * w * (1 - L.busy), cr = -bank - list * 0.55 * B[4]; euler(RC, th * 0.06 - turn * 0.75 * B[4] + cy, lean - b * 0.018, cr);
-    for (let e = 0; e < 3; e++) { p0[e] = J[e]; p1[e] = J[e]; } p1[0] += px; p1[2] += pz;
+    euler(RP, th * 0.72 + turn + tw * 0.38, lean * 0.3 + bd * 0.2, -bank * 0.35 + list + rl * 0.3); euler(RB, th * 0.36 + turn * 0.1 + tw * 0.72, lean * 0.62 - b * 0.006 + bd * 0.6, -bank * 0.7 - list * 0.25 + rl * 0.7);
+    const cy = L.v[HY] * 0.2 * w * (1 - L.busy), cr = -bank - list * 0.55 * B[4]; euler(RC, th * 0.06 - turn * 0.75 * B[4] + cy + tw, lean - b * 0.018 + bd, cr + rl);
+    for (let e = 0; e < 3; e++) { p0[e] = J[e]; p1[e] = J[e]; } p1[0] += px; p1[2] += pz; if (Q) { const k = g ? 0 : 0.9 * fk; p1[0] -= J[0] * k; p1[2] += V[HIPS] * fk * L.size - J[2] * k; } // (his own step takes the place of the one in the clip)
     const lh = H; let dy = 9;
     // halted with its feet still where the walk left them, it stays over them, and gets to where its clip has it as they step there
     let hx = 0, hz = 0; if (!g || L.hx || L.hz) {
@@ -413,7 +440,8 @@ export function createSteps({ poses, ground }) {
       leg(d, at, q.hip, q.knee, hc, kc, ac, lh[i], A[i], L.f[i].my * 0.6 + (th * 0.72 + turn) * 0.4, 1);
       part(d, at, q.foot, TILT[i], ac[0], ac[1], ac[2], A[i][0], A[i][1], A[i][2]);
     }
-    torso(d, at, n, L, b, w, lean, th * 0.04, -bank * 0.35 - list * 0.1);
+    torso(d, at, n, L, b, w, lean + (Q ? V[HEAD] * fk * 2.8 : 0), th * 0.04, -bank * 0.35 - list * 0.1);
+    if (Q && Q.arms) arms(d, at, m, ro, V, fk);
     L.fresh = false; stat.posed++; L.at = at; return poses.ref(at);
   }
 
@@ -499,9 +527,10 @@ export function createSteps({ poses, ground }) {
     p0[0] = rs[0]; p0[1] = rs[1]; p0[2] = rs[2]; p1[0] = rs[0] + (c1[0] - c0[0]) * kx; p1[1] = rs[1] + (c1[1] - c0[1]) * ky; p1[2] = rs[2] + (c1[2] - c0[2]) * kx;
     const bp = Math.sin(L.br + 0.35 * Math.sin(L.br)), b = bp * (0.7 + 1.5 * L.eff) * w * (1 - 0.6 * L.busy), v = M.vy == null ? 0 : (c1[1] - M.vy) / Math.max(dt, 1e-3); M.vy = c1[1]; spring(L.v, LEAN, clamp(L.ve * 0.03 - v * 0.04, -0.16, 0.16), 10, 0.6, dt);
     const lean = L.v[LEAN] * w * (1 - 0.6 * L.busy), quiet = 1 - 0.7 * L.busy;
-    euler(RP, M.turn, M.pitch, M.roll); euler(RB, M.turn * 0.6, M.pitch * 0.55 + lean * 0.5, M.roll * 0.55); euler(RC, M.turn * 0.25 + L.v[HY] * 0.22 * w * quiet, M.pitch * 0.22 + lean - b * 0.018, M.roll * 0.2);
+    const Q = st.fr && st.fr.k > 0.004 ? st.fr : null, fk = Q ? Q.k * w : 0, V = Q ? Q.v : null, tw = Q ? V[TWIST] * fk : 0, bd = Q ? V[BEND] * fk : 0;
+    euler(RP, M.turn, M.pitch, M.roll); euler(RB, M.turn * 0.6 + tw * 0.6, M.pitch * 0.55 + lean * 0.5 + bd * 0.5, M.roll * 0.55); euler(RC, M.turn * 0.25 + L.v[HY] * 0.22 * w * quiet + tw, M.pitch * 0.22 + lean - b * 0.018 + bd, M.roll * 0.2);
     const at = poses.place(n), d = poses.POSE.data; for (const i of [0, 3, 4, 5, 6, 7, 8]) part(d, at, i, RP, p0[0], p0[1], p0[2], p1[0], p1[1], p1[2]);
-    torso(d, at, n, L, b, w, lean); L.fresh = false; stat.posed++; L.at = at; return poses.ref(at);
+    torso(d, at, n, L, b, w, lean + bd); if (Q && Q.arms) arms(d, at, m, ro, V, fk); L.fresh = false; stat.posed++; L.at = at; return poses.ref(at);
   }
 
   // ---------------------------------------------------------------- a picture in which it is not worked out anew (view.js: far off, on a fast screen)

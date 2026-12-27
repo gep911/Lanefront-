@@ -505,11 +505,26 @@ function hq(k, s) {
 }
 // scaffold drawn while a building goes up (view.js shows it with the build cut)
 export function scaffoldGeometry() {
-  const k = new Kit(7);
-  for (const x of [-16, 16]) for (const z of [-15, 15]) k.box(0.7, 26, 0.7, x, 0, z, P.plankL);
-  for (let y = 6; y < 26; y += 6) { for (const z of [-15, 15]) k.box(33, 0.6, 0.7, 0, y, z, P.plank); for (const x of [-16, 16]) k.box(0.7, 0.6, 31, x, y, 0, P.plank); }
-  k.beam([-16, 0, 15], [16, 24, 15], 0.5, P.plankL); k.beam([16, 0, -15], [-16, 24, -15], 0.5, P.plankL);
-  return k.geometry();
+  const k = new Kit(7), L = P.plankL, D = P.plank, T = P.timber;
+  for (let s = 0; s < 4; s++) { // each side: an outer and an inner row of poles lashed to ledgers, three floors of loose planks, braces
+    k.push().rot(0, s * PI / 2, 0);
+    for (const x of [-18.6, -6, 6.4]) k.beam([x, 0, 19.6], [x + k.r(-0.5, 0.5), 27 + k.r(-1.5, 3.5), 19.4], 0.85, L, 0, 6);
+    for (const x of [-15.4, 3]) k.beam([x, 0, 15.8], [x + k.r(-0.3, 0.3), 27 + k.r(-1, 1), 15.8], 0.75, D, 0, 5);
+    for (const y of [8, 16.5, 25]) {
+      k.beam([-20, y - 0.6, 20.1], [20, y - 0.6, 20.1], 0.55, D, 0, 5); for (const x of [-15.4, 3]) k.beam([x, y - 0.5, 15.2], [x, y - 0.5, 20.8], 0.5, D, 0, 5);
+      const a = k.r(-18, -9), b = k.r(7, 18); for (let i = 0; i < 2; i++) k.box(b - a + k.r(-2, 3), 0.5, 1.7, (a + b) / 2 + k.r(-1, 1), y, 16.8 + i * 1.9, i ? L : D, 0, { ry: k.r(-0.02, 0.02) });
+    }
+    k.beam([-18, 0.6, 20.2], [-6, 16, 20.2], 0.5, L, 0, 5); k.beam([18, 8.4, 20.2], [6, 25, 20.2], 0.5, L, 0, 5); k.pop();
+  }
+  const ladder = (x, y, z, h) => { for (const e of [-0.9, 0.9]) k.beam([x + e, y, z + 3.4], [x + e, y + h, z + 0.4], 0.42, T, 0, 4); for (let i = 1; i < 7; i++) k.beam([x - 0.9, y + h * i / 7, z + 3.4 - 3 * i / 7], [x + 0.9, y + h * i / 7, z + 3.4 - 3 * i / 7], 0.3, L, 0, 3); };
+  ladder(10, 0, 20.4, 10); ladder(-11, 8.4, 16.6, 10);
+  // a hoist over the corner: mast, boom, rope and a load of stone
+  k.beam([18, 0, 21.5], [18, 35, 21.5], 1.1, T, 0, 6); k.beam([20.5, 30, 22.4], [6, 36.5, 19], 0.8, T, 0, 5); k.beam([7, 36, 19.2], [7, 14, 19.2], 0.22, P.rope, 0, 3); k.box(4, 2.4, 2.8, 7, 11.6, 19.2, P.stoneL, 0, { ry: 0.3 });
+  // what is to be built with, at its foot: sawn timber, cut stone, a heap of sand, a trough and a barrow's load
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 4 - j; i++) k.box(15, 1.3, 1.5, -6 + k.r(-0.8, 0.8), j * 1.35, 25.4 + i * 1.7 + j * 0.8, i & 1 ? D : L);
+  for (let i = 0; i < 9; i++) k.box(3, 2, 2.2, 22.6 + (i % 3) * 0.3, ((i / 3) | 0) * 2.05, -9 + (i % 3) * 2.6 + k.r(-0.3, 0.3), i % 2 ? P.stone : P.stoneL, 0, { ry: k.r(-0.08, 0.08) });
+  k.cone(5, 3.2, 23.4, 0, 6, P.sand, 9); k.cone(3, 2, 25.4, 0, 10.4, P.sand, 8); k.box(5, 1.2, 3, -23, 0, 4, T); k.box(4.4, 0.2, 2.4, -23, 1.1, 4, P.concreteL); k.cyl(1.3, 1.5, 3, -22.6, 0, 9.6, P.plank, 8);
+  return k.geometry(6);
 }
 // team banners on a building model that has no team colour of its own (a quarry yard, the Elves' spring and grove): [x, z, h]
 // a castle's ballista on a building model's top (the low-poly castle's swivel gun is too small up there): a big crossbow on a

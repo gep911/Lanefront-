@@ -7,6 +7,10 @@
 // bases. The sun lights it, clouds, houses and trees throw their shadows on it, and it lies thickest in the early morning, in the
 // evening and in a storm. It is no thing of its own: once the solid things are drawn, one half-size pass (airPass, for finish.js)
 // works out for every pixel how much fog lies between the eye and the spot, so nothing is sorted and it costs no draw call.
+// It has a body ("reads as brushed white paint", said every critic of the flat one): the pass walks the last bit of the way to the spot in a
+// few steps. The fog's top is a soft landscape of its own, broad swells and small billows that drift at two speeds, high in the middle of
+// a bank and torn into low wisps at its edge; each step lies so far under that top, and the deeper it lies the less sun gets to it. So the
+// tops are lit, the sides toward the sun warm, the insides blue, and what stands in it has its feet hidden and its head free.
 //   land   a coarse map of the ground's height under the fog and of where fog gathers, made once a map
 //   open   a finer one of where the fog is parted: units, blasts and the fighting push it aside here on the processor, it closes
 //          by itself
@@ -15,14 +19,17 @@
 import * as THREE from 'three/webgpu';
 import { Fn, If, abs, clamp, dot, exp, float, ivec2, length, max, min, mix, normalize, pow, renderGroup, screenCoordinate, smoothstep, texture, time, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { AIR, WIND, gustAt, hazeAt, streaks } from './air.js';
-import { frontAt, skyLeft } from './front.js';
+import { beyond, foughtAt, frontAt, gapAt, roundAt, skyLeft, throughClouds } from './front.js';
 import { V, load, rayAt } from './frame.js';
 import { SUN, cloudTex, skyNode } from './sky.js';
+import { lumOf } from './light.js';
 import { U, fogNode } from './rig.js';
 
-const TOP = 12;        // how high the fog stands over level ground, about (px: a soldier is 13 tall)
-const DENSE = 0.26;    // how fast it hides what is behind it (per px of the way through)
-const MOST = 0.8;      // what it hides at its thickest
+const TOP = 12;        // how high it lies thick over level ground, about (px: a soldier is 13 tall)
+const HIGH = 25;       // how high its billows reach in the middle of a bank
+const SOFT = 9;        // how softly their tops end (px)
+const DENSE = 0.062;   // how fast it hides what is behind it (per px of the way through)
+const MOST = 0.84;     // what it hides at its thickest
 export const TALL = 80; // how high the thin mist over it stands
 
 const map2 = (type, format) => { const n = format === THREE.RedFormat ? 1 : 4, t = new THREE.DataTexture(type === THREE.HalfFloatType ? new Uint16Array(4 * n) : new Uint8Array(4 * n), 2, 2, format, type); t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t; };
@@ -33,39 +40,49 @@ export const LOW = {
   cover: all(0.34), // the share of open country the banks lie on (stage.js sets it by the hour and the weather)
   thin: all(1),     // how thick the thin mist is, beside a fair noon's
   dry: all(0.94),   // how much of it goes where armies fight (front.js)
-  white: all(0.3)   // how much of the light falling on it the fog throws back
+  white: all(0.38), // how much of the light falling on it the fog throws back
+  glow: all(0),     // 1 by a low sun and by the moon (stage.js): the air toward the light is bright and thick, away from it clear
+  gilt: all(new THREE.Vector3(1, 1, 1)), // what dust makes of the sunlight that shows in the air (stage.js: gold in the evening)
+  shafts: all(0),   // how much the light that falls through the holes in the clouds shows in the air (stage.js)
+  curtain: all(0),  // how thick the rain hangs behind the fight
+  still: all(0)     // how evenly the banks are lit, 0 .. 1 (stage.js: by the moon nearly alike, or the one that lay in a gap of the clouds stood there as a lone white ghost)
 };
+const ROOF = 300, SHAFTS = 4; // how high up (px) the air shows shafts of light and curtains of rain; how many looks on the way through it
 const at = (t, m, q) => t.sample(vec2(q.x.mul(m.x).add(m.y), q.y.mul(m.z).add(m.w))).level(float(0)); // (a fixed level: these are read inside branches)
 const noise = q => texture(streaks(), q).level(float(0)), banks = q => texture(cloudTex(), q).level(float(0));
 
-// the low fog between the eye and a spot: how much of it (0 .. 1), how light its billows are there. land: what the land map says
-// there; E: the way to the eye; away: how far that is
-function lowAt(p, land, E, away) {
-  const out = vec2(0, 1).toVar(), h = p.y.sub(land.x).toVar();
-  If(h.lessThan(TOP * 1.5).and(LOW.on.greaterThan(0)), () => {
-    const up = max(abs(E.y), 0.24);
-    // from far off the small billows would be a crumpled pattern: only the broad ones are left
-    const fine = smoothstep(480, 1150, away).oneMinus().toVar();
-    // looked up where the eye's way through the fog is half done: the billows lie over the ground, not on it
-    const q = p.xz.add(E.xz.mul(max(float(TOP).sub(h), 0).mul(0.5).div(up).min(16))).toVar(), a = q.sub(AIR.drift.mul(0.6)).toVar();
+// how high the fog's top stands at a spot, beside what the bank there has: broad swells and, near the eye, small billows on them, that slide
+// over each other with the wind. (From far off the smallest ones would be a crumpled pattern: `fine`)
+const swell = (q, fine) => {
+  const a = noise(q.sub(AIR.drift.mul(0.55)).mul(1 / 620).add(vec2(0.37, time.mul(0.0012)))), b = noise(q.sub(AIR.drift.mul(1.05)).mul(1 / 250).sub(vec2(time.mul(0.0035), 0)));
+  return a.r.mul(0.32).add(a.g.mul(0.24)).add(b.r.mul(0.26)).add(mix(float(0.09), b.g.mul(0.18), fine));
+};
+// the low fog between the eye and a spot: how much of it (0 .. 1), how much sun its lit parts have, how much of the sky's light. land:
+// what the land map says there; E: the way to the eye; away: how far that is
+function lowAt(p, land, E, away, steps, more) { // more: how many more banks lie here than the weather brings (behind a fight)
+  const out = vec3(0, 1, 1).toVar(), h = p.y.sub(land.x).toVar();
+  // (from far off a bank a few px high with a crisp top and an edge that stops was a flat pale strip lying on the grass. So with the distance it stands higher, its
+  // top and its edges run out ever wider, and what is left of it is a soft rise and fall)
+  const off = smoothstep(160, 820, away).toVar(), high = mix(float(HIGH), float(HIGH * 1.7), off).toVar(), soft = mix(float(SOFT), float(SOFT * 2), off).toVar();
+  If(h.lessThan(high).and(LOW.on.greaterThan(0)), () => {
+    const up = max(abs(E.y), 0.26).toVar(), fine = smoothstep(700, 1500, away).oneMinus().toVar(), a = p.xz.sub(AIR.drift.mul(0.6)).toVar();
     // the banks, drawn out along the wind: where the land gathers fog they lie sooner
-    const bank = banks(vec2(a.x.mul(WIND[0]).add(a.y.mul(WIND[1])).mul(1 / 1900), a.y.mul(WIND[0]).sub(a.x.mul(WIND[1])).mul(1 / 1050)).add(0.31)).r.sub(LOW.cover.oneMinus()).add(land.z.mul(0.46)), much = smoothstep(-0.05, 0.3, bank).toVar();
-    If(much.greaterThan(0.003), () => {
-      // wisps that drift over each other and so keep changing; toward the light they are brighter, away from it darker
-      const w = a.add(noise(a.mul(1 / 340)).rg.sub(0.5).mul(30)).toVar(), toSun = SUN.dir.xz.div(max(length(SUN.dir.xz), 0.05)).toVar();
-      const broad = o => noise(a.add(o).mul(1 / 700).add(vec2(0.37, time.mul(0.0015)))).r.mul(0.6).add(noise(a.add(o).mul(1 / 290).sub(vec2(time.mul(0.003), 0))).r.mul(0.4));
-      const puff = o => noise(w.add(o).mul(1 / 300).add(vec2(time.mul(0.004), 0))).g.mul(0.62).add(noise(w.add(o).mul(1 / 133).sub(vec2(time.mul(0.003), time.mul(0.006)))).g.mul(0.38));
-      const wisp = float(0).toVar(), lit = float(0).toVar(); // (lit: what stands between the billow and the light; both are read only where near and far meet)
-      If(fine.greaterThan(0), () => { wisp.addAssign(puff(vec2(0)).mul(fine)); lit.addAssign(puff(toSun.mul(14)).mul(fine)); });
-      If(fine.lessThan(1), () => { wisp.addAssign(broad(vec2(0)).mul(fine.oneMinus())); lit.addAssign(broad(toSun.mul(36)).mul(fine.oneMinus())); });
-      const thick = much.mul(smoothstep(0.16, 0.66, wisp.add(much.mul(0.22)))).toVar(); // (torn into wisps at the edges of a bank, whole in its middle)
-      // where it has been pushed aside: ragged, and it only fades out toward the edge. No thicker rim there: that drew a pale line
-      // round every unit (GEP: "make that outline invisible, it looks like the unit is being circled")
-      const v = at(LOW.open, LOW.openAt, q.add(noise(w.mul(1 / 210)).rg.sub(0.5).mul(10))).r.toVar(), gap = smoothstep(0.04, 0.9, v.add(wisp.sub(0.5).mul(smoothstep(0, 0.5, v)).mul(0.6)));
-      const top = thick.mul(0.85).add(0.35).mul(TOP), way = max(top.sub(h), 0).min(TOP * 1.6);
-      const deep = way.mul(way).div(top.mul(2)).div(up).mul(thick).mul(land.y).mul(gap.mul(0.95).oneMinus()).mul(gustAt(p).mul(0.4).oneMinus());
-      out.x.assign(exp(deep.mul(-DENSE * 1.35)).oneMinus().mul(LOW.on).mul(MOST));
-      out.y.assign(clamp(wisp.sub(lit).mul(1.9).add(0.92), 0.5, 1.4));
+    const bank = banks(vec2(a.x.mul(WIND[0]).add(a.y.mul(WIND[1])).mul(1 / 1900), a.y.mul(WIND[0]).sub(a.x.mul(WIND[1])).mul(1 / 1050)).add(0.31)).r.sub(LOW.cover.oneMinus()).add(land.z.mul(0.46)).add(more), much = smoothstep(off.mul(-0.14).sub(0.2), off.mul(0.14).add(0.36), bank).toVar();
+    If(much.greaterThan(0.004), () => {
+      // where it has been pushed aside it lies lower and thinner: ragged, and it only fades out toward the edge. No thicker rim there: that drew
+      // a pale line round every unit (GEP: "make that outline invisible, it looks like the unit is being circled")
+      const foot = p.xz.add(E.xz.mul(max(float(TOP).sub(h), 0).mul(0.5).div(up).min(16))).toVar(), rag = noise(a.mul(1 / 190)).rg.sub(0.5).toVar();
+      const v = at(LOW.open, LOW.openAt, foot.add(rag.mul(11))).r.toVar(), gap = smoothstep(0.04, 0.9, v.add(rag.x.mul(smoothstep(0, 0.5, v)).mul(0.6))).mul(0.96).toVar();
+      const low = max(h, 0).toVar(), way = high.sub(low).div(up).min(high.mul(2.4)).min(away).toVar(), dl = way.div(steps).toVar(), left = float(1).toVar(), lit = float(0).toVar(), open = float(0).toVar(), first = float(0).toVar();
+      const full = much.mul(1.35).sub(0.36).sub(gap.mul(1.3)).toVar(), torn = rag.y.add(0.5).mul(0.9).toVar(), veil = much.mul(gap.oneMinus()).mul(0.13).toVar(), thin = land.y.mul(gap.mul(0.7).oneMinus()).mul(gustAt(p).mul(0.4).oneMinus()).mul(DENSE).toVar(), sink = float(0.075).div(max(SUN.dir.y, 0.3)).toVar();
+      const rough = mix(float(1), float(2.5), fine).toVar(); // (from afar a torn edge is a hard outline, a flat cloud lying on the grass: there a bank just thins out)
+      for (let i = steps - 1; i >= 0; i--) { // from the eye's side down to the spot
+        const t = dl.mul(i + 0.5), q = p.xz.add(E.xz.mul(t)), y = low.add(up.mul(t)), sw = swell(q, fine).toVar(), core = full.add(sw.sub(0.5).mul(rough)).clamp(0, 1).toVar(), body = core.sub(core.oneMinus().mul(torn).mul(off.mul(0.3).oneMinus())).max(0).toVar(), under = body.add(veil).mul(high).sub(y).toVar(); // (torn: a bank's edge is eaten into wisps)
+        const k = smoothstep(0, soft, under).mul(dl).mul(thin).mul(smoothstep(0, 0.8, body).mul(0.7).add(0.3)).negate().exp().oneMinus().mul(left).toVar();
+        lit.addAssign(k.mul(max(under, 0).mul(sink).negate().exp())); open.addAssign(k.mul(y.div(high).mul(0.6).add(0.55))); left.subAssign(k); if (i === steps >> 1) first.assign(sw);
+      }
+      const some = max(left.oneMinus(), 1e-3), toSun = SUN.dir.xz.div(max(length(SUN.dir.xz), 0.05)), side = first.sub(swell(p.xz.add(E.xz.mul(way.mul(0.5))).add(toSun.mul(mix(float(40), float(20), fine))), fine)); // (side: does it fall away toward the light there, or rise; what stands up in a bank always shows through it: a whole tree in the fog's colour, before clear ground, was a hole cut out of paper)
+      out.assign(vec3(left.oneMinus().mul(LOW.on).mul(MOST).mul(smoothstep(3, 14, h).mul(-0.55).add(1)), lit.div(some).mul(clamp(side.mul(9.5).add(1), 0.16, 2.3)), open.div(some)));
     });
   });
   return out;
@@ -79,15 +96,49 @@ export const airPass = fine => Fn(() => {
   const p = ivec2(screenCoordinate.xy).toVar(), z = load('far2', p).r, ray = rayAt(vec2(p).mul(2).add(0.5).mul(V.size.zw)).toVar(), P = V.eye.add(ray.mul(min(z, 5200))).toVar(), E = normalize(ray).negate().toVar();
   const veil = load('veil', p).toVar(), land = at(LOW.land, LOW.landAt, P.xz).toVar();
   If(land.w.greaterThan(0.5).and(P.y.lessThan(land.x.sub(0.15))), () => { P.addAssign(E.mul(land.x.sub(P.y).div(max(E.y, 0.1)))); }); // (under water: the fog lies on the sheet, not on the bed)
-  const away = length(V.eye.sub(P)).toVar(), h = P.y.sub(land.x), hot = frontAt(P.xz).toVar(), air = SUN.air.mul(skyLeft(hot)).toVar(), low = lowAt(P, land, E, away).mul(vec2(smoothstep(0.02, 0.42, hot).mul(LOW.dry).oneMinus(), 1)).toVar(), far = hazeAt(P, h).mul(AIR.far).toVar(), c = dot(SUN.dir, E).negate().toVar();
+  const ahead = dot(P.xz.sub(AIR.focus.xy), AIR.focus.zw).div(AIR.reach).toVar(); // (how far behind the middle of the picture the spot lies, before it below 0: right at the camera's feet a bank is a smudge on the lens)
+  const away = length(V.eye.sub(P)).toVar(), h = P.y.sub(land.x), hot = frontAt(P.xz).toVar(), air = SUN.air.mul(skyLeft(P.xz)).toVar(), low = lowAt(P, land, E, away, fine ? 4 : 2, beyond(P.xz).mul(hot.oneMinus()).mul(0.17)).mul(vec3(smoothstep(-0.5, -0.08, ahead).mul(0.78).add(0.22), 1, 1)).mul(vec3(smoothstep(0.06, 0.6, foughtAt(P.xz)).mul(LOW.dry).oneMinus(), 1, 1)).toVar(), c = dot(SUN.dir, E).negate().toVar(), far = hazeAt(P, h).mul(AIR.far).mul(mix(float(1), smoothstep(-0.45, 0.75, c).mul(0.5).add(0.6), LOW.glow)).toVar();
+  // (past the lane's edge the haze lies in the hollows and the brows stand out of it: so each crest has an edge, dark before the pale hollow behind it)
+  const past = abs(P.xz.sub(AIR.land.zw)).sub(AIR.land.xy).toVar(); far.mulAssign(mix(float(1), clamp(land.z.mul(1.05).add(0.95), 0.4, 1.4), smoothstep(-10, 70, max(past.x, past.y)))); far.assign(min(far, 0.94));
   // (out of the player's sight the low fog is dim, like the ground it lies on)
   const seen = mix(float(1), at(fogNode, U.fogXf, P.xz).r, U.fogOn), sun = SUN.col.mul(SUN.flash), rgb = vec3(0).toVar(), a = float(1).toVar(), over = (col, k) => { rgb.assign(mix(rgb, col, k)); a.mulAssign(k.oneMinus()); };
   const strike = P.xz.sub(AIR.bolt.xy).div(AIR.bolt.w), bolt = vec3(0.62, 0.74, 1).mul(AIR.bolt.z).mul(exp(dot(strike, strike).negate()).mul(0.75).add(0.07)); // (lightning lights it up round where it strikes)
-  over(sun.mul(veil.r).mul(seen.mul(0.88).add(0.12)).mul(low.y).mul(mix(float(0.8), onward(c, 0.45), 0.35)).add(air.mul(1.7)).add(bolt).mul(LOW.white).mul(mix(U.dark, float(1), seen)), low.x);
+  // (what it glows with in the shade has been through much of it: no pure blue of the sky, which lay as violet smudges on a warm field. And by a low light a little of the sun gets round into every bank)
+  const murk = mix(air, vec3(lumOf(air)).mul(mix(vec3(1), SUN.hue, LOW.glow.mul(0.3).add(0.1))), 0.6).toVar();
+  // (behind a fight every bank has the same quiet share of the sun: where a hole in the clouds fell on one it was a cream-white patch with a hard edge, the brightest spot of the picture, over empty land)
+  const far_ = max(beyond(P.xz), smoothstep(0.35, 1.1, ahead).mul(0.85)).toVar(), sunny = mix(max(mix(veil.r, veil.b, 0.6), LOW.glow.mul(0.26)), float(0.3), max(far_.mul(0.8), LOW.still));
+  over(sun.mul(sunny).mul(seen.mul(0.88).add(0.12)).mul(low.y).mul(mix(float(0.8), onward(c, 0.45), 0.35)).mul(LOW.glow.mul(0.5).add(1.5)).add(murk.mul(LOW.glow.mul(-0.35).add(1.9)).mul(low.z)).add(bolt).mul(LOW.white).mul(far_.mul(-0.42).add(1)).mul(roundAt(P.xz).mul(beyond(P.xz).oneMinus()).mul(-0.34).add(1)).mul(mix(U.dark, float(1), seen)), low.x);
   const rim = skyToward(normalize(vec3(E.x.negate(), 0.12, E.z.negate())));
-  over(mix(rim, SUN.air, 0.45).mul(0.82).add(sun.mul(veil.b).mul(onward(c, 0.5)).mul(0.1)).add(bolt.mul(0.5)), far);
-  // the thin mist: the way through it is as long as the eye looks along the ground
-  if (fine) { const way = max(float(TALL).sub(max(h, 0)), 0).div(max(E.y, 0.3)), k = exp(way.mul(LOW.thin).mul(-0.00115)).oneMinus(); over(sun.mul(veil.b).mul(onward(c, 0.4)).mul(0.62).add(air.mul(0.75)).add(bolt.mul(0.4)), k); }
+  over(mix(rim, SUN.air, 0.45).mul(beyond(P.xz).mul(0.04).add(0.82)).mul(LOW.glow.mul(-0.27).add(1)).add(sun.mul(mix(veil.b, float(0.45), far_.mul(0.55))).mul(onward(c, 0.5)).mul(LOW.glow.mul(0.17).add(0.1)).mul(far_.mul(-0.5).add(1))).add(bolt.mul(0.5)), far); // (never brighter than the sunlit ground of the fight)
+  // the thin mist: the way through it is as long as the eye looks along the ground. (Hardly any over the fight: it laid a grey veil on it)
+  // (and little of it on the near ground, which stays dark and rich: the air fills up behind the fight)
+  const back = smoothstep(-0.2, 0.75, ahead).toVar(), gilt = sun.mul(LOW.gilt).toVar();
+  if (fine) { const way = max(float(TALL).sub(max(h, 0)), 0).div(max(E.y, 0.3)).min(away), k = exp(way.mul(LOW.thin).mul(back.mul(0.75).add(0.25)).mul(mix(float(1), smoothstep(-0.4, 0.8, c).mul(0.95).add(0.35), LOW.glow)).mul(max(smoothstep(0.08, 0.6, hot), smoothstep(0.3, 0.8, gapAt(P.xz))).mul(-0.72).add(1)).mul(-0.00115)).oneMinus(); over(gilt.mul(veil.b).mul(onward(c, 0.4)).mul(far_.mul(-0.26).add(0.66)).add(murk.mul(0.5)).add(bolt.mul(0.4)), k); }
+  // The holes in the clouds: what hangs in the air shows each as a slanting shaft. And in a storm the rain hangs in grey curtains behind the
+  // fight, bright where the gap in the lid stands behind them.
+  // A shaft is told by the plane it lies in with the eye: all looks along one sight line see the same strands, so they do not wash each other out and
+  // one can count them. Where that plane meets the line across the ground through what the camera looks at is the strand's number: it stays where it
+  // is in the land as the camera moves
+  if (fine) If(LOW.shafts.greaterThan(1e-6), () => {
+    const way = max(float(ROOF).sub(max(h, 0)), 0).div(max(E.y, 0.12)).min(away.mul(0.88)).toVar(), lean = SUN.dir.xz.div(max(SUN.dir.y, 0.52)).toVar(), got = float(0).toVar();
+    If(LOW.curtain.greaterThan(1e-6).and(back.greaterThan(0.01)), () => {
+      const rain = float(0).toVar(), side = normalize(V.right.xz.add(vec2(1e-5, 0))).toVar();
+      for (let i = 0; i < 3; i++) { const q = P.add(E.mul(way.mul((i + 0.5) / 3))).toVar(), lines = noise(vec2(dot(q.xz, side).mul(1 / 240), q.y.mul(1 / 1300).add(time.mul(0.05)))).g; rain.addAssign(smoothstep(0.42, 0.62, noise(q.xz.mul(1 / 1150).sub(AIR.drift.mul(1 / 1600))).r).mul(lines.mul(0.9).add(0.55))); }
+      over(mix(rim, SUN.air, 0.3).mul(1.05).add(bolt.mul(0.8)), rain.div(3).mul(way).mul(back).mul(LOW.curtain).negate().exp().oneMinus().mul(0.8));
+    });
+    for (let i = 0; i < SHAFTS; i++) {
+      const q = P.add(E.mul(way.mul((i + 0.5) / SHAFTS))).toVar(), y = max(q.y.sub(land.x), 0).toVar(), g = q.xz.sub(lean.mul(y)).toVar();
+      got.addAssign(smoothstep(0.3, 0.95, throughClouds(vec3(g.x, 0, g.y))).mul(y.div(ROOF).oneMinus().max(0).mul(0.6).add(0.4)));
+    }
+    const goes = d => d.xz.sub(lean.mul(d.y)), mid = goes(V.fwd).toVar(), dc = mid.div(max(length(mid), 0.05)).toVar(), dp = goes(ray).toVar(), over_ = V.eye.xz.sub(lean.mul(V.eye.y)).toVar();
+    const s = dot(over_, vec2(dc.y.negate(), dc.x)).add(dot(AIR.focus.xy.sub(over_), dc).mul(dot(dp, vec2(dc.y.negate(), dc.x)).div(max(dot(dp, dc), 0.12)))).toVar();
+    const strand = noise(vec2(s.sub(dot(AIR.drift, vec2(0.25))).mul(1 / 620), time.mul(0.004))).toVar(), beam = smoothstep(0.26, 0.8, strand.g).mul(0.62).add(smoothstep(0.28, 0.8, strand.r).mul(0.38)).toVar(); // (soft sides: a beam with a hard edge drew the eye to empty land)
+    over(gilt.mul(onward(c, 0.45)).mul(seen.mul(0.8).add(0.2)), got.div(SHAFTS).mul(beam.mul(0.97).add(0.03)).mul(way).mul(LOW.shafts).mul(back.mul(0.86).add(0.14)).mul(smoothstep(0.1, 0.7, hot).mul(-0.6).add(1)).negate().exp().oneMinus());
+  });
+  // No haze outshines the ground the armies stand on: what the air is as bright as, where one sees nothing but air, closes in on that behind what the camera looks at. (By a low
+  // sun the whole upper third was a cream-white glare over empty land, and the eye went there and not to the fight)
+  const glare = lumOf(rgb).div(max(a.oneMinus(), 0.02)).toVar(), top = lumOf(sun).mul(0.1).add(lumOf(air).mul(0.3)).add(lumOf(bolt).mul(0.6)).toVar(); // (as bright as pale earth in the sun; lightning may light it up)
+  rgb.mulAssign(mix(float(1), top.add(glare.sub(top).max(0).mul(0.2)).div(max(glare, 1e-3)).min(1), smoothstep(0.05, 0.5, ahead)));
   return vec4(rgb, a);
 })();
 
@@ -129,8 +180,8 @@ export function createLowFog(S) {
       if (wet[k]) much *= 0.6; // (the water shows through)
       const y = y0 + j * LC, d = Math.min(x, S.W - x), past = Math.max(Math.max(-x, x - S.W), Math.max(-M - y, y - S.H - M)), home = (1 - sstep((d - yard) / 150)) * (1 - sstep(past / 170)); much *= 1 - 0.55 * home; // (hardly any in the yards: people build there)
       // where it gathers: hollows, water, woods and the land past the field's edge; not on swells and hills, not in the yards
-      const trees = inside(x, y) ? wood[k] : world.woodsAt ? world.woodsAt(x, y) : 0;
-      let gather = Math.max(-0.7, Math.min(0.75, (near[k] - g) / 9)) - 0.12 * wet[k] + 0.45 * trees + 0.35 * sstep(past / 420) - 0.95 * home - 0.16;
+      const trees = inside(x, y) ? wood[k] : world.woodsAt ? world.woodsAt(x, y) : 0, off = sstep((Math.max(-y, y - S.H, -x, x - S.W) - 10) / 60);
+      let gather = Math.max(-0.7, Math.min(0.75 - 0.5 * off, (near[k] - g) / 9)) - 0.12 * wet[k] + 0.45 * trees * (1 - 0.5 * off) + 0.24 * sstep(past / 420) - 0.95 * home - 0.16; // (past the edge the hollows are deep and long: filled to the brim they were flat white bands behind every crest)
       if (world.map && world.map.roll) gather -= 0.5 * sstep((g - 6) / 20);
       D[k * 4] = half(floor); D[k * 4 + 1] = half(Math.max(0.1, much)); D[k * 4 + 2] = half(Math.max(-1.2, Math.min(1.2, gather))); D[k * 4 + 3] = half(wet[k] ? 1 : 0);
     }

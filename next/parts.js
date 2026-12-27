@@ -114,6 +114,7 @@ export function stiffSoles(pos, bi, bw, misc, pk, kind) {
 // the packs' matrices are half floats, one row a frame, wrapped into columns of pk.page rows (skins.js)
 let HALF = null;
 const halves = () => { HALF = new Float32Array(65536); for (let h = 0; h < 65536; h++) { const e = (h >> 10) & 31, f = h & 1023, s = h & 32768 ? -1 : 1; HALF[h] = e === 0 ? s * f * 2 ** -24 : e === 31 ? 0 : s * (1 + f / 1024) * 2 ** (e - 15); } return HALF; };
+export const halfs = () => HALF || halves();
 export function rowAt(pk, r) { const page = pk.page || pk.rows, W = pk.nb * 12; return ((r % page) * Math.ceil(pk.rows / page) + Math.floor(r / page)) * W; }
 const CACHE = new WeakMap(); // the clips' numbers (packs may share them) -> kind -> rows
 function rowsOf(pk, kind) { let c = CACHE.get(pk.anim); if (!c) CACHE.set(pk.anim, c = new Map()); let l = c.get(kind); if (!l) c.set(kind, l = new Array(pk.rows)); return l; }

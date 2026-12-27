@@ -82,10 +82,10 @@ export function gustOf(x, z) {
 const hazeK = (p, n1, n2, h) => {
   const q = p.xz.sub(AIR.focus.xy), fw = dot(q, AIR.focus.zw), sd = q.x.mul(AIR.focus.w).sub(q.y.mul(AIR.focus.z));
   const e = length(vec2(select(fw.greaterThan(0), fw.mul(1.45), fw.mul(0.4)), sd)).div(AIR.reach);
-  const far = smoothstep(0.42, 1.3, e);
-  const o = abs(p.xz.sub(AIR.land.zw)).sub(AIR.land.xy), out = smoothstep(20, 620, max(max(o.x, o.y), 0));
+  const far = smoothstep(0.42, 1.3, e), deep = smoothstep(0.75, 3.6, e); // (in two layers: a breath of it behind what the camera looks at, then more and more: each ridge is paler than the one before it)
+  const o = abs(p.xz.sub(AIR.land.zw)).sub(AIR.land.xy), out = smoothstep(10, 520, max(max(o.x, o.y), 0));
   const bank = n1.mul(0.6).add(n2.mul(0.4)); // 0 .. 1, about 0.5
-  const k = far.mul(0.56).mul(bank.mul(1.1).add(0.45)).add(out.mul(far.mul(0.55).add(0.32)).mul(bank.mul(0.5).add(0.75)));
+  const k = far.mul(0.3).mul(bank.mul(1.9).add(0.05)).add(deep.mul(0.6).mul(bank.mul(0.9).add(0.5))).add(out.mul(far.mul(0.5).add(0.24)).mul(bank.mul(1.15).add(0.36))); // (in banks with clear gaps between them: an even veil was one flat brown or grey)
   return clamp(k.mul(exp(max(h, 0).mul(mix(float(-1 / 60), float(-1 / 170), out)))), 0, 0.94).mul(AIR.on);
 };
 export const hazeAt = Fn(([p, h]) => { // for solid things: with drifting banks and wisps

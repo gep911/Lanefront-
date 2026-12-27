@@ -849,6 +849,7 @@ function isleDress(R, map, sea) {
 
 // ---------------------------------------------------------------- grid
 function rasterize(map) {
+  LAND.delete(map); // (new ground: its grids are worked out from nothing)
   const nx = Math.ceil(map.W / CELL), ny = Math.ceil(map.H / CELL), N = nx * ny;
   Object.assign(map, { nx, ny, N, type: new Uint8Array(N), owner: new Int16Array(N).fill(-1), hgt: new Float32Array(N), slope: new Float32Array(N), crater: new Uint8Array(N) });
   map.cy0 = Math.ceil(map.TOP / CELL - 0.5); map.cy1 = Math.floor(map.BOT / CELL - 0.5); // rows whose centre is inside the lane
@@ -895,61 +896,122 @@ function rasterize(map) {
   derive(map);
 }
 // Signed distance to what each movement type cannot enter, cell costs, then the march fields.
-// The distance transforms are the dear part, and most changes (a felled tree) block or open nothing for most movement types: those
-// of the last call are kept beside the map (never in a snapshot) and used again wherever the blocked cells are the same.
-const DONE = new WeakMap();
-function distances(map, m, done, last) {
-  const { nx, ny, N } = map, mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = SPEED[m][map.type[i]] === 0 ? 1 : 0;
-  const same = d => { for (let i = 0; i < N; i++) if (d.mask[i] !== mask[i]) return false; return true; }, had = done.find(same); if (had) return had;
-  let d = last.find(same);
-  if (!d) {
-    // the lane edges count as obstacles for the proximity penalty only (a unit may still march along the edge): a gap
-    // between an obstacle and the lane edge is a narrow corridor, so routes prefer the open ground in between
-    const edged = mask.slice(); edged.fill(1, 0, map.cy0 * nx); edged.fill(1, (map.cy1 + 1) * nx);
-    d = { mask, dOut: edt(mask, nx, ny, 1), dIn: edt(mask, nx, ny, 0), dE: edt(edged, nx, ny, 1) };
-  }
-  done.push(d); return d;
+// Late-game speed (2026-12-27): ground is destroyed all through a big battle, a few cells at a time, so the grids are not worked out
+// afresh. What they were worked out from is kept beside the map (LAND: never in the state nor in a snapshot), and derive() goes on
+// from the cells whose type is another one now. The numbers are those of the plain way to the last bit: whoever joins from a snapshot
+// starts afresh and gets the same. Grids are replaced, never written into, wherever a number changes.
+// LAND: type (the cells the grids stand for), grp (per kind of ground closed to a movement type: mask, and the three distance
+// transforms), of (movement type -> its group), grid (movement type -> what buildField searches on, once it has).
+const LAND = new WeakMap(), SHUT = SPEED.map(l => l.map(v => v === 0 ? 1 : 0));
+const SPAN = (d, i) => Math.fround(d.d2[i] >= FAR ? 9999 : Math.min(9999, Math.sqrt(d.d2[i]) * CELL)); // px from a cell to the nearest seed of a distance transform
+function sdfOf(g, i) { return g.mask[i] ? -(SPAN(g.dIn, i) - CELL / 2) : SPAN(g.dOut, i) - CELL / 2; }
+function costOf(map, m, g, i, d) { // d: the cell's sdf, as stored
+  const sp = SPEED[m][map.type[i]]; if (!sp || d < CLEAR[m]) return Infinity;
+  const prox = d - CLEAR[m], edge = d < 60 ? SPAN(g.dE, i) - CELL / 2 - CLEAR[m] * 0.5 : 99; // the edge only matters with an obstacle near
+  const pen = Math.max(prox < 14 ? 0.45 * (1 - prox / 14) : 0, edge < 14 ? 0.45 * (1 - Math.max(0, edge) / 14) : 0);
+  return (1 + SLOPE_K[m] * map.slope[i]) / sp * (1 + pen);
 }
 function derive(map) {
-  const { nx, ny, N } = map;
-  map.sdf = []; map.cost = [];
-  const done = [], last = DONE.get(map) || []; // movement types blocked by exactly the same ground (foot and walkers: only rocks) share the distance transforms
-  for (let m = 0; m < NMOB; m++) {
-    const { mask: blocked, dOut, dIn, dE } = distances(map, m, done, last), sdf = new Float32Array(N);
-    for (let i = 0; i < N; i++) sdf[i] = blocked[i] ? -(dIn[i] - CELL / 2) : dOut[i] - CELL / 2;
-    const cost = new Float32Array(N).fill(Infinity);
-    for (let cy = map.cy0; cy <= map.cy1; cy++) for (let cx = 0; cx < nx; cx++) {
-      const i = cy * nx + cx, sp = SPEED[m][map.type[i]];
-      if (!sp || sdf[i] < CLEAR[m]) continue;
-      const prox = sdf[i] - CLEAR[m], edge = sdf[i] < 60 ? dE[i] - CELL / 2 - CLEAR[m] * 0.5 : 99; // the edge only matters with an obstacle near
-      const pen = Math.max(prox < 14 ? 0.45 * (1 - prox / 14) : 0, edge < 14 ? 0.45 * (1 - Math.max(0, edge) / 14) : 0);
-      cost[i] = (1 + SLOPE_K[m] * map.slope[i]) / sp * (1 + pen);
+  let L = LAND.get(map);
+  if (L) rederive(map, L);
+  else {
+    const { nx, ny, N } = map; L = { type: map.type.slice(), grp: [], of: [], grid: [], mark: new Uint8Array(N), list: new Int32Array(N) };
+    map.sdf = []; map.cost = [];
+    for (let m = 0; m < NMOB; m++) {
+      const shut = SHUT[m]; let g = L.grp.find(o => o.shut.every((v, t) => v === shut[t])); // foot and walkers are stopped by the same ground
+      if (!g) {
+        const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = shut[map.type[i]];
+        // the lane edges count as obstacles for the proximity penalty only (a unit may still march along the edge): a gap
+        // between an obstacle and the lane edge is a narrow corridor, so routes prefer the open ground in between
+        const edged = mask.slice(); edged.fill(1, 0, map.cy0 * nx); edged.fill(1, (map.cy1 + 1) * nx);
+        const twin = L.grp.find(o => o.mask.every((v, i) => v === mask[i])), copy = d => Object.assign({}, d, { g: d.g.slice(), d2: d.d2.slice(), top: d.top.slice() });
+        g = { shut, mask, edged, dOut: twin ? copy(twin.dOut) : edt(mask, nx, ny, 1), dIn: twin ? copy(twin.dIn) : edt(mask, nx, ny, 0), dE: twin ? copy(twin.dE) : edt(edged, nx, ny, 1) };
+        L.grp.push(g);
+      }
+      L.of.push(g);
+      const sdf = new Float32Array(N), cost = new Float32Array(N).fill(Infinity);
+      for (let i = 0; i < N; i++) sdf[i] = sdfOf(g, i);
+      for (let cy = map.cy0, i = cy * nx; cy <= map.cy1; cy++) for (let cx = 0; cx < nx; cx++, i++) cost[i] = costOf(map, m, g, i, sdf[i]);
+      map.sdf.push(sdf); map.cost.push(cost);
     }
-    map.sdf.push(sdf); map.cost.push(cost);
+    LAND.set(map, L);
   }
-  DONE.set(map, done);
   if (map.ship) { map.sdf[SHIP] = map.ship.sdf; map.cost[SHIP] = map.ship.cost; map.sdf[SUBM] = map.subm.sdf; map.cost[SUBM] = map.subm.cost; } // the sea never changes: worked out once (deriveSea)
 }
-// 2D Euclidean distance transform (Felzenszwalb-Huttenlocher): distance in px from each cell to the nearest cell with mask == want.
-// Down the columns it is a plain count of cells to the nearest one above and below; along the rows the lower envelope of parabolas.
-function edt(mask, nx, ny, want) {
-  const INF = 1e12, N = nx * ny, g = new Float64Array(N), run = new Int32Array(nx).fill(1e6), out = new Float32Array(N);
-  for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) g[i] = run[x] = mask[i] === want ? 0 : run[x] + 1;
-  run.fill(1e6);
-  for (let y = ny - 1; y >= 0; y--) for (let x = 0, i = y * nx; x < nx; x++, i++) { const r = run[x] = g[i] === 0 ? 0 : run[x] + 1, d = r < g[i] ? r : g[i]; g[i] = d >= 1e6 ? INF : d * d; }
-  const h = new Float64Array(nx), v = new Int32Array(nx), z = new Float64Array(nx + 1);
-  for (let y = 0; y < ny; y++) {
-    const o = y * nx; for (let x = 0; x < nx; x++) h[x] = g[o + x] + x * x;
-    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
-    for (let q = 1; q < nx; q++) {
-      const hq = h[q]; let p = v[k], s = (hq - h[p]) / (2 * q - 2 * p);
-      while (s <= z[k]) { k--; p = v[k]; s = (hq - h[p]) / (2 * q - 2 * p); }
-      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
-    }
-    k = 0;
-    for (let q = 0; q < nx; q++) { while (z[k + 1] < q) k++; const p = v[k]; out[o + q] = Math.min(9999, Math.sqrt((q - p) * (q - p) + g[o + p]) * CELL); }
+function rederive(map, L) {
+  const { nx, N, cy0, cy1, type } = map, { mark, list } = L, turned = [];
+  for (let i = 0; i < N; i++) if (type[i] !== L.type[i]) turned.push(i);
+  if (!turned.length) return;
+  for (const g of L.grp) { // the ground closed to these movement types, and the distances to it
+    g.n = 0; const flip = turned.filter(i => g.shut[type[i]] !== g.mask[i]); if (!flip.length) continue;
+    const inner = flip.filter(i => i >= cy0 * nx && i < (cy1 + 1) * nx);
+    for (const i of flip) g.mask[i] = g.shut[type[i]]; for (const i of inner) g.edged[i] = g.mask[i];
+    let n = 0; const far = i => { if (!mark[i]) { mark[i] = 1; list[n++] = i; } };
+    flip.forEach(far); redistance(g.dOut, g.mask, flip, far); redistance(g.dIn, g.mask, flip, far); if (inner.length) redistance(g.dE, g.edged, inner, far);
+    g.list = list.slice(0, n); g.n = n; for (let k = 0; k < n; k++) mark[list[k]] = 0;
   }
-  return out;
+  for (let m = 0; m < NMOB; m++) {
+    const g = L.of[m], old = map.cost[m]; let sdf = map.sdf[m], cost = old;
+    const was = sdf, cell = i => {
+      const d = Math.fround(sdfOf(g, i)); if (d !== sdf[i]) { if (sdf === was) sdf = was.slice(); sdf[i] = d; }
+      if (i < cy0 * nx || i >= (cy1 + 1) * nx) return;
+      const c = Math.fround(costOf(map, m, g, i, d)); if (c !== cost[i]) { if (cost === old) cost = old.slice(); cost[i] = c; }
+    };
+    for (let k = 0; k < g.n; k++) cell(g.list[k]);
+    for (const i of turned) cell(i);
+    map.sdf[m] = sdf; map.cost[m] = cost;
+    if (L.grid[m]) L.grid[m] = regrid(map, m, L.grid[m], g, turned);
+  }
+  for (const g of L.grp) g.list = null;
+  for (const i of turned) L.type[i] = type[i];
+}
+// 2D Euclidean distance transform (Felzenszwalb-Huttenlocher): distance from each cell to the nearest cell with mask == want (seeds).
+// Down the columns it is a plain count of cells to the nearest one above and below (g, squared); along the rows the lower envelope of
+// parabolas (d2, squared, in cells: whole numbers, so exact). top: the furthest cell of each row.
+const FAR = 1e9;
+let ET = null; // the transform's working arrays
+function edt(mask, nx, ny, want) {
+  const N = nx * ny, d = { nx, ny, want, g: new Int32Array(N), d2: new Int32Array(N), top: new Int32Array(ny) };
+  for (let x = 0; x < nx; x++) column(d, mask, x);
+  for (let y = 0; y < ny; y++) { row(d, y); d.d2.set(ET.out.subarray(0, nx), y * nx); d.top[y] = highest(d, y); }
+  return d;
+}
+function column(d, mask, x) {
+  const { nx, ny, want, g } = d; let r = 1e6;
+  for (let y = 0, i = x; y < ny; y++, i += nx) g[i] = r = mask[i] === want ? 0 : r + 1;
+  r = 1e6;
+  for (let y = ny - 1, i = y * nx + x; y >= 0; y--, i -= nx) { r = g[i] === 0 ? 0 : r + 1; const v = r < g[i] ? r : g[i]; g[i] = v >= 1e6 ? FAR : v * v; }
+}
+function row(d, y) { // works out row y into ET.out
+  const { nx, g } = d, o = y * nx; if (!ET || ET.nx < nx) ET = { nx, h: new Float64Array(nx), v: new Int32Array(nx), z: new Float64Array(nx + 1), out: new Int32Array(nx) };
+  const { h, v, z, out } = ET; for (let x = 0; x < nx; x++) h[x] = g[o + x] + x * x;
+  let k = 0; v[0] = 0; z[0] = -1e12; z[1] = 1e12;
+  for (let q = 1; q < nx; q++) {
+    const hq = h[q]; let p = v[k], s = (hq - h[p]) / (2 * q - 2 * p);
+    while (s <= z[k]) { k--; p = v[k]; s = (hq - h[p]) / (2 * q - 2 * p); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = 1e12;
+  }
+  k = 0;
+  for (let q = 0; q < nx; q++) { while (z[k + 1] < q) k++; const p = v[k], f = (q - p) * (q - p) + g[o + p]; out[q] = f < FAR ? f : FAR; }
+}
+function highest(d, y) { let t = 0; for (let i = y * d.nx, e = i + d.nx; i < e; i++) if (d.d2[i] > t) t = d.d2[i]; return t; }
+// Goes on from cells that became seeds or stopped being seeds; far(cell) hears of every cell whose distance is another one now.
+function redistance(d, mask, flip, far) {
+  const { nx, ny, g, d2, top } = d, cols = [...new Set(flip.map(i => i % nx))], old = cols.map(x => { const o = new Int32Array(ny); for (let y = 0, i = x; y < ny; y++, i += nx) o[y] = g[i]; return o; });
+  for (const x of cols) column(d, mask, x);
+  for (let y = 0; y < ny; y++) {
+    const o = y * nx, hi = top[y]; let whole = false, moved = false;
+    for (let c = 0; c < cols.length && !whole; c++) { // a column that lies further off: whose cells here had it as their nearest?
+      const was = old[c][y], x = cols[c]; if (g[o + x] <= was || was > hi) continue;
+      const w = Math.sqrt(hi - was) | 0; for (let q = Math.max(0, x - w), e = Math.min(nx - 1, x + w); q <= e; q++) if (d2[o + q] === (q - x) * (q - x) + was) { whole = true; break; }
+    }
+    if (whole) { row(d, y); const { out } = ET; for (let q = 0; q < nx; q++) if (d2[o + q] !== out[q]) { d2[o + q] = out[q]; far(o + q); moved = true; } }
+    else for (let c = 0; c < cols.length; c++) { // one that came nearer
+      const now = g[o + cols[c]], x = cols[c]; if (now >= old[c][y] || now >= hi) continue;
+      const w = Math.sqrt(hi - now) | 0; for (let q = Math.max(0, x - w), e = Math.min(nx - 1, x + w); q <= e; q++) { const f = (q - x) * (q - x) + now; if (f < d2[o + q]) { d2[o + q] = f; far(o + q); moved = true; } }
+    }
+    if (moved) top[y] = highest(d, y);
+  }
 }
 
 // ---------------------------------------------------------------- search (binary heap on typed arrays)
@@ -977,45 +1039,135 @@ const NBC = [0, 0, 0, 0, 5, 9, 6, 10]; // the two sides a diagonal step passes b
 // March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
 // island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
 function buildField(map, m, side, goal) {
-  // Late-game speed (2026-12-16, 2026-12-22, 2026-12-26): fields are rebuilt after every bit of destroyed ground, in the middle of
-  // the battle. The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays kept
-  // from call to call, and by strips rather than in strict order (byStrips). The field is the plain search's to the last bit.
-  const { nx, cx0, cx1, cy0, cy1, N } = map, cost = map.cost[m], W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1;
-  if (!BF || BF.C.length < M) BF = { C: new Float64Array(M), Z: new Float64Array(M), F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, step: new Int32Array(8), even: [], band: new Int32Array(M) };
-  const { C, Z, F, way, step, done, band } = BF; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
-  // Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
-  // shoved in there by the crowd heads out the way it was going instead of to the nearest route cell (which can be behind it).
-  // They are searched once the route cells are final, so the band never becomes a short cut between them.
-  // Z: zcost(map, m, j, -CELL / 2) of every cell routes may not use (the others, 0, count only as passable there)
-  C.fill(Infinity, 0, M); Z.fill(Infinity, 0, M); let nb = 0;
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) {
-    const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; continue; }
-    if ((Z[i] = zcost(map, m, j, -CELL / 2)) < Infinity) band[nb++] = i;
-  }
+  // Late-game speed (2026-12-16, 2026-12-22, 2026-12-26, 2026-12-27): fields are rebuilt after every bit of destroyed ground, in the
+  // middle of the battle. The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays
+  // kept from call to call, and by strips rather than in strict order (byStrips). The field is the plain search's to the last bit. What
+  // the search found out is kept beside the field (ROUTE), so that the next rebuild only searches where the ground changed (refit).
+  const { nx, cx0, cx1, cy0, cy1, N } = map, W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1, L = LAND.get(map);
+  if (!BF || BF.C.length < M) BF = { C: null, Z: null, F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, step: new Int32Array(8), even: [], band: new Int32Array(M) };
+  const clean = !!L && !map.dirty && map.costVer === map.ver, E = clean ? L.grid[m] || (L.grid[m] = gridOf(map, m)) : gridOf(map, m); // (clean: the cost grid is the present ground's)
+  const { C, Z } = E, { F, way, step, done, band } = BF; BF.C = C; BF.Z = Z; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
+  let nb = 0; for (let i = 0; i < M; i++) if (Z[i] > 0 && Z[i] < Infinity) band[nb++] = i;
   let ga, gb, gy0 = cy0, gy1 = cy1; // where it leads to
   if (map.kind === 'island') { const ya = map.TOP + (goal ? map.bdy : 0); ga = side === 0 ? map.gx1 : cx0; gb = side === 0 ? cx1 : map.gx0; gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)); gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)); }
   else ga = gb = side === 0 ? cx1 : cx0;
+  let R = null;
   for (const heap of [false, true]) { // (true: only where byStrips cannot tell)
     F.fill(Infinity, 0, M); way.fill(-1, 0, M); done.fill(0, 0, M); BF.even.length = 0; // (F: float64, a float32 store can round up and re-queue forever)
     const put = i => heap ? BF.heap.push(F[i], i) : strip(F[i], i), run = heap ? inOrder : byStrips;
     for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = at(cx, cy); if (C[i] < Infinity) { F[i] = 0; way[i] = -2; put(i); } }
-    run(C, 1);
+    run(C, heap ? Infinity : 1);
     for (let n = 0; n < nb; n++) for (let q = 0; q < 8; q++) { const i = band[n] + step[q]; if (F[i] < Infinity) done[i] = 3; } // the route cells beside the band
     for (let i = 0; i < M; i++) if (done[i] === 3) put(i);
-    run(Z, 2);
-    if (heap || !doubtful()) break;
+    run(Z, heap ? Infinity : 2);
+    if (heap) break;
+    const twin = doubtful();
+    if (clean) R = { grid: E, F: F.slice(0, M), way: way.slice(0, M), twin, ga: ga - cx0 + 1, gb: gb - cx0 + 1, gy0: gy0 - cy0 + 1, gy1: gy1 - cy0 + 1 };
+    if (!twin.size) break;
   }
   const G = new Float32Array(N).fill(Infinity), nxt = new Int32Array(N).fill(-1), back = NBX.map((x, q) => NBY[q] * nx + x); // stored at half size: only the route (next) needs exact values
   for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const q = way[i]; nxt[j] = q < 0 ? q : j - back[q]; }
-  return { F: G, next: nxt };
+  const f = { F: G, next: nxt }; if (R) ROUTE.set(f, R); return f;
+}
+// What a field is searched on, with a closed rim round it. C: what each cell costs a route; Infinity: routes may not use it.
+// Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
+// shoved in there by the crowd heads out the way it was going instead of to the nearest route cell (which can be behind it).
+// They are searched once the route cells are final, so the band never becomes a short cut between them.
+// Z: zcost(map, m, j, -CELL / 2) of every cell routes may not use (the others, 0, count only as passable there)
+function gridOf(map, m) {
+  const { nx, cx0, cx1, cy0, cy1 } = map, cost = map.cost[m], W = cx1 - cx0 + 3, M = W * (cy1 - cy0 + 3), C = new Float64Array(M).fill(Infinity), Z = new Float64Array(M).fill(Infinity);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = (cy - cy0 + 1) * W + 1, j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; } else Z[i] = zcost(map, m, j, -CELL / 2); }
+  return { C, Z, was: null, turned: null }; // (was, turned: the grid before this one, and the cells that differ)
+}
+function regrid(map, m, E, g, turned) { // the same after the ground changed (rederive): a new one if any number is another one now
+  const { nx, cx0, cx1, cy0, cy1 } = map, cost = map.cost[m], W = cx1 - cx0 + 3, list = []; let { C, Z } = E;
+  const cell = j => {
+    const cx = j % nx, cy = (j / nx) | 0; if (cx < cx0 || cx > cx1 || cy < cy0 || cy > cy1) return;
+    const i = (cy - cy0 + 1) * W + cx - cx0 + 1, c = cost[j], z = c < Infinity ? 0 : zcost(map, m, j, -CELL / 2);
+    if (c !== C[i] || z !== Z[i]) { if (C === E.C) { C = C.slice(); Z = Z.slice(); } C[i] = c; Z[i] = z; list.push(i); }
+  };
+  for (let k = 0; k < g.n; k++) cell(g.list[k]);
+  for (const j of turned) cell(j);
+  if (C === E.C) return E;
+  E.was = null; return { C, Z, was: E, turned: list };
+}
+// ---- A field after its ground changed: searched again only where that makes a difference, which is mostly a few hundred cells of the
+// 97,000. Cells whose way on got dearer or closed are cleared, with all that lead through them; those, and the changed cells, take the
+// best of their neighbours, and the search goes on from there in order of distance. A field's distances are the only ones that fit its
+// ground, and a cell's way on is the nearest of its equally good neighbours (see byStrips), so this ends in the numbers of a search
+// from nothing, bit for bit. Only two ways on that nothing tells apart (twin) hang on the order of the plain search: then that is run.
+// ROUTE: beside each field, what it was searched on (grid), the exact distances (F), the ways on (way) and the undecided cells (twin).
+const ROUTE = new WeakMap();
+let RF = null; // refit's working arrays
+function refit(map, m, side, goal, f) {
+  const L = LAND.get(map), R = ROUTE.get(f); if (!R || !L || !BF || map.dirty || map.costVer !== map.ver) return buildField(map, m, side, goal);
+  const E = L.grid[m] || (L.grid[m] = gridOf(map, m)); if (E === R.grid) return f;
+  const { nx, cx0, cy0 } = map, { C, Z } = E, { C: C0, Z: Z0 } = R.grid, { F, way, twin } = R, M = F.length, W = map.cx1 - cx0 + 3;
+  if (!RF || RF.was.length < M) RF = { was: new Float64Array(M), on: new Uint8Array(M), list: new Int32Array(M), seen: new Uint8Array(M), heap: new Heap(4096), step: new Int32Array(8) };
+  const { was, on, list, seen, heap, step } = RF; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
+  let n = 0; const set = (i, v) => { if (!on[i]) { on[i] = 1; was[i] = F[i]; list[n++] = i; } F[i] = v; }; // (list: every cell whose distance was touched, was: what it had been)
+  const goalAt = i => { const x = i % W, y = (i / W) | 0; return x >= R.ga && x <= R.gb && y >= R.gy0 && y <= R.gy1; };
+  // what step q from cell i to cell j makes of i's distance (Infinity: no such step). Route cells are reached from route cells only
+  const over = (i, q, j) => {
+    const P = C[j] < Infinity ? C : Z, cj = P[j], ci = P[i] || C[i]; if (ci === Infinity || cj === Infinity) return Infinity;
+    if (q > 3 && (P[j - NBX[q]] === Infinity || P[i + NBX[q]] === Infinity)) return Infinity; // no corner cutting
+    return F[i] + NBH[q] * (ci + cj);
+  };
+  if (E.was !== R.grid) { E.was = R.grid; E.turned = []; for (let i = 0; i < M; i++) if (C[i] !== C0[i] || Z[i] !== Z0[i]) E.turned.push(i); } // (it missed a change or more)
+  const turned = E.turned, near = [];
+  for (const i of turned) for (let q = -1; q < 8; q++) { const j = q < 0 ? i : i + step[q]; if (!seen[j]) { seen[j] = 1; near.push(j); } }
+  for (const j of near) seen[j] = 0;
+  const lost = [];
+  for (const j of near) { const q = way[j]; if (q === -1) continue; if (q === -2 ? !(C[j] < Infinity) : over(j - step[q], q, j) > F[j]) lost.push(j); }
+  for (const j of lost) if (F[j] < Infinity) set(j, Infinity);
+  for (let k = 0; k < lost.length; k++) { const i = lost[k]; for (let q = 0; q < 8; q++) { const j = i + step[q]; if (way[j] === q && F[j] < Infinity) { set(j, Infinity); lost.push(j); } } }
+  const best = j => {
+    if (Z[j] === Infinity) return; let v = F[j];
+    if (C[j] < Infinity && goalAt(j)) v = 0; else for (let q = 0; q < 8; q++) { const i = j - step[q]; if (F[i] < v) { const w = over(i, q, j); if (w < v) v = w; } }
+    if (v < F[j]) { set(j, v); heap.push(v, j); }
+  };
+  lost.forEach(best); near.forEach(best);
+  while (heap.n) {
+    const i = heap.pop(), v = heap.top; if (v > F[i]) continue;
+    for (let q = 0; q < 8; q++) { const j = i + step[q]; if (F[j] <= v) continue; const w = over(i, q, j); if (w < F[j]) { set(j, w); heap.push(w, j); } }
+  }
+  // the ways on of every cell beside a change, and the field itself
+  let k = 0; const at = i => (((i / W) | 0) - 1 + cy0) * nx + i % W - 1 + cx0, again = i => { if (!seen[i]) { seen[i] = 1; near.push(i); } };
+  near.length = 0;
+  for (; k < n; k++) { const i = list[k]; on[i] = 0; if (F[i] === was[i]) continue; f.F[at(i)] = F[i]; again(i); for (let q = 0; q < 8; q++) again(i + step[q]); }
+  for (const i of turned) { again(i); for (let q = 0; q < 8; q++) again(i + step[q]); }
+  for (const j of near) {
+    seen[j] = 0; const x = j % W, y = (j / W) | 0; if (!x || x === W - 1 || !y || (y + 1) * W >= M) continue; // (the rim)
+    let w = -1, g = Infinity, two = false;
+    if (F[j] < Infinity) { if (F[j] === 0) w = -2; else for (let q = 0; q < 8; q++) { const i = j - step[q]; if (F[i] <= g && F[i] < F[j] && over(i, q, j) === F[j]) { two = F[i] === g; g = F[i]; w = q; } } }
+    way[j] = w; if (two) twin.add(j); else if (twin.size) twin.delete(j);
+    const c = at(j); f.next[c] = w < 0 ? w : c - (NBY[w] * nx + NBX[w]);
+  }
+  R.grid = E;
+  if (twin.size) { const w = undecided(R, E, step, heap); for (const j of twin) { const c = at(j), q = w[j]; f.next[c] = c - (NBY[q] * nx + NBX[q]); } }
+  return f;
+}
+// The plain search once more, for the ways on of a field's undecided cells: it stops as soon as the last of them has its own.
+function undecided(R, E, step, heap) {
+  const { C, Z } = E, { F: G, twin } = R, M = G.length, W = step[2], F = BF.F.fill(Infinity, 0, M), way = BF.way.fill(-1, 0, M); let last = 0, band = false;
+  for (const j of twin) if (C[j] === Infinity) band = true; else if (G[j] > last) last = G[j];
+  if (band) last = Infinity; Object.assign(BF, { C, Z, heap }); BF.step.set(step);
+  for (let y = R.gy0; y <= R.gy1; y++) for (let x = R.ga; x <= R.gb; x++) { const i = y * W + x; if (C[i] < Infinity) { F[i] = 0; way[i] = -2; heap.push(0, i); } }
+  inOrder(C, last);
+  if (band) {
+    last = 0; for (const j of twin) if (C[j] === Infinity && G[j] > last) last = G[j];
+    for (let i = 0; i < M; i++) if (F[i] < Infinity) for (let q = 0; q < 8; q++) if (C[i + step[q]] === Infinity && Z[i + step[q]] < Infinity) { heap.push(F[i], i); break; } // the route cells beside the band
+    inOrder(Z, last);
+  }
+  return way;
 }
 // The search itself, from the cells already put in: P is what each cell costs to cross (Infinity: closed; 0: open, but settled
 // before). F: how far each is from the goal, way: by which step of NB it was reached from the cell next on the route.
 // In order of distance, the plain way:
-function inOrder(P) {
+function inOrder(P, last) { // (last: how far to go)
   const { C, F, way, heap, step } = BF;
   while (heap.n) {
-    const i = heap.pop(), f = heap.top; if (f > F[i]) continue;
+    const i = heap.pop(), f = heap.top; if (f > F[i]) continue; if (f >= last) break;
     const ci = P[i] || C[i];
     for (let q = 0, open = 0; q < 8; q++) {
       const cut = NBC[q]; if ((open & cut) !== cut) continue; // no corner cutting
@@ -1025,6 +1177,7 @@ function inOrder(P) {
       if (nf < F[j]) { F[j] = nf; way[j] = q; heap.push(nf, j); }
     }
   }
+  heap.n = 0;
 }
 // The same without a heap: the cells wait in strips of CELL px of travel. No step is shorter than that (nothing is crossed faster
 // than open ground), so when the turn of a strip comes, all that lies in it is final, whatever the order within it. Of two ways
@@ -1056,17 +1209,17 @@ function strip(f, i) { // puts a cell into its strip
   BF.cell[e] = i; BF.on[e] = BF.head[t]; BF.head[t] = e;
 }
 function longer(t) { const h = new Int32Array(t * 2).fill(-1); h.set(BF.head); return (BF.head = h); }
-function doubtful() { // does a cell have two ways on that nothing tells apart? (about one field in twenty)
-  const { C, Z, F, way, step, even } = BF;
+function doubtful() { // the cells with two ways on that nothing tells apart (about one field in twenty has any)
+  const { C, Z, F, way, step, even } = BF, twin = new Set();
   for (let n = 0; n < even.length; n += 2) {
     const j = even[n], P = even[n + 1] === 1 ? C : Z, g = F[j - step[way[j]]]; let c = 0;
     for (let q = 0; q < 8; q++) {
       const i = j - step[q], cut = NBC[q]; if (!(F[i] === g) || (cut && (P[j - NBX[q]] === Infinity || P[j - (step[q] - NBX[q])] === Infinity))) continue;
       if (g + NBH[q] * ((P[i] || C[i]) + P[j]) === F[j]) c++;
     }
-    if (c > 1) return true;
+    if (c > 1) twin.add(j);
   }
-  return false;
+  return twin;
 }
 let BF = null; // buildField's working arrays
 // Travel cost of a cell inside the clearance band (passable ground, but closer to an obstacle than routes may go); it keeps
@@ -1077,39 +1230,47 @@ function zcost(map, m, j, minSdf) {
 }
 // march fields are stored by key: movement type and side, and on the island which enemy base
 const fieldKey = (map, m, side, goal) => map.kind === 'island' ? m * 4 + side * 2 + (goal ? 1 : 0) : m * 2 + side;
-function rebuildField(map, k) { return map.kind === 'island' ? buildField(map, k >> 2, (k >> 1) & 1, k & 1) : buildField(map, k >> 1, k & 1, 0); }
+function rebuildField(map, k) { const f = map.flow[k]; return map.kind === 'island' ? refit(map, k >> 2, (k >> 1) & 1, k & 1, f) : refit(map, k >> 1, k & 1, 0, f); }
 function field(map, m, side, goal) {
   const k = fieldKey(map, m, side, goal);
   if (!map.flow[k]) { map.flow[k] = buildField(map, m, side, goal); map.flowVer[k] = map.costVer; } // tagged with the cost grid it was built from: one built while a rebuild is pending is rebuilt after it
   return map.flow[k];
 }
 // A* toward a target cell (bounded); falls back to the reachable cell closest to the target
-let AS = null;
+// Units ask for the same way again and again, four times a second (one in five times on average, and most of the dear ones, that find no
+// way): the answers are kept until the ground changes. (KNOWN: per question; like all of this, never part of the battle's state)
+let AS = null, KNOWN = { map: null, ver: 0, costVer: 0, at: new Map() };
 function astar(map, m, i0, i1, maxExp, rad) {
+  if (KNOWN.map !== map || KNOWN.ver !== map.ver || KNOWN.costVer !== map.costVer || KNOWN.at.size > 4000) KNOWN = { map, ver: map.ver, costVer: map.costVer, at: new Map() };
+  const key = i0 * map.N + i1; let l = KNOWN.at.get(key); if (l) for (const k of l) if (k.m === m && k.rad === rad && k.maxExp === maxExp) return k.way;
+  const way = search(map, m, i0, i1, maxExp, rad); if (!l) KNOWN.at.set(key, l = []); l.push({ m, rad, maxExp, way }); return way;
+}
+function search(map, m, i0, i1, maxExp, rad) {
   const { nx, N } = map, cost = map.cost[m];
   if (!AS || AS.N !== N) AS = { N, g: new Float64Array(N), par: new Int32Array(N), stamp: new Uint32Array(N), shut: new Uint32Array(N), s: 0, heap: new Heap(2048) };
   const A = AS; A.s++; const st = A.s, heap = A.heap; heap.n = 0;
   const tx = i1 % nx, ty = (i1 / nx) | 0, rmin = rad ? rad * 0.9 : Infinity, ya = m >= SHIP ? 0 : map.cy0, yb = m >= SHIP ? map.ny - 1 : map.cy1; // (ships sail every row)
-  const { g: G, par, stamp, shut: S } = A, hOf = (x, y) => { const dx = Math.abs(x - tx), dy = Math.abs(y - ty); return CELL * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)); };
-  let best = i0, bh = hOf(i0 % nx, (i0 / nx) | 0), exp = 0;
+  const { g: G, par, stamp, shut: S } = A, DI = Math.SQRT2 - 1, step = [1, -1, nx, -nx, nx + 1, 1 - nx, nx - 1, -nx - 1]; // (step: NB in cells)
+  const x0 = Math.abs(i0 % nx - tx), y0 = Math.abs(((i0 / nx) | 0) - ty); // how far a cell is from the target at least: CELL * (the longer way along x or y + DI * the shorter)
+  let best = i0, bh = CELL * (Math.max(x0, y0) + DI * Math.min(x0, y0)), exp = 0;
   G[i0] = 0; par[i0] = -1; stamp[i0] = st; heap.push(bh, i0);
   while (heap.n && exp < maxExp) {
     const i = heap.pop();
     if (S[i] === st) continue;
     S[i] = st; exp++;
-    const cx = i % nx, cy = (i / nx) | 0, hi = hOf(cx, cy); if (hi < bh) { bh = hi; best = i; }
+    const cy = (i / nx) | 0, cx = i - cy * nx, ax = cx < tx ? tx - cx : cx - tx, ay = cy < ty ? ty - cy : cy - ty, hi = CELL * (ax > ay ? ax + DI * ay : ay + DI * ax); if (hi < bh) { bh = hi; best = i; }
     if (i === i1) { best = i; break; }
-    const gi = G[i], ci = cost[i] < Infinity ? cost[i] : Math.min(4, zcost(map, m, i, -Infinity));
+    const gi = G[i], ci = cost[i] < Infinity ? cost[i] : Math.min(4, zcost(map, m, i, -Infinity)), edge = cx === 0 || cx === nx - 1 || cy <= ya || cy >= yb;
     for (let q = 0, open = 0; q < 8; q++) {
       const cut = NBC[q]; if ((open & cut) !== cut) continue; // no corner cutting
-      const x = cx + NBX[q], y = cy + NBY[q], off = y < ya || y > yb;
-      if (x < 0 || x >= nx || (off && q > 1)) continue; // (q 0, 1 beside a start off the land's rows: no way on, but no corner in the way either)
-      const j = y * nx + x; let cj = cost[j];
+      const x = cx + NBX[q], y = cy + NBY[q], off = edge && (y < ya || y > yb);
+      if (edge && (x < 0 || x >= nx || (off && q > 1))) continue; // (q 0, 1 beside a start off the land's rows: no way on, but no corner in the way either)
+      const j = i + step[q]; let cj = cost[j];
       if (cj === Infinity) { if (rmin < Infinity) cj = zcost(map, m, j, rmin); if (cj === Infinity) continue; } // the band, where this unit fits
       open |= 1 << q;
       if (off || S[j] === st) continue;
       const ng = gi + CELL * NBL[q] * (ci + cj) * 0.5;
-      if (stamp[j] !== st || ng < G[j]) { stamp[j] = st; G[j] = ng; par[j] = i; heap.push(ng + hOf(x, y), j); }
+      if (stamp[j] !== st || ng < G[j]) { stamp[j] = st; G[j] = ng; par[j] = i; const dx = x < tx ? tx - x : x - tx, dy = y < ty ? ty - y : y - ty; heap.push(ng + CELL * (dx > dy ? dx + DI * dy : dy + DI * dx), j); }
     }
   }
   const path = []; for (let c = best; c !== -1 && c !== i0; c = A.par[c]) path.push(c);
@@ -1215,9 +1376,9 @@ const SEA_GOAL = 298; // px short of where the field begins (map.x0) on the enem
 function seaGrid(map, m) {
   const { nx, ny, N } = map, sp = SPEED[m], cl = CLEAR[m], blocked = new Uint8Array(N);
   for (let i = 0; i < N; i++) { const cx = i % nx, cy = (i / nx) | 0; blocked[i] = !sp[map.type[i]] || cx === 0 || cy === 0 || cx === nx - 1 || cy === ny - 1 ? 1 : 0; }
-  const dOut = edt(blocked, nx, ny, 1), dIn = edt(blocked, nx, ny, 0), sdf = new Float32Array(N), cost = new Float32Array(N).fill(Infinity);
+  const g = { mask: blocked, dOut: edt(blocked, nx, ny, 1), dIn: edt(blocked, nx, ny, 0) }, sdf = new Float32Array(N), cost = new Float32Array(N).fill(Infinity);
   for (let i = 0; i < N; i++) {
-    sdf[i] = blocked[i] ? -(dIn[i] - CELL / 2) : dOut[i] - CELL / 2;
+    sdf[i] = sdfOf(g, i);
     if (blocked[i] || sdf[i] < cl) continue;
     const prox = sdf[i] - cl; // routes keep a little off the shore
     cost[i] = 1 / sp[map.type[i]] * (1 + (prox < 24 ? 0.5 * (1 - prox / 24) : 0));
@@ -1562,11 +1723,17 @@ function kept(u, ex, ey, sp) {
 const PW = 22, PD = PW * 2 + 1, PN = PD * PD, PLAN_WORK = 2400, CROWD = 2.5, CROWD_MARCH = 4, PLAN_STEPS = 900, LOYAL = 120, TURN = 20;
 const pO = new Uint8Array(PN), pZ = new Uint8Array(PN), pF = new Int32Array(PN), pT = new Float64Array(PN), pG = new Float64Array(PN), pP = new Int16Array(PN), pC = new Uint8Array(PN), pL = new Int16Array(PN), pHeap = new Heap(4096);
 let pX = 0, pY = 0, pS = 1; const pCX = new Float64Array(PD), pCY = new Float64Array(PD); // (where the columns and the rows of squares lie)
-// The squares whose middle lies within r of (x, y) get at least v: for pO, for the other two. (written out for each of them: most
-// of what finding a way costs)
-function disc(x, y, r, v) {
+// The squares whose middle lies within r of (x, y) get at least 1, those within r2 (never more than r) 2: for pO. Below, for the other
+// two. (written out for each of them: most of what finding a way costs)
+const pDX = new Float64Array(PD);
+function disc(x, y, r, r2) {
   const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS)), rr = r * r;
-  for (let cy = r0; cy <= r1; cy++) { const dy = pCY[cy] - y, w = rr - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pCX[cx] - x; if (dx * dx <= w && pO[k] < v) pO[k] = v; } }
+  if (c0 > c1) return; for (let cx = c0; cx <= c1; cx++) { const dx = pCX[cx] - x; pDX[cx] = dx * dx; }
+  for (let cy = r0; cy <= r1; cy++) {
+    const dy = pCY[cy] - y, dd = dy * dy, w = rr - dd, w2 = r2 < 0 ? -1 : r2 * r2 - dd, o = cy * PD;
+    let a = c0, b = c1; while (a <= b && pDX[a] > w) a++; while (b > a && pDX[b] > w) b--; // (from a to b: within r)
+    for (; a <= b; a++) if (pDX[a] <= w2) pO[o + a] = 2; else if (pO[o + a] === 0) pO[o + a] = 1;
+  }
 }
 function discZ(x, y, r) {
   const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS)), rr = r * r;
@@ -1592,9 +1759,9 @@ function plan(s, i, u, gx, gy, need, t, march, walls, hurts) {
     const j = nb[k], o = bU[j], w = (R + bR[j]) * FULL;
     if (bS[j] !== me) {
       if (bH[j] === DUG) continue;
-      if (bH[j] === STANDS) { disc(bX[j], bY[j], w, 1); disc(bX[j], bY[j], bF[i] + bF[j], 2); }
+      if (bH[j] === STANDS) disc(bX[j], bY[j], w, bF[i] + bF[j]);
       if (hurts && o !== t && o.alive && hurts(s, u, o)) discF(bX[j], bY[j], reach + bR[j] - 1.5, j + 1);
-    } else if (bH[j] !== WALKS) { disc(bX[j], bY[j], w, 1); if (bH[j] === STANDS) disc(bX[j], bY[j], bP[i] + bP[j], 2); }
+    } else if (bH[j] !== WALKS) disc(bX[j], bY[j], w, bH[j] === STANDS ? bP[i] + bP[j] : -1);
     else if (o.detour && o.detour.end) discZ(o.detour.ex, o.detour.ey, w);
   }
   if (walls) for (const b of walls) { // enemy walls: he goes round their ends
@@ -2108,25 +2275,9 @@ function update(s, dt) {
   burn(s, dt || 1 / 30);
   if (map.dirty && s.t >= (map.rebuildAt || 0)) { map.dirty = false; map.rebuildAt = s.t + 0.75; derive(map); map.costVer = map.ver; }
   const k = staleField(map);
-  if (k >= 0) { const A = AHEAD.get(map); map.flow[k] = A && A.k === k && A.ver === map.ver && A.cost === map.cost ? A.field : rebuildField(map, k); map.flowVer[k] = map.ver; AHEAD.delete(map); }
+  if (k >= 0) { map.flow[k] = rebuildField(map, k); map.flowVer[k] = map.ver; }
 }
 const staleField = map => { if (!map.dirty && map.costVer === map.ver) for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver) return k; return -1; };
-// The page calls this in frames that play no step: the next piece of that work is done there and then, beside the battle, and
-// update() picks it up when its step comes. It changes nothing in the battle (nor in a snapshot, nor between two players online):
-// the pieces are worked out from the ground alone, and are only used if the ground is still the same.
-const AHEAD = new WeakMap();
-function ahead(s) {
-  const map = s.map; if (!map || !map.flow) return false;
-  const A = AHEAD.get(map);
-  if (map.dirty) {
-    if (A && A.seen === map.ver) return false;
-    const list = DONE.get(map) || []; if (!DONE.has(map)) DONE.set(map, list);
-    for (let m = 0; m < NMOB; m++) { const n = list.length; distances(map, m, list, []); if (list.length > n) return true; }
-    AHEAD.set(map, { seen: map.ver }); return false;
-  }
-  const k = staleField(map); if (k < 0 || (A && A.k === k && A.ver === map.ver && A.cost === map.cost)) return false;
-  AHEAD.set(map, { k, ver: map.ver, cost: map.cost, field: rebuildField(map, k) }); return true;
-}
 
 // ---------------------------------------------------------------- snapshots (online play, lockstep.js)
 // The distance fields, cost grids and march fields are about 1.8 MB of numbers, all worked out from the cell types. A snapshot
@@ -2237,7 +2388,7 @@ const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 21661
 const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
   seaType, seaDepth, seaHW, seaInn, backInn, seaFace, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
-  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, stride, tight, pace, collide, afterMove, update, ahead, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, stride, tight, pace, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);

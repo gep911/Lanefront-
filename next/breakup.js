@@ -178,7 +178,7 @@ export function createBreakup(ctx) {
   function mesh(pool, kit, q) { // -> its part in a ruin, null: no room for so many pieces
     const n = kit.pieces.length; let at = room(n); while (at < 0 && spare(true)) at = room(n); if (at < 0) return null; let v = kit.shows.find(v => v.of.length < COPIES);
     if (!v) { const g = new THREE.InstancedBufferGeometry(); for (const k of kit.attrs) g.setAttribute(k, kit.share[k]); g.setIndex(kit.index); const a = new Float32Array(COPIES * 20); kit.shows.push(v = { g, a, buf: instanced(g, a), m: drawn(g, pool.mesh, 'ruin:' + pool.key), of: [], last: age }); }
-    const soot = !q.char ? 0 : q.char < 0.2 ? 0.16 : q.char < 0.35 ? 0.3 : 0.45, m = pool.mesh, part = { kit, v, at, a: Float32Array.of(0, 0, 0, 0, 1, 0, 0, 0, q.c[0], q.c[1], q.c[2], 0, 0, 0, soot, 1e5, 0, at + 1, 0, 0), bs: q.bs, x: q.x, y: q.y, z: q.z, far: q.R * 1.5 + q.top, bed: null, like: [pool.mat.uuid, kit.attrs, q.c, soot, m.castShadow, m.receiveShadow].join('|') };
+    const soot = !q.char ? 0 : q.char < 0.2 ? 0.16 : q.char < 0.35 ? 0.3 : 0.45, m = pool.mesh, part = { kit, v, at, a: Float32Array.of(0, 0, 0, 0, 1, 0, q.roof || 0, 0, q.c[0], q.c[1], q.c[2], 0, 0, 0, soot, 1e5, 0, at + 1, 0, 0), bs: q.bs, x: q.x, y: q.y, z: q.z, far: q.R * 1.5 + q.top, bed: null, like: [pool.mat.uuid, kit.attrs, q.c, soot, q.roof || 0, m.castShadow, m.receiveShadow].join('|') };
     if (!v.of.length) scene.add(v.m); v.of.push(part); copies(v); return part;
   }
   function copies(v) { v.of.forEach((p, i) => v.a.set(p.a, i * 20)); v.g.instanceCount = v.of.length; v.buf.needsUpdate = true; v.last = age; if (v.of.length) fit(v); else scene.remove(v.m); }

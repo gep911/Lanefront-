@@ -17,7 +17,8 @@ const C = 10, M = 130, TOP = 6, EVERY = 0.1, GLOW = 0.45; // a cell (px of the l
 const all = v => uniform(v).setGroup(renderGroup), tex = new THREE.DataTexture(new Uint8Array(4 * 4), 2, 2, THREE.RGBAFormat, THREE.UnsignedByteType);
 tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true;
 const map = texture(tex), at = all(new THREE.Vector4());
-export const HEARTH = { on: all(0), t: all(0) }; // on: 0 by day .. 1 at night
+const NOON = 0.42; // by day no lamp shows, but what burns still reddens the ground beside it: this much of its light at night ("the fires light almost nothing", every critic)
+export const HEARTH = { on: all(0), t: all(0) }; // on: how strong lamplight and firelight are, NOON by day .. 1 at night
 // the lamplight that falls on a white sheet at P (a number of times the light of the night itself)
 export const hearthAt = P => {
   const v = map.sample(vec2(P.x.mul(at.x).add(at.y), P.z.mul(at.z).add(at.w))).level(0).toVar(), high = max(P.y, 0).div(v.a.mul(56).add(7));
@@ -34,11 +35,12 @@ const LIGHTS = {
   dwf: [FIRE, '#ff8f3a', '#ff9a45', '#ffae5c', '#ffa24a'], orc: ['#ff8436', '#ff7a30', '#ff8a3c', '#c8ff5e', '#ff6a36']
 };
 const KNOWN = new Map(), hue = (race, age) => { const k = (LIGHTS[race] || LIGHTS.hum)[Math.max(0, Math.min(4, age - 1))]; let c = KNOWN.get(k); if (!c) { c = lin(k); KNOWN.set(k, c = [c[0] / 0.86, c[1], c[2] / 1.2]); } return c; };
-const BURN = (() => { const c = lin(FIRE); return [c[0] / 0.86, c[1], c[2] / 1.2]; })();
-const hash = (n, k) => { const v = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+const BURN = (() => { const c = lin('#ffb869'); /* (the light of a fire is yellower than its flames: any redder and the soil round a wreck was raw meat) */ return [c[0] / 0.86, c[1], c[2] / 1.2]; })();
+const clampTo = v => v < 0 ? 0 : v > 1 ? 1 : v, hash = (n, k) => { const v = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
 
 export function createHearth(scene, S) {
-  let w = 2, h = 2, base = null, back = null, heat = null, bytes = null, wait = 0, key = 0, was = -1, count = false, dirty = false, warmth = 0; const list = [], job = []; let at0 = 0;
+  let w = 2, h = 2, base = null, back = null, heat = null, bytes = null, wait = 0, key = 0, was = -1, count = false, dirty = false, warmth = 0, lamps = 0, part = 0; // (lamps: how brightly the houses are lit, 0 by day; part: that beside HEARTH.on, as the map was last painted)
+  const list = [], job = []; let at0 = 0;
   // ---- the lanterns
   const CAP = 600, quad = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', quad.attributes.position); g.setIndex(quad.index);
   const cards = new THREE.InstancedInterleavedBuffer(new Float32Array(CAP * 8), 8); cards.setUsage(THREE.StreamDrawUsage);
@@ -98,31 +100,31 @@ export function createHearth(scene, S) {
       w = Math.ceil(S.W / C) + 1; h = Math.ceil((S.H + 2 * M) / C) + 1; base = new Float32Array(w * h * 4); back = new Float32Array(w * h * 4); heat = new Float32Array(w * h); bytes = new Uint8Array(w * h * 4);
       tex.dispose(); tex.image = { data: bytes, width: w, height: h }; tex.needsUpdate = true; at.value.set(1 / (C * w), (S.W / 2 + C / 2) / (C * w), 1 / (C * h), (S.MID + M + C / 2) / (C * h)); api.clear();
     },
-    clear() { list.length = job.length = at0 = 0; was = -1; key = 0; count = false; warmth = 0; if (!base) return; base.fill(0); heat.fill(0); bytes.fill(0); tex.needsUpdate = true; g.instanceCount = 0; },
-    get lit() { return HEARTH.on.value > 0.004; },
+    clear() { list.length = job.length = at0 = 0; was = -1; part = 0; key = 0; count = false; warmth = 0; if (!base) return; base.fill(0); heat.fill(0); bytes.fill(0); tex.needsUpdate = true; g.instanceCount = 0; },
+    get lit() { return lamps > 0.004; },
     // o: x, z (where), r (its size), y (the ground there), race, age, k (how bright), lamps (how many lanterns), at (how high they hang), up (0 .. 1: how high its walls are lit), turn (1 / -1: which side the player looks from)
     house(id, x, z, r, y, race, age, k = 1, lampsN = 1, high = 8, up = 0.2, turn = 1) { key = (key * 31 + id * 7 + age * 3 + ((x * 2) | 0)) | 0; if (count) list.push({ id, x, z, r, y, c: hue(race, age), k, lamps: lampsN, at: high, up, turn }); },
     // a flame at (x, z), so big
     fire(x, z, big = 1) {
       if (!heat || !(HEARTH.on.value > 0.004)) return; const fx = (x + S.W / 2) / C, fz = (z + S.MID + M) / C, i = Math.round(fx), j = Math.round(fz), R = 7; warmth = 1;
-      for (let b = Math.max(0, j - R); b <= Math.min(h - 1, j + R); b++) for (let a = Math.max(0, i - R); a <= Math.min(w - 1, i + R); a++) { const d2 = (a - fx) ** 2 + (b - fz) ** 2, t = 1 - d2 / (R * R); if (t > 0) heat[b * w + a] += 0.4 * big * t * t / (1 + d2 * 0.4); }
+      for (let b = Math.max(0, j - R); b <= Math.min(h - 1, j + R); b++) for (let a = Math.max(0, i - R); a <= Math.min(w - 1, i + R); a++) { const d2 = (a - fx) ** 2 + (b - fz) ** 2, t = 1 - d2 / (R * R); if (t > 0) heat[b * w + a] += 0.5 * big * t * t / (1 + d2 * 0.27); }
     },
     // once a picture, after the houses; dark: how dark it is (0 .. 1), clock: the battle's
     end(dt, dark, clock) {
-      HEARTH.on.value = dark; HEARTH.t.value = clock % 4096; mesh.visible = dark > 0.004 && g.instanceCount > 0; wet.visible = mesh.visible && SUN.wet.value > 0.02; if (!base) { key = 0; return; }
-      if (dark > 0.004) {
-        if (count) { was = key; count = false; job.push(...list); list.length = 0; back.fill(0); if (!job.length) { base.fill(0); dirty = true; g.instanceCount = 0; } } // (this picture's houses were written down)
-        else if (key !== was && !job.length) count = true; // one came or went: write them down in the next picture
-        if (job.length) paint();
-        wait += dt; if (dirty || (warmth && wait >= EVERY)) {
-          const cool = Math.exp(-wait / GLOW); wait = 0; dirty = false; let top = 0;
-          for (let n = 0, q = 0; n < heat.length; n++, q += 4) {
-            const f = heat[n]; if (f > top) top = f; heat[n] = f < 1e-3 ? 0 : f * cool; const e = f > 0 ? 2.6 * (1 - Math.exp(-f / 1.7)) : 0, r = base[q] + BURN[0] * e, gg = base[q + 1] + BURN[1] * e, b = base[q + 2] + BURN[2] * e, u = base[q + 3];
-            bytes[q] = r > 0 ? Math.min(255, Math.sqrt(r / TOP) * 255) : 0; bytes[q + 1] = gg > 0 ? Math.min(255, Math.sqrt(gg / TOP) * 255) : 0; bytes[q + 2] = b > 0 ? Math.min(255, Math.sqrt(b / TOP) * 255) : 0; bytes[q + 3] = Math.max(u, Math.min(0.35, f * 0.3)) * 255;
-          }
-          if (top < 1e-3) warmth = 0; tex.needsUpdate = true;
+      dark = Math.max(dark, 0.7 * clampTo((SUN.storm.value - 0.35) / 0.4)); // (under a storm's lid the lamps are lit by day too, and fires redden the wet ground)
+      lamps = dark; HEARTH.on.value = Math.max(dark, NOON); HEARTH.t.value = clock % 4096; { const v = dark / HEARTH.on.value; if (Math.abs(v - part) > 0.02 || (v !== part && (v === 0 || v === 1))) { part = v; dirty = true; } } mesh.visible = dark > 0.004 && g.instanceCount > 0; wet.visible = mesh.visible && SUN.wet.value > 0.02; if (!base) { key = 0; return; }
+      if (dark <= 0.004) { list.length = 0; count = false; was = -1; } // (by day: only fires)
+      else if (count) { was = key; count = false; job.push(...list); list.length = 0; back.fill(0); if (!job.length) { base.fill(0); dirty = true; g.instanceCount = 0; } } // (this picture's houses were written down)
+      else if (key !== was && !job.length) count = true; // one came or went: write them down in the next picture
+      if (job.length) paint();
+      wait += dt; if (dirty || (warmth && wait >= EVERY)) {
+        const cool = Math.exp(-wait / GLOW); wait = 0; dirty = false; let top = 0;
+        for (let n = 0, q = 0; n < heat.length; n++, q += 4) {
+          const f = heat[n]; if (f > top) top = f; heat[n] = f < 1e-3 ? 0 : f * cool; const e = f > 0 ? 2.1 * f / (f + 3.4) : 0, near = 0.84 + 0.28 * e, r = base[q] * part + BURN[0] * e, gg = base[q + 1] * part + BURN[1] * e * near, b = base[q + 2] * part + BURN[2] * e * near, u = base[q + 3] * part; // (golden at the fire, deep red where it only just reaches; it never fills up to one flat sheet)
+          bytes[q] = r > 0 ? Math.min(255, Math.sqrt(r / TOP) * 255) : 0; bytes[q + 1] = gg > 0 ? Math.min(255, Math.sqrt(gg / TOP) * 255) : 0; bytes[q + 2] = b > 0 ? Math.min(255, Math.sqrt(b / TOP) * 255) : 0; bytes[q + 3] = Math.max(u, Math.min(0.35, f * 0.3)) * 255;
         }
-      } else if (warmth) { heat.fill(0); warmth = 0; }
+        if (top < 1e-3) warmth = 0; tex.needsUpdate = true;
+      }
       key = 0;
     },
     get map() { return { w, h, C, bytes, lamps: g.instanceCount }; }

@@ -9,6 +9,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { createAgain } from './again.js';
 import { AIR } from './air.js';
+import { FRONT } from './front.js';
 import { LOOK, ON, createFinish } from './finish.js';
 import { behind, markBattle } from './frame.js';
 import { LAMP, LitMaterial, SHADE, createShadow } from './light.js';
@@ -157,23 +158,38 @@ function battleLight(renderer, scene, camera) {
       time(t, dt, turn, seed, far) {
         sky.step(t, dt, turn, seed); const w = SUN.storm.value, low = 1 - smooth(0.25, 0.75, sky.up), dawn = sky.hour < 12 ? 1 - smooth(6.5, 10, sky.hour) : 0.7 * smooth(16.5, 19, sky.hour);
         SUN.dir.value.copy(sky.dir); SUN.col.value.copy(sky.gap); SUN.hue.value.copy(sky.gapHue); SUN.flash.value = 1;
+        // by a low sun and by the moon (gold) the land keeps broken light: long shadows and lit sides, or it is one brown or blue veil without a key
+        const gold = Math.max(sky.night, 1 - smooth(0.12, 0.5, sky.up)) * (1 - w), day = (1 - gold) * (1 - w);
         // thin air at noon, mist in the morning and the evening, thick weather in a storm
-        AIR.far.value = mixed(0.2 + 0.06 * low, 0.5, w); LOW.cover.value = 0.2 + 0.12 * dawn + 0.14 * w; LOW.thin.value = 0.1 + 0.2 * dawn * (1 - w) + 0.24 * w; // (little haze in the evening: over brown land it made the battles muddy)
+        AIR.far.value = mixed(0.58 + 0.2 * low, 0.66, w); LOW.cover.value = 0.2 + 0.12 * dawn + 0.14 * w; LOW.thin.value = 0.11 + 0.42 * gold * (1 - 0.35 * sky.night) + 0.1 * w; // (the far air has a colour of its own by the hour: sky.js SCRIPT; gold: thick enough by a low light that a tree, a cliff, a column of smoke throws a shaft one can see)
         AIR.mist.value.setRGB(mixed(sky.rim.x, SUN.air.value.x, 0.45) * 0.82, mixed(sky.rim.y, SUN.air.value.y, 0.45) * 0.82, mixed(sky.rim.z, SUN.air.value.z, 0.45) * 0.82);
-        const A = SUN.air.value, B = sky.gap; AIR.lit.value.setRGB(A.x * 1.1 + B.x * 0.5, A.y * 1.1 + B.y * 0.5, A.z * 1.1 + B.z * 0.5);
+        const A = SUN.air.value, B = sky.gap, sunny = mixed(0.42, 0.5, Math.max(low, sky.night)); AIR.lit.value.setRGB(A.x * 1.1 + B.x * sunny, A.y * 1.1 + B.y * sunny, A.z * 1.1 + B.z * sunny);
+        FRONT.hush.value = (mixed(0.36, 0.3, gold) + 0.26 * sky.night) * (1 - 0.85 * w); FRONT.dusk.value = mixed(0.18, 0.1, Math.max(gold, w)); FRONT.deep.value = 0.6 + 0.2 * sky.night; LOW.glow.value = Math.max(gold, 0.6 * w); LOOK.fight.value = 1.2 + (0.1 * w + 0.18 * gold) * (1 - sky.night) - 0.04 * sky.night; 
+        // (ember: as the sun goes under, and before it comes up, its side of the land still glows, and the other is blue already. Gone before the moon takes over, on the other side)
+        const H = sky.hour, ember = Math.max(smooth(17.9, 18.7, H) * (1 - smooth(18.95, 19.28, H)), smooth(4.75, 5.1, H) * (1 - smooth(5.4, 6.4, H))) * (1 - w);
+        LOOK.side.value = Math.max((0.25 + 0.75 * gold) * (1 - w) * (1 - 0.8 * sky.night), ember); LOOK.glare.value = (0.02 + 0.09 * gold * (1 - 0.8 * sky.night)) * (1 - 0.6 * w) + 0.13 * ember;
+        // shafts under the holes in the clouds: a breath of them at noon, more by a low light, most in a storm's thick air; and there the rain behind the fight
+        LOW.shafts.value = (0.00008 + 0.00031 * gold * (1 - 0.45 * sky.night)) * (1 - w) + 0.00026 * w * (1 - 0.3 * sky.night); LOW.curtain.value = 0.0008 * sky.rain; LOW.still.value = 0.78 * sky.night;
+        { const g = gold * (1 - sky.night), d = 1 - smooth(-0.07, 0.03, sky.up); LOW.gilt.value.set(1 + g * mixed(0.08, 0.04, d), 1 + g * mixed(0.08, 0.06, d), 1 - g * mixed(0.16, 0.06, d)); } // (dust makes gold of it: the light itself is orange, and orange over blue shade is mauve)
         // the edges of shadows: sharp near what throws them, wide under a tall tower or a tree; washed out by a storm's light
         SHADE.soft.value = mixed(0.045, 0.16, w); SHADE.wide.value = Math.min(26, 13 * (1 + w * 0.6) * Math.max(1, far / 1100));
         // the grade. AgX alone leaves the picture between a dark and a pale grey: this stretches it to a true black and a true white.
         // Warm lights over cool shadows early and late, plain at noon, cool and pale in a storm
-        const warm = low * (1 - w) * (1 - sky.night), white = mixed(1.18, 1.16, w), black = mixed(-0.036, -0.032, w) + 0.014 * bare;
-        LOOK.gain.value.set(white * (1.015 + 0.025 * warm - 0.02 * w), white, white * (0.985 - 0.035 * warm + 0.03 * w)); LOOK.lift.value.set(black - 0.003 * warm, black, black + 0.004 + 0.008 * warm + 0.004 * w); LOOK.colour.value = mixed(1.26, 1.06, w) - 0.1 * bare; LOOK.contrast.value = mixed(1.53, 1.55, w) - 0.04 * bare;
-        // depth of field: only the far side of a low view goes soft, a little
-        const p = Math.asin(Math.max(-1, Math.min(1, -V3.set(0, 0, -1).transformDirection(camera.matrixWorld).y))), s = 1 - smooth(0.62, 1.05, p); LOOK.focus.value.set(far, far * 0.42, 2.6 * s, 0);
+        const warm = low * (1 - w) * (1 - sky.night), cold = sky.night * (1 - 0.4 * w), white = 1.18 + 0.04 * day, black = mixed(-0.036, -0.022, w) + 0.022 * day * (1 - w) + 0.014 * bare + 0.02 * cold;
+        LOOK.gain.value.set(white * (1.015 + 0.025 * warm - 0.02 * w - 0.055 * cold), white * (1 - 0.01 * cold), white * (0.985 - 0.035 * warm + 0.03 * w + 0.1 * cold)); LOOK.lift.value.set(black - 0.003 * warm, black + 0.003 * cold, black + 0.004 + 0.008 * warm + 0.004 * w + 0.012 * cold); LOOK.colour.value = mixed(1.26, 1.06, w) - 0.1 * bare; LOOK.contrast.value = mixed(1.53, 1.5, w) - 0.13 * day * (1 - w) + 0.07 * gold - 0.04 * bare; LOOK.crisp.value = 1.2 + 0.45 * sky.night; LOOK.night.value = sky.night; LOOK.foot.value = 0.32 + 0.06 * gold * (1 - sky.night) + 0.04 * w;
+        { const e = camera.matrixWorld.elements, d = sky.dir, x = d.x * e[0] + d.y * e[1] + d.z * e[2], y = d.x * e[4] + d.y * e[5] + d.z * e[6], l = Math.hypot(x, y) || 1, against = Math.max(0, -d.x * e[8] - d.y * e[9] - d.z * e[10]); LOOK.toward.value.set(x / l, -y / l, (0.42 * day + (1.1 - 0.3 * sky.night) * gold + 0.7 * w) * (0.85 + 0.75 * against)); } // (the bright edges: finish.js)
+        // (toe was 0.24 by day and a fifth of the picture was black: the armies went under in it. The frames that critics liked best have 1 to 6 in a hundred)
+        // a photograph's dark: by day and in a storm the shade goes down and blue, what the sun reaches stays up and warm (the gold hours and the moon have it already)
+        LOOK.toe.value = 0.1 * day + (0.06 * w + 0.03 * gold) * (1 - sky.night) - 0.05 * sky.night; { const g = gold * (1 - sky.night); LOOK.cool.value.set(1 - 0.09 * day - 0.12 * w - 0.03 * g, 1 + 0.005 * day + 0.015 * w, 1 + 0.09 * day + 0.07 * w + 0.12 * g); } // (by a low sun too: deep shade is blue and full of the sky, never a green black)
+        LOOK.warm.value.set(1 + 0.03 * day, 1, 1 - 0.05 * day + 0.01 * w); LOOK.calm.value = mixed(0.94, 0.68, sky.night * (1 - w)); LOOK.vivid.value = mixed(1.12, 0.94, sky.night); LOOK.grain.value = 0.04 * (1 - 0.5 * sky.night); // (by the moon the eye sees little colour: so the fires have it to themselves)
+        // depth of field: from where a battle is watched all of it is sharp. Lower down the skyline goes soft, a little, and what stands right before the lens a
+        // lot; the whole fight, a hundred px before and behind its middle, never does
+        const p = Math.asin(Math.max(-1, Math.min(1, -V3.set(0, 0, -1).transformDirection(camera.matrixWorld).y))), s = 1 - smooth(0.5, 0.78, p), close = 1 - smooth(200, 430, far); LOOK.focus.value.set(far, 90 + far * 0.45, s * mixed(1.5, 2, close), Math.min(105 + far * 0.2, far * 0.58));
       },
       // lightning: a stroke's light and its shadows for the instant it is the brighter (dir), or a glow in the clouds (dir null)
       strike(k, dir) {
         const c = Math.min(1, k * 1.5); SUN.flash.value = 1 + k * 0.75; AIR.bolt.value.z = k * 0.85;
-        if (dir) { SUN.dir.value.copy(dir); SUN.col.value.lerp(V3.set(1.3, 1.45, 1.75).multiplyScalar(0.5 + k), c); SUN.hue.value.lerp(V3.set(0.9, 1.01, 1.23), c); }
+        if (dir) { SUN.dir.value.copy(dir); SUN.col.value.lerp(V3.set(1.3, 1.45, 1.75).multiplyScalar(0.5 + k), c); SUN.hue.value.lerp(V3.set(0.9, 1.01, 1.23), c); SUN.dim.value = mixed(SUN.dim.value, 1, c); } // (it strikes under the clouds: the whole land stands in it, with hard black shadows)
         const l = AIR.lit.value; l.r += k * 0.32; l.g += k * 0.36; l.b += k * 0.42;
       },
       aimSun() {}

@@ -242,15 +242,15 @@ export function createLively({ S, fx, world, X, Z, objs, pools, cam, screen, gho
   // ---------------------------------------------------------------- sold: taken down, not blown up
   function sold(r, src, x, z, yaw, bs, c, aux) {
     const b = r.o, def = b.def || {}, top = (src.top || 20) * bs, up = b.cons == null ? 1 : Math.max(0.12, b.cons || 0); if (def.cat === 'mine') return;
-    gone.push({ src, x, z, yaw, bs, c, aux, top, up, t: 0, R: radius(b, def, bs), age: b.age, wet: wet(def), own: mine(b), paid: false }); if (gone.length > 24) gone.shift();
+    gone.push({ src, x, z, yaw, bs, c, aux, roof: r.roof || 0, top, up, t: 0, R: radius(b, def, bs), age: b.age, wet: wet(def), own: mine(b), paid: false }); if (gone.length > 24) gone.shift();
     if (ours(b)) say('sell' + heavy(b.age), x, z, { gain: mine(b) ? 1 : 0.45 });
   }
   function takeDown(q) {
     const T = calm ? 0.25 : 0.6, e = (q.t += rt) / T, y = gy(q.x, q.z); if (e >= 1) return false;
     const w = e < 0.2 ? Math.sin(e / 0.2 * Math.PI) * 0.09 : 0, u = smooth((e - 0.15) / 0.85), s = q.bs * (1 + 0.09 * u - w * 0.4), h = q.top * q.up * (1 + w) * (1 - u);
-    q.src.put(q.x, 0, q.z, q.yaw, s, 0, 0, 0, q.c[0], q.c[1], q.c[2], 0.12 * (1 - e), q.aux, 0, 0, Math.max(0.4, h) / s);
+    q.src.put(q.x, 0, q.z, q.yaw, s, 0, q.roof, 0, q.c[0], q.c[1], q.c[2], 0.12 * (1 - e), q.aux, 0, 0, Math.max(0.4, h) / s);
     if (rt && Math.random() < rt * 26) { const px = q.x + rnd(-q.R, q.R) * 0.8, pz = q.z + rnd(-q.R, q.R) * 0.8; if (q.wet) fx.foam(px, world.water + 0.3, pz, 2, 0.6); else fx.dust(px, y + h + 3, pz, 9, 0.6); fx.chunks(px, y + h + 1, pz, 2, 22, q.age >= 3 ? STEEL : WOOD, { size: 1.3, life: 0.4 }); }
-    if (!q.paid && e > 0.42) { q.paid = true; if (q.own) { fx.chunks(q.x, y + 6, q.z, 14, 46, COINS, { size: 0.95, life: 0.4 }); fx.embers(q.x, y + 8, q.z, 14, 46, '#ffd75a'); halo(q.x, y, q.z, q.R * 0.5, q.R * 2.4, 0.45, 0.9); } if (!q.wet) { clear(q.x, q.z, q.R * 2.2); dustRing(q.x, y, q.z, q.R, 10, 32, 0.6); } }
+    if (!q.paid && e > 0.42) { q.paid = true; if (q.own) { fx.chunks(q.x, y + 6, q.z, 14, 46, COINS, { size: 0.95, life: 0.4, bright: true }); fx.embers(q.x, y + 8, q.z, 14, 46, '#ffd75a'); halo(q.x, y, q.z, q.R * 0.5, q.R * 2.4, 0.45, 0.9); } if (!q.wet) { clear(q.x, q.z, q.R * 2.2); dustRing(q.x, y, q.z, q.R, 10, 32, 0.6); } }
     return true;
   }
 

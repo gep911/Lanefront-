@@ -34,7 +34,10 @@ const FRONT = 2 * CELL_W; // 88
 // BACK further back, six more columns of the lock grid behind its HQ. The map grows by BACK at both ends and everything set from
 // the back of a base (the HQ, the wall line, the base's edge BASE_W, the build line) moves with it, so the field between the two
 // bases is as long as before. A distance from the HQ stays what it was (BASE_R).
-const BACK = 6 * CELL_W, MAP_W = 2400 + 2 * BACK + 2 * FRONT, SEA_W = MAP_W + 2 * BACK_SEA, BASE_R = 440; // 264; 3104; 3584
+// The ground between the two bases, wall ground to wall ground: 1392 until GEP 2026-12-27 ("Increase the map size between the two
+// players by 10%"). In steps of 16, so both halves of the map are whole terrain cells.
+const FIELD = 1536;
+const BACK = 6 * CELL_W, MAP_W = 1008 + FIELD + 2 * BACK + 2 * FRONT, SEA_W = MAP_W + 2 * BACK_SEA, BASE_R = 440; // 264; 3248; 3728 (1008: a base from its HQ's back row to the build line, twice)
 const ISLE_H = 1344 + 4 * SIDE; // two bases a side, each as deep as the lane, and the sea between them as wide as it was
 const MAPS = { lane: { W: MAP_W, H: LANE_H, np: 2 }, coast: { W: SEA_W, H: LANE_H + COAST_H, land: LANE_H, np: 2, sea: true }, island: { W: SEA_W, H: ISLE_H, np: 4, sea: true, dy: ISLE_H - LANE_H } }; // np: players (bases); every seat has its own unit cap (unitCap)
 let W = MAP_W, H = LANE_H, TOP = 36, BOT = LANE_H - 36, MID = (TOP + BOT) / 2, BASE_DY = 0, HAS_SEA = false;
@@ -1046,6 +1049,10 @@ if (RC) {
   for (const k in BUILDINGS) { const d = BUILDINGS[k]; if (d.unit && (d.cat === 'spawner' || d.cat === 'intel')) d.race = 'human'; }
   Object.assign(BUILDINGS, RB);
 }
+// Every unit of every race, on land, at sea and in the air, moves 10% slower (GEP 2026-12-27: "reduce movement speed of all unites
+// by 10%"). Last of all, so the races' units (made from the ones above) get it once too.
+const PACE_K = 0.9;
+for (const u of new Set(Object.values(UNITS))) u.speed *= PACE_K;
 // The six sea lines (see NAVAL_UNITS): each stands on the shore, and an Age-up refits it to the next one like any
 // building. Shared by every race. fishing: a Material building, the equal of the land one of its Age (GEP 2026-12-25: "Make sure
 // the sea material gathering building is equal that of the land"): price, draw and income are copied from it below, so the two
@@ -1116,6 +1123,10 @@ for (const d of Object.values(NAVAL_BUILDINGS)) if (d.fishing) { const L = Objec
 Object.assign(BUILDINGS, NAVAL_BUILDINGS);
 for (const b of Object.values(BUILDINGS)) { if (b.hp) b.hp *= HP_K; if (b.weapons) b.weapons.forEach(scaleW); }
 Object.values(HQ_GUN).forEach(scaleW);
+// Defenses attack 10% slower (GEP 2026-12-27: "reduce the attack speed of defenses by 10%"), every weapon of every one, sea
+// defenses too. Not the HQ's own guns, nor what only shoots down shells and strikes (ram, abm).
+const DEF_ROF_K = 0.9;
+for (const b of Object.values(BUILDINGS)) if (b.cat === 'defense' && b.weapons) for (const w of b.weapons) w.cd /= DEF_ROF_K;
 // Counter-artillery tells its rule from its numbers (ram), so the two never part.
 const RAM_WHAT = {
   gun: 'a rapid gun that shoots enemy artillery shells out of the air', laser: 'a laser that burns enemy artillery shells out of the sky',
