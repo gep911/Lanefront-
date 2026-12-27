@@ -614,7 +614,8 @@ export const RACE_LOOK = {
   dwf: { sx: 1.1, sy: 0.8, sz: 1.18, skin: '#d4a17a', hair: '#8a4a22', beard: true, mount: 'ram', heads: { kettle: 'dwarfhelm', nasal: 'dwarfhelm', greathelm: 'dwarfgreat' } }
 };
 const RACE_NAMES = { hum: 'hum', human: 'hum', humans: 'hum', humanity: 'hum', orc: 'orc', orcs: 'orc', elf: 'elf', elves: 'elf', dwf: 'dwf', dwarf: 'dwf', dwarves: 'dwf' };
-export function raceKey(r) { return RACE_NAMES[String(r || '').toLowerCase()] || 'hum'; }
+const SHORT = new Map(); // (each name as it has been asked for: every unit asks in every picture)
+export function raceKey(r) { let k = SHORT.get(r); if (k === undefined) SHORT.set(r, k = RACE_NAMES[String(r || '').toLowerCase()] || 'hum'); return k; }
 // Race units with shapes of their own (no Humanity twin fits them): the Orc Grimtusk, a bare-chested brute with a bone-and-iron
 // cleaver; the Elf Thornfather, a walking oak; the Dwarf Stone guardian, a rune-cut stone giant with a carved beard; the Dwarf
 // Bolt engine, a two-wheeled bolt thrower with its crewman. Same oak, stone, iron and brass as everything else in the world.

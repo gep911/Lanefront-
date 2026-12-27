@@ -385,7 +385,8 @@ export class Pool {
     if (this.mesh) { const old = this.mesh.geometry; this.mesh.geometry = g; old.dispose(); }
     else {
       this.mesh = new THREE.Mesh(g, this.mat);
-      this.mesh.frustumCulled = false; this.mesh.castShadow = this.o.shadow !== false; this.mesh.receiveShadow = this.o.receive !== false;
+      this.mesh.frustumCulled = this.mesh.matrixAutoUpdate = false; this.mesh.steady = true; // (steady: it stands at the origin for good, again.js)
+      this.mesh.castShadow = this.o.shadow !== false; this.mesh.receiveShadow = this.o.receive !== false;
       if (this.o.order != null) this.mesh.renderOrder = this.o.order;
       this.scene.add(this.mesh);
     }
@@ -476,14 +477,18 @@ export function warmUp(mats) {
 
 // A family of pools: one per model key, made on first use. get(key, build) -> Pool (build() returns {geo, mat?, o?}).
 export class Pools {
-  constructor(scene, mat, o = {}) { this.scene = scene; this.mat = mat; this.o = o; this.map = new Map(); this.list = []; }
+  constructor(scene, mat, o = {}) { this.scene = scene; this.mat = mat; this.o = o; this.map = new Map(); this.list = []; this.of = new Map(); }
   get(key, build) {
     let p = this.map.get(key);
     if (!p) { const r = build(); p = new Pool(this.scene, r.geo || r, r.mat || this.mat, Object.assign({}, this.o, r.o)); p.key = p.mesh.name = key; this.map.set(key, p); this.list.push(p); }
     return p;
   }
+  // the same by the thing there is one of (a model, a size), for what is asked for with every copy of every picture: putting a key together and
+  // looking that up took longer than all the rest. had(it) || keep(it, key, build)
+  had(it) { return this.of.get(it); }
+  keep(it, key, build) { const p = this.get(key, build); this.of.set(it, p); return p; }
   begin() { for (const p of this.list) p.begin(); }
   end() { for (const p of this.list) p.end(); }
   stats() { let draws = 0, inst = 0, tris = 0; for (const p of this.list) if (p.n) { draws++; inst += p.n; tris += p.n * p.tris; } return { draws, inst, tris }; }
-  clear() { for (const p of this.list) p.dispose(); this.map.clear(); this.list = []; }
+  clear() { for (const p of this.list) p.dispose(); this.map.clear(); this.of.clear(); this.list = []; }
 }

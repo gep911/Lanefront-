@@ -960,66 +960,113 @@ Heap.prototype.push = function (key, val) {
   while (i > 1) { const p = i >> 1; if (K[p] <= key) break; K[i] = K[p]; V[i] = V[p]; i = p; }
   K[i] = key; V[i] = val;
 };
-Heap.prototype.pop = function () { // returns the value; the key is left in this.top
-  const K = this.k, V = this.v, top = V[1]; this.top = K[1];
-  const key = K[this.n], val = V[this.n--]; let i = 1;
-  while (true) { let c = i << 1; if (c > this.n) break; if (c < this.n && K[c + 1] < K[c]) c++; if (K[c] >= key) break; K[i] = K[c]; V[i] = V[c]; i = c; }
+// Returns the value; the key is left in this.top. The last one takes the place of the first: down to the bottom along the smaller
+// ones, then up again to where it belongs. That is mostly near the bottom, so it is found with half the questions, and it is the
+// very place the plain way down comes to, equal keys included (routes over open ground hang on which of two equals comes first).
+Heap.prototype.pop = function () {
+  const K = this.k, V = this.v, top = V[1], n = --this.n, key = K[n + 1], val = V[n + 1]; let i = 1, c = 2; this.top = K[1];
+  while (c < n) { c += (K[c + 1] < K[c]) | 0; K[i] = K[c]; V[i] = V[c]; i = c; c <<= 1; }
+  if (c === n) { K[i] = K[c]; V[i] = V[c]; i = c; }
+  while (i > 1) { const p = i >> 1; if (K[p] < key) break; K[i] = K[p]; V[i] = V[p]; i = p; }
   K[i] = key; V[i] = val; return top;
 };
 const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 const NBX = NB.map(n => n[0]), NBY = NB.map(n => n[1]), NBL = NB.map(n => n[2]); // the same steps as flat lists (searches walk them by index: faster)
+const NBH = NBL.map(l => CELL * l * 0.5); // half their length in px: a step costs that much from the middle of its cell, and as much again to the middle of the next
+const NBC = [0, 0, 0, 0, 5, 9, 6, 10]; // the two sides a diagonal step passes between, as bits (1 << their place in NB): no corner cutting
 // March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
 // island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
 function buildField(map, m, side, goal) {
-  // Late-game speed (2026-12-16, 2026-12-22): fields are rebuilt after every bit of destroyed ground, in the middle of the battle.
-  // The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays kept from call
-  // to call. Its order and its arithmetic are the plain search's, so the field is the same to the last bit.
+  // Late-game speed (2026-12-16, 2026-12-22, 2026-12-26): fields are rebuilt after every bit of destroyed ground, in the middle of
+  // the battle. The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays kept
+  // from call to call, and by strips rather than in strict order (byStrips). The field is the plain search's to the last bit.
   const { nx, cx0, cx1, cy0, cy1, N } = map, cost = map.cost[m], W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1;
-  if (!BF || BF.C.length < M) BF = { C: new Float64Array(M), Z: new Float64Array(M), F: new Float64Array(M), next: new Int32Array(M), heap: new Heap(4096) };
-  const { C, Z, F, next, heap } = BF; heap.n = 0; // (F: float64, a float32 store can round up and re-queue forever)
-  C.fill(Infinity, 0, M); F.fill(Infinity, 0, M); next.fill(-1, 0, M);
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) C[i] = cost[j];
-  const goals = (ga, gb, gy0, gy1) => { for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = at(cx, cy); if (C[i] < Infinity) { F[i] = 0; next[i] = -2; heap.push(0, i); } } };
-  if (map.kind === 'island') {
-    const ya = map.TOP + (goal ? map.bdy : 0);
-    goals(side === 0 ? map.gx1 : cx0, side === 0 ? cx1 : map.gx0, Math.max(cy0, Math.ceil(ya / CELL - 0.5)), Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)));
-  } else { const gc = side === 0 ? cx1 : cx0; goals(gc, gc, cy0, cy1); }
-  const STEP = NB.map(n => n[1] * W + n[0]), LEN = NBL.map(l => CELL * l);
-  while (heap.n) {
-    const i = heap.pop(), f = heap.top;
-    if (f > F[i]) continue;
-    const ci = C[i];
-    for (let q = 0; q < 8; q++) {
-      const j = i + STEP[q], cj = C[j];
-      if (cj === Infinity) continue;
-      if (q > 3 && (C[i + NBX[q]] === Infinity || C[i + NBY[q] * W] === Infinity)) continue; // no corner cutting
-      const nf = f + LEN[q] * (ci + cj) * 0.5;
-      if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
-    }
-  }
+  if (!BF || BF.C.length < M) BF = { C: new Float64Array(M), Z: new Float64Array(M), F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, step: new Int32Array(8), even: [], band: new Int32Array(M) };
+  const { C, Z, F, way, step, done, band } = BF; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
   // Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
   // shoved in there by the crowd heads out the way it was going instead of to the nearest route cell (which can be behind it).
-  // Route cells are final by now, so the band never becomes a short cut between them.
-  Z.fill(Infinity, 0, M); // zcost(map, m, j, -CELL / 2) of every cell routes may not use (the others count only as passable here)
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) Z[i] = C[i] < Infinity ? 0 : zcost(map, m, j, -CELL / 2);
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy); cx <= cx1; cx++, i++) {
-    if (!(F[i] < Infinity)) continue;
-    for (let q = 0; q < 8; q++) { const j = i + STEP[q]; if (C[j] === Infinity && Z[j] < Infinity) { heap.push(F[i], i); break; } }
+  // They are searched once the route cells are final, so the band never becomes a short cut between them.
+  // Z: zcost(map, m, j, -CELL / 2) of every cell routes may not use (the others, 0, count only as passable there)
+  C.fill(Infinity, 0, M); Z.fill(Infinity, 0, M); let nb = 0;
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) {
+    const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; continue; }
+    if ((Z[i] = zcost(map, m, j, -CELL / 2)) < Infinity) band[nb++] = i;
   }
+  let ga, gb, gy0 = cy0, gy1 = cy1; // where it leads to
+  if (map.kind === 'island') { const ya = map.TOP + (goal ? map.bdy : 0); ga = side === 0 ? map.gx1 : cx0; gb = side === 0 ? cx1 : map.gx0; gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)); gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)); }
+  else ga = gb = side === 0 ? cx1 : cx0;
+  for (const heap of [false, true]) { // (true: only where byStrips cannot tell)
+    F.fill(Infinity, 0, M); way.fill(-1, 0, M); done.fill(0, 0, M); BF.even.length = 0; // (F: float64, a float32 store can round up and re-queue forever)
+    const put = i => heap ? BF.heap.push(F[i], i) : strip(F[i], i), run = heap ? inOrder : byStrips;
+    for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = at(cx, cy); if (C[i] < Infinity) { F[i] = 0; way[i] = -2; put(i); } }
+    run(C, 1);
+    for (let n = 0; n < nb; n++) for (let q = 0; q < 8; q++) { const i = band[n] + step[q]; if (F[i] < Infinity) done[i] = 3; } // the route cells beside the band
+    for (let i = 0; i < M; i++) if (done[i] === 3) put(i);
+    run(Z, 2);
+    if (heap || !doubtful()) break;
+  }
+  const G = new Float32Array(N).fill(Infinity), nxt = new Int32Array(N).fill(-1), back = NBX.map((x, q) => NBY[q] * nx + x); // stored at half size: only the route (next) needs exact values
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const q = way[i]; nxt[j] = q < 0 ? q : j - back[q]; }
+  return { F: G, next: nxt };
+}
+// The search itself, from the cells already put in: P is what each cell costs to cross (Infinity: closed; 0: open, but settled
+// before). F: how far each is from the goal, way: by which step of NB it was reached from the cell next on the route.
+// In order of distance, the plain way:
+function inOrder(P) {
+  const { C, F, way, heap, step } = BF;
   while (heap.n) {
-    const i = heap.pop(), f = heap.top;
-    if (f > F[i]) continue;
-    const ci = C[i] < Infinity ? C[i] : Z[i];
-    for (let q = 0; q < 8; q++) {
-      const j = i + STEP[q], cj = Z[j]; if (cj === Infinity || C[j] < Infinity) continue;
-      if (q > 3 && (Z[i + NBX[q]] === Infinity || Z[i + NBY[q] * W] === Infinity)) continue;
-      const nf = f + LEN[q] * (ci + cj) * 0.5;
-      if (nf < F[j]) { F[j] = nf; next[j] = i; heap.push(nf, j); }
+    const i = heap.pop(), f = heap.top; if (f > F[i]) continue;
+    const ci = P[i] || C[i];
+    for (let q = 0, open = 0; q < 8; q++) {
+      const cut = NBC[q]; if ((open & cut) !== cut) continue; // no corner cutting
+      const j = i + step[q], cj = P[j]; if (cj === Infinity) continue;
+      open |= 1 << q; if (cj === 0) continue;
+      const nf = f + NBH[q] * (ci + cj);
+      if (nf < F[j]) { F[j] = nf; way[j] = q; heap.push(nf, j); }
     }
   }
-  const G = new Float32Array(N).fill(Infinity), nxt = new Int32Array(N).fill(-1); // stored at half size: only the route (next) needs exact values
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const n = next[i]; nxt[j] = n < 0 ? n : (((n / W) | 0) - 1 + cy0) * nx + (n % W) - 1 + cx0; }
-  return { F: G, next: nxt };
+}
+// The same without a heap: the cells wait in strips of CELL px of travel. No step is shorter than that (nothing is crossed faster
+// than open ground), so when the turn of a strip comes, all that lies in it is final, whatever the order within it. Of two ways
+// on that are equally long the plain search takes the one through the nearer cell, which came out of its heap first; where the
+// cells are equally far as well it hangs on the order inside the heap: those are noted (even) for doubtful().
+function byStrips(P, turn) {
+  const { C, F, way, done, step, cell, on, even } = BF; let { head, n, top } = BF;
+  for (let b = 0; b <= top; b++) {
+    for (let e = head[b]; e >= 0; e = head[b]) {
+      head[b] = on[e]; const i = cell[e]; if (done[i] === turn) continue;
+      done[i] = turn; const f = F[i], ci = P[i] || C[i];
+      for (let q = 0, open = 0; q < 8; q++) {
+        const cut = NBC[q]; if ((open & cut) !== cut) continue;
+        const j = i + step[q], cj = P[j]; if (cj === Infinity) continue;
+        open |= 1 << q; if (cj === 0) continue;
+        const nf = f + NBH[q] * (ci + cj), had = F[j];
+        if (nf < had) {
+          F[j] = nf; way[j] = q;
+          const t = (nf / CELL) | 0; if (t > top) { top = t; if (t >= head.length) head = longer(t); }
+          cell[n] = j; on[n] = head[t]; head[t] = n++;
+        } else if (nf === had) { const g = F[j - step[way[j]]]; if (f < g) way[j] = q; else if (f === g) even.push(j, turn); }
+      }
+    }
+  }
+  BF.n = BF.top = 0;
+}
+function strip(f, i) { // puts a cell into its strip
+  const t = (f / CELL) | 0, e = BF.n++; if (t > BF.top) { BF.top = t; if (t >= BF.head.length) longer(t); }
+  BF.cell[e] = i; BF.on[e] = BF.head[t]; BF.head[t] = e;
+}
+function longer(t) { const h = new Int32Array(t * 2).fill(-1); h.set(BF.head); return (BF.head = h); }
+function doubtful() { // does a cell have two ways on that nothing tells apart? (about one field in twenty)
+  const { C, Z, F, way, step, even } = BF;
+  for (let n = 0; n < even.length; n += 2) {
+    const j = even[n], P = even[n + 1] === 1 ? C : Z, g = F[j - step[way[j]]]; let c = 0;
+    for (let q = 0; q < 8; q++) {
+      const i = j - step[q], cut = NBC[q]; if (!(F[i] === g) || (cut && (P[j - NBX[q]] === Infinity || P[j - (step[q] - NBX[q])] === Infinity))) continue;
+      if (g + NBH[q] * ((P[i] || C[i]) + P[j]) === F[j]) c++;
+    }
+    if (c > 1) return true;
+  }
+  return false;
 }
 let BF = null; // buildField's working arrays
 // Travel cost of a cell inside the clearance band (passable ground, but closer to an obstacle than routes may go); it keeps
@@ -1043,26 +1090,26 @@ function astar(map, m, i0, i1, maxExp, rad) {
   if (!AS || AS.N !== N) AS = { N, g: new Float64Array(N), par: new Int32Array(N), stamp: new Uint32Array(N), shut: new Uint32Array(N), s: 0, heap: new Heap(2048) };
   const A = AS; A.s++; const st = A.s, heap = A.heap; heap.n = 0;
   const tx = i1 % nx, ty = (i1 / nx) | 0, rmin = rad ? rad * 0.9 : Infinity, ya = m >= SHIP ? 0 : map.cy0, yb = m >= SHIP ? map.ny - 1 : map.cy1; // (ships sail every row)
-  const hOf = j => { const dx = Math.abs(j % nx - tx), dy = Math.abs(((j / nx) | 0) - ty); return CELL * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)); };
-  A.g[i0] = 0; A.par[i0] = -1; A.stamp[i0] = st; heap.push(hOf(i0), i0);
-  let best = i0, bh = hOf(i0), exp = 0;
+  const { g: G, par, stamp, shut: S } = A, hOf = (x, y) => { const dx = Math.abs(x - tx), dy = Math.abs(y - ty); return CELL * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)); };
+  let best = i0, bh = hOf(i0 % nx, (i0 / nx) | 0), exp = 0;
+  G[i0] = 0; par[i0] = -1; stamp[i0] = st; heap.push(bh, i0);
   while (heap.n && exp < maxExp) {
     const i = heap.pop();
-    if (A.shut[i] === st) continue;
-    A.shut[i] = st; exp++;
-    const hi = hOf(i); if (hi < bh) { bh = hi; best = i; }
+    if (S[i] === st) continue;
+    S[i] = st; exp++;
+    const cx = i % nx, cy = (i / nx) | 0, hi = hOf(cx, cy); if (hi < bh) { bh = hi; best = i; }
     if (i === i1) { best = i; break; }
-    const cx = i % nx, cy = (i / nx) | 0, ci = cost[i] < Infinity ? cost[i] : Math.min(4, zcost(map, m, i, -Infinity));
-    for (let q = 0; q < 8; q++) {
-      const dx = NBX[q], dy = NBY[q], len = NBL[q], x = cx + dx, y = cy + dy;
-      if (x < 0 || x >= nx || y < ya || y > yb) continue;
-      const j = y * nx + x;
-      if (A.shut[j] === st) continue;
-      const cj = cost[j] < Infinity ? cost[j] : rmin < Infinity ? zcost(map, m, j, rmin) : Infinity; // the band, where this unit fits
-      if (cj === Infinity) continue;
-      if (dx && dy && (!(cost[cy * nx + x] < Infinity || zcost(map, m, cy * nx + x, rmin) < Infinity) || !(cost[y * nx + cx] < Infinity || zcost(map, m, y * nx + cx, rmin) < Infinity))) continue;
-      const ng = A.g[i] + CELL * len * (ci + cj) * 0.5;
-      if (A.stamp[j] !== st || ng < A.g[j]) { A.stamp[j] = st; A.g[j] = ng; A.par[j] = i; heap.push(ng + hOf(j), j); }
+    const gi = G[i], ci = cost[i] < Infinity ? cost[i] : Math.min(4, zcost(map, m, i, -Infinity));
+    for (let q = 0, open = 0; q < 8; q++) {
+      const cut = NBC[q]; if ((open & cut) !== cut) continue; // no corner cutting
+      const x = cx + NBX[q], y = cy + NBY[q], off = y < ya || y > yb;
+      if (x < 0 || x >= nx || (off && q > 1)) continue; // (q 0, 1 beside a start off the land's rows: no way on, but no corner in the way either)
+      const j = y * nx + x; let cj = cost[j];
+      if (cj === Infinity) { if (rmin < Infinity) cj = zcost(map, m, j, rmin); if (cj === Infinity) continue; } // the band, where this unit fits
+      open |= 1 << q;
+      if (off || S[j] === st) continue;
+      const ng = gi + CELL * NBL[q] * (ci + cj) * 0.5;
+      if (stamp[j] !== st || ng < G[j]) { stamp[j] = st; G[j] = ng; par[j] = i; heap.push(ng + hOf(x, y), j); }
     }
   }
   const path = []; for (let c = best; c !== -1 && c !== i0; c = A.par[c]) path.push(c);
@@ -1514,31 +1561,41 @@ function kept(u, ex, ey, sp) {
 // Returns the way as plain numbers, or null: no way, or no place left.
 const PW = 22, PD = PW * 2 + 1, PN = PD * PD, PLAN_WORK = 2400, CROWD = 2.5, CROWD_MARCH = 4, PLAN_STEPS = 900, LOYAL = 120, TURN = 20;
 const pO = new Uint8Array(PN), pZ = new Uint8Array(PN), pF = new Int32Array(PN), pT = new Float64Array(PN), pG = new Float64Array(PN), pP = new Int16Array(PN), pC = new Uint8Array(PN), pL = new Int16Array(PN), pHeap = new Heap(4096);
-let pX = 0, pY = 0, pS = 1;
-function disc(A, x, y, r, v) { // the squares whose middle lies within r of (x, y) get at least v
-  const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS));
-  for (let cy = r0; cy <= r1; cy++) { const dy = pY + cy * pS - y, w = r * r - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pX + cx * pS - x; if (dx * dx <= w && A[k] < v) A[k] = v; } }
+let pX = 0, pY = 0, pS = 1; const pCX = new Float64Array(PD), pCY = new Float64Array(PD); // (where the columns and the rows of squares lie)
+// The squares whose middle lies within r of (x, y) get at least v: for pO, for the other two. (written out for each of them: most
+// of what finding a way costs)
+function disc(x, y, r, v) {
+  const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS)), rr = r * r;
+  for (let cy = r0; cy <= r1; cy++) { const dy = pCY[cy] - y, w = rr - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pCX[cx] - x; if (dx * dx <= w && pO[k] < v) pO[k] = v; } }
+}
+function discZ(x, y, r) {
+  const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS)), rr = r * r;
+  for (let cy = r0; cy <= r1; cy++) { const dy = pCY[cy] - y, w = rr - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pCX[cx] - x; if (dx * dx <= w) pZ[k] = 1; } }
+}
+function discF(x, y, r, v) {
+  const c0 = Math.max(0, Math.ceil((x - r - pX) / pS)), c1 = Math.min(PD - 1, Math.floor((x + r - pX) / pS)), r0 = Math.max(0, Math.ceil((y - r - pY) / pS)), r1 = Math.min(PD - 1, Math.floor((y + r - pY) / pS)), rr = r * r;
+  for (let cy = r0; cy <= r1; cy++) { const dy = pCY[cy] - y, w = rr - dy * dy; for (let cx = c0, k = cy * PD + c0; cx <= c1; cx++, k++) { const dx = pCX[cx] - x; if (dx * dx <= w && pF[k] < v) pF[k] = v; } }
 }
 function going(map, m, k, rad) { // what a square of the ground costs to cross; Infinity: he cannot
   if (pT[k] > 0) return pT[k];
-  const x = pX + (k % PD) * pS, y = pY + ((k / PD) | 0) * pS; let v = 1;
+  const x = pCX[k % PD], y = pCY[(k / PD) | 0]; let v = 1;
   if (y < bLo || y > bHi || x < 30 || x > bEnd - 30) v = Infinity;
   else if (map) { const j = cellOf(map, x, y), c = map.cost[m][j]; v = c < Infinity ? c : map.sdf[m][j] >= rad ? zcost(map, m, j, -Infinity) : Infinity; }
   return (pT[k] = v < 1 ? 1 : v);
 }
 function plan(s, i, u, gx, gy, need, t, march, walls, hurts) {
   const map = s.map, m = u.mob, x = bX[i], y = bY[i], R = bR[i], rad = Math.min(R, GROUND_R) * 0.92, me = bS[i];
-  pS = clamp(R, 5, 9); pX = x - PW * pS; pY = y - PW * pS;
+  pS = clamp(R, 5, 9); pX = x - PW * pS; pY = y - PW * pS; for (let c = 0; c < PD; c++) { pCX[c] = pX + c * pS; pCY[c] = pY + c * pS; }
   pO.fill(0); pZ.fill(0); pF.fill(0); pT.fill(0); pC.fill(0); pG.fill(Infinity);
   const reach = hurts ? need - (t ? t.r || 0 : 0) : 0, n = around(i, x, y, PW * pS + R + bTop);
   for (let k = 0; k < n; k++) {
     const j = nb[k], o = bU[j], w = (R + bR[j]) * FULL;
     if (bS[j] !== me) {
       if (bH[j] === DUG) continue;
-      if (bH[j] === STANDS) { disc(pO, bX[j], bY[j], w, 1); disc(pO, bX[j], bY[j], bF[i] + bF[j], 2); }
-      if (hurts && o !== t && o.alive && hurts(s, u, o)) disc(pF, bX[j], bY[j], reach + bR[j] - 1.5, j + 1);
-    } else if (bH[j] !== WALKS) { disc(pO, bX[j], bY[j], w, 1); if (bH[j] === STANDS) disc(pO, bX[j], bY[j], bP[i] + bP[j], 2); }
-    else if (o.detour && o.detour.end) disc(pZ, o.detour.ex, o.detour.ey, w, 1);
+      if (bH[j] === STANDS) { disc(bX[j], bY[j], w, 1); disc(bX[j], bY[j], bF[i] + bF[j], 2); }
+      if (hurts && o !== t && o.alive && hurts(s, u, o)) discF(bX[j], bY[j], reach + bR[j] - 1.5, j + 1);
+    } else if (bH[j] !== WALKS) { disc(bX[j], bY[j], w, 1); if (bH[j] === STANDS) disc(bX[j], bY[j], bP[i] + bP[j], 2); }
+    else if (o.detour && o.detour.end) discZ(o.detour.ex, o.detour.ey, w);
   }
   if (walls) for (const b of walls) { // enemy walls: he goes round their ends
     if (!b.alive || Math.abs(b.x - x) > PW * pS + 40 || Math.abs(b.y - y) > PW * pS + 60) continue;
@@ -1548,13 +1605,13 @@ function plan(s, i, u, gx, gy, need, t, march, walls, hurts) {
   const flat = t && t.wall ? 21 : 0, near = Math.max(need - 1.5, 0.75 * pS), near2 = near * near;
   const at = k => { // may he stop here? 2: his target is in reach, 1: another foe is
     if (pO[k] || pZ[k]) return 0;
-    const dx = pX + (k % PD) * pS - gx; let dy = Math.abs(pY + ((k / PD) | 0) * pS - gy) - flat; if (dy < 0) dy = 0;
+    const dx = pCX[k % PD] - gx; let dy = Math.abs(pCY[(k / PD) | 0] - gy) - flat; if (dy < 0) dy = 0;
     return dx * dx + dy * dy <= near2 ? 2 : pF[k] > 0 ? 1 : 0;
   };
   bPlans += 150; // (a step looks at so many squares and no more: the rest wait for the next one)
   let any = false; for (let k = 0; k < PN && !any; k++) any = at(k) > 0;
   if (!any) return null; // every place is taken
-  const K = march ? CROWD_MARCH : CROWD, k0 = PW * PD + PW, far = k => { const dx = pX + (k % PD) * pS - gx, dy = pY + ((k / PD) | 0) * pS - gy; return Math.max(0, hyp(dx, dy) - need - flat); };
+  const K = march ? CROWD_MARCH : CROWD, k0 = PW * PD + PW, far = k => { const dx = pCX[k % PD] - gx, dy = pCY[(k / PD) | 0] - gy; return Math.max(0, hyp(dx, dy) - need - flat); };
   const hx = u.hx || 0, hy = u.hy || 0, hl = u.moving === false ? 0 : hyp(hx, hy), turn = q => hl > 0.1 ? TURN * (1 - (NBX[q] * hx + NBY[q] * hy) / NBL[q] / hl) : 0;
   pHeap.n = 0; pG[k0] = 0; pP[k0] = -1; pHeap.push(far(k0), k0);
   let end = -1, out = -1, c = 0, alt = -1, altG = Infinity;
@@ -1694,26 +1751,32 @@ function afterMove(s, u, dt) {
   if (u.crater && CRATER_SLOW[m]) u.terrK *= 1 - CRATER_SLOW[m] * u.crater / 255;
   if (CRUSHER[m] && u.x > map.x0 - 60 && u.x < map.x1 + 60) crush(s, u, dt);
 }
+// The buckets of trees (map.tb) as a flat list: every tank and walker looks into thirty of them with every step it takes.
+const TREES = new WeakMap(); let treesMap = null, trees = null;
+function treesOf(map) {
+  if (map === treesMap) return trees;
+  let T = TREES.get(map);
+  if (!T) { const w = Math.ceil(map.W / 16) + 1, h = Math.ceil(map.H / 16) + 1; T = { w, h, at: new Array(w * h).fill(null) }; for (const [k, l] of map.tb) { const bx = k % 1000, by = (k / 1000) | 0; if (bx < w && by < h) T.at[by * w + bx] = l; } TREES.set(map, T); }
+  treesMap = map; return (trees = T);
+}
 function crush(s, u, dt) {
-  const map = s.map, R = u.r * 0.85, m = u.mob;
+  const map = s.map, R = u.r * 0.85, m = u.mob, { nx, ny, type } = map;
   // trees under the hull or the feet go down, falling away from it
   const bx0 = ((u.x - R - TREE_R) / 16) | 0, bx1 = ((u.x + R + TREE_R) / 16) | 0, by0 = ((u.y - R - TREE_R) / 16) | 0, by1 = ((u.y + R + TREE_R) / 16) | 0;
-  let felled = false;
-  for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) {
-    const ids = map.tb.get(by * 1000 + bx); if (!ids) continue;
+  let felled = false; const T = treesOf(map);
+  for (let by = Math.max(0, by0); by <= by1 && by < T.h; by++) for (let bx = Math.max(0, bx0); bx <= bx1 && bx < T.w; bx++) {
+    const ids = T.at[by * T.w + bx]; if (!ids) continue;
     for (const id of ids) { const t = map.trees[id]; if (t.alive && hyp(t.x - u.x, t.y - u.y) < R + 3) { fellTree(s, t, datan2(t.y - u.y, t.x - u.x) * 0.5 + datan2(u.y - (u.py ?? u.y), u.x - (u.px ?? u.x)) * 0.5, 'crush'); felled = true; } }
   }
   if (felled) settleTrees(map, u.x, u.y, R + TREE_R + 4);
   // houses and walls under it
-  const r2 = Math.ceil(R / CELL), cx = (u.x / CELL) | 0, cy = (u.y / CELL) | 0, hitH = new Set();
-  for (let dy = -r2; dy <= r2; dy++) for (let dx = -r2; dx <= r2; dx++) {
-    const x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= map.nx || y >= map.ny) continue;
-    const j = y * map.nx + x, tp = map.type[j];
-    if (hyp((x + 0.5) * CELL - u.x, (y + 0.5) * CELL - u.y) > R + 2) continue;
-    if (tp === HOUSE) hitH.add(map.owner[j]);
-    else if (tp === WALL) breakWall(s, map.walls[map.owner[j]]);
+  const r2 = Math.ceil(R / CELL), cx = (u.x / CELL) | 0, cy = (u.y / CELL) | 0, y1 = Math.min(ny - 1, cy + r2), x1 = Math.min(nx - 1, cx + r2); let hitH = null;
+  for (let y = Math.max(0, cy - r2); y <= y1; y++) for (let x = Math.max(0, cx - r2), j = y * nx + x; x <= x1; x++, j++) {
+    const tp = type[j]; if ((tp !== HOUSE && tp !== WALL) || hyp((x + 0.5) * CELL - u.x, (y + 0.5) * CELL - u.y) > R + 2) continue;
+    if (tp === HOUSE) (hitH || (hitH = new Set())).add(map.owner[j]);
+    else breakWall(s, map.walls[map.owner[j]]);
   }
-  for (const id of hitH) { const h = map.houses[id]; if (!h.alive) continue; damageHouse(s, h, h.maxHp / CRUSH_T[m] * dt, 'crush'); if (s.t - (h.dustT || 0) > 0.5) { h.dustT = s.t; s.events.length < 600 && s.events.push({ k: 'crush', x: u.x, y: u.y, id: h.id }); } }
+  if (hitH) for (const id of hitH) { const h = map.houses[id]; if (!h.alive) continue; damageHouse(s, h, h.maxHp / CRUSH_T[m] * dt, 'crush'); if (s.t - (h.dustT || 0) > 0.5) { h.dustT = s.t; s.events.length < 600 && s.events.push({ k: 'crush', x: u.x, y: u.y, id: h.id }); } }
   u.px = u.x; u.py = u.y;
 }
 function fellTree(s, t, a, how) {
@@ -1961,6 +2024,25 @@ function canStand(map, m, x, y) { if (!map) return true; if (y < map.TOP || y > 
 // The house, field wall or boulder standing at a point, as a key for sightLine (a soldier sees out of the house it holds and is
 // seen in it; a gun set on a boulder fires over it), or -1.
 function ownAt(map, x, y) { if (!map) return -1; const i = cellOf(map, x, y), t = map.type[i]; return t === HOUSE || t === WALL || t === ROCK ? t * 65536 + map.owner[i] : -1; }
+// How high anything reaches in each cell: the ground round it and what stands there when this is first asked. Cover only ever comes
+// down (houses, walls and boulders to rubble, woods to stumps), so it stays true for the whole battle, and a shot above it needs
+// no closer look (sightLine). Kept beside the map, never in a snapshot.
+const ROOFS = new WeakMap(); let roofMap = null, roof = null;
+function roofOf(map) {
+  if (map === roofMap) return roof;
+  let T = ROOFS.get(map);
+  if (!T) {
+    const { nx, ny, N, type, hgt } = map; T = new Float32Array(N);
+    let house = 14, rock = 8, wall = 1.8; for (const k in HOUSE_TOP) house = Math.max(house, HOUSE_TOP[k]); for (const k in WALL_TOP) wall = Math.max(wall, WALL_TOP[k]); for (const r of map.rocks) rock = Math.max(rock, ROCK_K * r.r);
+    for (let cy = 0, i = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++, i++) {
+      let g = 0; for (let y = Math.max(0, cy - 1); y <= Math.min(ny - 1, cy + 1); y++) for (let x = Math.max(0, cx - 1); x <= Math.min(nx - 1, cx + 1); x++) g = Math.max(g, hgt[y * nx + x]); // (groundAt reads the cells round it)
+      const t = type[i], up = t === WOODS ? CANOPY : t === HOUSE ? house : t === WALL ? wall : t === ROCK ? rock : t === RUIN ? RUIN_TOP : 0;
+      T[i] = (g + up) * 1.00001 + 0.001;
+    }
+    ROOFS.set(map, T);
+  }
+  roofMap = map; return (roof = T);
+}
 // Is the way clear for a shot from (ax, ay) at height az to (bx, by) at height bz? Heights are above the plain, ground included.
 // arc lifts the middle of the path: a curved shot flies arc * 4k(1 - k) above the straight line at a fraction k of the way, so it
 // clears what stands mid-way and only cover close to either end, on the side it comes from, still stops it. The first cut0 px
@@ -1976,25 +2058,27 @@ function sightLine(map, ax, ay, az, bx, by, bz, arc, cut0, cut1, own0, own1) {
   if (dx !== 0) { const ka = (lo - ax) / dx, kb = (hi - ax) / dx; k0 = Math.max(k0, Math.min(ka, kb)); k1 = Math.min(k1, Math.max(ka, kb)); }
   else if (ax < lo || ax > hi) return null;
   if (!(k1 > k0)) return null;
-  const n = Math.ceil((k1 - k0) * L / LOS_STEP), dk = (k1 - k0) / n, step = dk * L;
+  const n = Math.ceil((k1 - k0) * L / LOS_STEP), dk = (k1 - k0) / n, step = dk * L, { nx, ny } = map, top = roofOf(map);
   let wood = 0;
   for (let j = 0; j <= n; j++) {
     const k = k0 + dk * j, x = ax + dx * k, y = ay + dy * k, z = az + (bz - az) * k + 4 * arc * k * (1 - k);
-    const i = cellOf(map, x, y), tp = map.type[i];
+    let cx = (x / CELL) | 0, cy = (y / CELL) | 0; if (cx < 0) cx = 0; else if (cx >= nx) cx = nx - 1; if (cy < 0) cy = 0; else if (cy >= ny) cy = ny - 1;
+    const i = cy * nx + cx; if (z >= top[i]) continue; // above everything there
+    const tp = map.type[i];
     let g = 0;
     if (map.hgt[i] > 0.05) { g = groundAt(map, x, y); if (g > z) return { x, y, z, g, what: tp === MOUNT ? 'mountain' : 'hill', id: -1 }; }
     if (tp === OPEN || tp === WATER || tp === STUMPS || tp === MOUNT || tp === DEEP || tp === FORD || tp === SEA || tp === MUD) continue;
     if (tp === WOODS) { if (z < g + CANOPY && (wood += step) > WOODS_SEE) return { x, y, z, g, what: 'woods', id: -1 }; continue; }
-    let top = RUIN_TOP, what = 'ruin';
+    let up = RUIN_TOP, what = 'ruin';
     if (tp === HOUSE || tp === WALL) {
       const o = map.owner[i], key = tp * 65536 + o; if (key === own0 || key === own1) continue;
-      if (tp === HOUSE) { top = HOUSE_TOP[map.houses[o].style] || 14; what = 'house'; } else { top = WALL_TOP[map.walls[o].kind] || 1.8; what = 'wall'; }
+      if (tp === HOUSE) { up = HOUSE_TOP[map.houses[o].style] || 14; what = 'house'; } else { up = WALL_TOP[map.walls[o].kind] || 1.8; what = 'wall'; }
     } else if (tp === ROCK) {
       const key = tp * 65536 + map.owner[i]; if (key === own0 || key === own1) continue;
       const r = map.rocks[map.owner[i]], q = r ? hyp(x - r.x, y - r.y) / r.r : 0;
-      top = r ? ROCK_K * r.r * Math.sqrt(Math.max(0.09, 1 - q * q)) : 8; what = 'rock';
+      up = r ? ROCK_K * r.r * Math.sqrt(Math.max(0.09, 1 - q * q)) : 8; what = 'rock';
     }
-    if (g + top > z) return { x, y, z, g, what, id: what === 'house' || what === 'wall' ? map.owner[i] : -1 };
+    if (g + up > z) return { x, y, z, g, what, id: what === 'house' || what === 'wall' ? map.owner[i] : -1 };
   }
   return null;
 }

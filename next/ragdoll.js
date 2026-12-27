@@ -26,7 +26,18 @@ const len = (a) => Math.sqrt(dot(a, a)), unit = (a, or) => { const l = len(a); r
 const square = (v, x) => { const p = add(v, x, -dot(v, x)); if (len(p) > 1e-4) return unit(p); return unit(cross(x, Math.abs(x[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0])); }; // (v made square to the unit x)
 const mv = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]], mtv = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2], m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
 const mm = (a, b) => { const o = new Array(9); for (let r = 0; r < 9; r += 3) for (let c = 0; c < 3; c++) o[r + c] = a[r] * b[c] + a[r + 1] * b[3 + c] + a[r + 2] * b[6 + c]; return o; };
-const quant = (l, q) => { if (!l.length) return 0; l.sort((a, b) => a - b); return l[Math.min(l.length - 1, Math.floor(l.length * q))]; };
+// the number that a share q of the list lies below (as if it were sorted: only as much of it as that takes, a mesh has thousands of corners)
+let QB = new Float64Array(4096);
+function quant(l, q) {
+  const n = l.length, k = Math.min(n - 1, Math.floor(n * q)); if (!n) return 0; if (QB.length < n) QB = new Float64Array(n * 2);
+  const b = QB; for (let i = 0; i < n; i++) b[i] = l[i];
+  for (let lo = 0, hi = n - 1; lo < hi;) {
+    const v = b[(lo + hi) >> 1]; let i = lo, j = hi;
+    while (i <= j) { while (b[i] < v) i++; while (v < b[j]) j--; if (i <= j) { const t = b[i]; b[i] = b[j]; b[j] = t; i++; j--; } }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else break;
+  }
+  return b[k];
+}
 // the turn whose y runs along y and whose x lies toward x, as x y z w
 function quatOf(y, x) {
   const X = square(x, y), Z = cross(X, y), m = [X[0], y[0], Z[0], X[1], y[1], Z[1], X[2], y[2], Z[2]], t = m[0] + m[4] + m[8]; let q;

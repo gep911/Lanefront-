@@ -139,29 +139,33 @@ export function createPhys(o = {}) {
   let X0 = new Float64Array(cap * PS);  // ... one step ago
   let K = new Float64Array(cap * KS);   // 1/m, 1/I in the body's own frame 6, reach, capsule r, half its length, drag, spin drag, gravity share, mass, wet, how slow it has to be to fall asleep (squared)
   let BB = new Float64Array(cap * 6);
+  let EN = new Float64Array(cap * 4);   // a capsule: from its middle to its first end
   let ST = new Uint8Array(cap), TY = new Uint8Array(cap), MT = new Uint8Array(cap), CAT = new Uint16Array(cap), MASK = new Uint16Array(cap), BIT = new Uint8Array(cap);
   let GRP = new Int32Array(cap), SELF = new Int32Array(cap), QT = new Float64Array(cap), UF = new Int32Array(cap), AT = new Int32Array(cap);
   let AW = new Int32Array(cap), nAw = 0;
   const B = [null]; let nB = 1; const freeB = [];
-  const grow = (T, A, k) => { const N = new T(cap * k); N.set(A); return N; };
+  const wide = (T, A, k) => { const N = new T(cap * k); N.set(A); return N; }, grow = (T, A, k) => { const N = new T(A.length * k); N.set(A); return N; };
   function more() {
-    cap *= 2; S = grow(Float64Array, S, SS); X = grow(Float64Array, X, PS); X0 = grow(Float64Array, X0, PS); K = grow(Float64Array, K, KS); BB = grow(Float64Array, BB, 6);
-    ST = grow(Uint8Array, ST, 1); TY = grow(Uint8Array, TY, 1); MT = grow(Uint8Array, MT, 1); CAT = grow(Uint16Array, CAT, 1); MASK = grow(Uint16Array, MASK, 1); BIT = grow(Uint8Array, BIT, 1);
-    GRP = grow(Int32Array, GRP, 1); SELF = grow(Int32Array, SELF, 1); QT = grow(Float64Array, QT, 1); UF = grow(Int32Array, UF, 1); AT = grow(Int32Array, AT, 1); AW = grow(Int32Array, AW, 1);
+    cap *= 2; S = wide(Float64Array, S, SS); X = wide(Float64Array, X, PS); X0 = wide(Float64Array, X0, PS); K = wide(Float64Array, K, KS); BB = wide(Float64Array, BB, 6); EN = wide(Float64Array, EN, 4);
+    ST = wide(Uint8Array, ST, 1); TY = wide(Uint8Array, TY, 1); MT = wide(Uint8Array, MT, 1); CAT = wide(Uint16Array, CAT, 1); MASK = wide(Uint16Array, MASK, 1); BIT = wide(Uint8Array, BIT, 1);
+    GRP = wide(Int32Array, GRP, 1); SELF = wide(Int32Array, SELF, 1); QT = wide(Float64Array, QT, 1); UF = wide(Int32Array, UF, 1); AT = wide(Int32Array, AT, 1); AW = wide(Int32Array, AW, 1);
   }
 
   // ---------------------------------------------------------------- the grids: who is near whom
   // Two of them, each a table of buckets with a chained list: `still` keeps the sleeping, held and fixed bodies and changes only when one of
   // them does; `live` is filled again every step
   const NBK = 8192, bucket = (i, j) => ((Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0) & (NBK - 1);
-  const still = { head: new Int32Array(NBK).fill(-1), next: new Int32Array(1024), who: new Int32Array(1024), n: 0, free: -1 };
-  const live = { head: new Int32Array(NBK).fill(-1), next: new Int32Array(1024), who: new Int32Array(1024), n: 0, used: new Int32Array(1024), nu: 0 };
-  function put(gd, k, b) {
-    let e; if (gd.free != null && gd.free >= 0) { e = gd.free; gd.free = gd.next[e]; } else { e = gd.n++; if (e >= gd.next.length) { const a = new Int32Array(e * 2), c = new Int32Array(e * 2); a.set(gd.next); c.set(gd.who); gd.next = a; gd.who = c; } }
-    gd.next[e] = gd.head[k]; gd.who[e] = b; gd.head[k] = e;
+  // rough: which strips of 2 units the box covers, sixteen that begin again after 32: x in the lower half of the number, z in the upper. Two that share
+  // no strip either way are apart, and most in a cell are: one look at one number instead of at two boxes
+  const still = { head: new Int32Array(NBK).fill(-1), next: new Int32Array(1024), who: new Int32Array(1024), rough: new Int32Array(1024), n: 0, free: -1, used: null, nu: 0 };
+  const live = { head: new Int32Array(NBK).fill(-1), next: new Int32Array(1024), who: new Int32Array(1024), rough: new Int32Array(1024), n: 0, free: -1, used: new Int32Array(1024), nu: 0 };
+  const strips = (a, b) => { const i = Math.floor(a / 2), n = Math.floor(b / 2) - i + 1; if (n >= 16) return 0xffff; const m = (1 << n) - 1 << (i & 15); return (m | m >>> 16) & 0xffff; };
+  function put(gd, k, b, rough) {
+    let e = gd.free; if (e >= 0) gd.free = gd.next[e]; else { e = gd.n++; if (e >= gd.next.length) { gd.next = grow(Int32Array, gd.next, 2); gd.who = grow(Int32Array, gd.who, 2); gd.rough = grow(Int32Array, gd.rough, 2); } }
+    gd.next[e] = gd.head[k]; gd.who[e] = b; gd.rough[e] = rough; gd.head[k] = e;
   }
   const cellOf = (v) => Math.floor(v / CELL);
-  function stillIn(b) { const q = b * 6; for (let i = cellOf(BB[q]), i1 = cellOf(BB[q + 3]); i <= i1; i++) for (let j = cellOf(BB[q + 2]), j1 = cellOf(BB[q + 5]); j <= j1; j++) put(still, bucket(i, j), b); }
+  function stillIn(b) { const q = b * 6, rough = strips(BB[q], BB[q + 3]) | strips(BB[q + 2], BB[q + 5]) << 16; for (let i = cellOf(BB[q]), i1 = cellOf(BB[q + 3]); i <= i1; i++) for (let j = cellOf(BB[q + 2]), j1 = cellOf(BB[q + 5]); j <= j1; j++) put(still, bucket(i, j), b, rough); }
   function stillOut(b) {
     const q = b * 6; for (let i = cellOf(BB[q]), i1 = cellOf(BB[q + 3]); i <= i1; i++) for (let j = cellOf(BB[q + 2]), j1 = cellOf(BB[q + 5]); j <= j1; j++) {
       const k = bucket(i, j); let e = still.head[k], p = -1; while (e >= 0 && still.who[e] !== b) { p = e; e = still.next[e]; }
@@ -200,7 +204,7 @@ export function createPhys(o = {}) {
   function reach(id) {
     const x = id * PS, q = id * 6, px = X[x], py = X[x + 1], pz = X[x + 2], a = X[x + 3], b = X[x + 4], c = X[x + 5], w = X[x + 6];
     if (TY[id] === CAP) {
-      const k = id * KS, r = K[k + 8], h = K[k + 9], ux = 2 * (a * b - w * c) * h, uy = (1 - 2 * (a * a + c * c)) * h, uz = 2 * (b * c + w * a) * h, ax = Math.abs(ux) + r, ay = Math.abs(uy) + r, az = Math.abs(uz) + r;
+      const k = id * KS, r = K[k + 8], h = K[k + 9], ux = 2 * (a * b - w * c) * h, uy = (1 - 2 * (a * a + c * c)) * h, uz = 2 * (b * c + w * a) * h, ax = Math.abs(ux) + r, ay = Math.abs(uy) + r, az = Math.abs(uz) + r; EN[id * 4] = ux; EN[id * 4 + 1] = uy; EN[id * 4 + 2] = uz;
       BB[q] = px - ax; BB[q + 1] = py - ay; BB[q + 2] = pz - az; BB[q + 3] = px + ax; BB[q + 4] = py + ay; BB[q + 5] = pz + az; return;
     }
     const hu = B[id].hull, v = hu.v, wv = B[id].wv, fn = hu.fn, wn = B[id].wn, n = hu.nv * 3, m = hu.nf * 4;
@@ -245,7 +249,7 @@ export function createPhys(o = {}) {
 
   // ---------------------------------------------------------------- joints
   let jcap = 256, JD = new Float64Array(jcap * JS), JA = new Int32Array(jcap), JB = new Int32Array(jcap), JT = new Uint8Array(jcap), jn = 0; const freeJ = [], jOf = new Map(); // (jOf: body -> its joints)
-  let LJ = new Int32Array(jcap), nLJ = 0; // the joints at work this step
+  let LJ = new Int32Array(jcap), LA = new Int32Array(jcap), LB = new Int32Array(jcap), nLJ = 0; // the joints at work this step, and where their two bodies stand in S (0: it does not move)
   const HINGE = 2, BALL = 1;
   // d.a, d.b: bodies; d.at: where they meet (world); the frame of the joint, in the world as the bodies stand now:
   //  hinge (d.hinge: true): d.axis what it turns about; d.ref and d.refB (default ref): the directions on a and on b that are parallel at
@@ -255,7 +259,7 @@ export function createPhys(o = {}) {
   // d.drag: how stiff it is against turning (a torque limit, in units of inertia x speed); d.hold: { hz, z, t } a pull back to the pose it has now
   // that fades within t seconds (muscles letting go)
   function joint(d) {
-    let j; if (freeJ.length) j = freeJ.pop(); else { j = jn++; if (j >= jcap) { jcap *= 2; const a = new Float64Array(jcap * JS); a.set(JD); JD = a; const g2 = (A, T) => { const N = new T(jcap); N.set(A); return N; }; JA = g2(JA, Int32Array); JB = g2(JB, Int32Array); JT = g2(JT, Uint8Array); LJ = g2(LJ, Int32Array); } }
+    let j; if (freeJ.length) j = freeJ.pop(); else { j = jn++; if (j >= jcap) { jcap *= 2; const a = new Float64Array(jcap * JS); a.set(JD); JD = a; const g2 = (A, T) => { const N = new T(jcap); N.set(A); return N; }; JA = g2(JA, Int32Array); JB = g2(JB, Int32Array); JT = g2(JT, Uint8Array); LJ = g2(LJ, Int32Array); LA = g2(LA, Int32Array); LB = g2(LB, Int32Array); } }
     const a = d.a.id, b = d.b.id, D = JD, e = j * JS; for (let i = 0; i < JS; i++) D[e + i] = 0; JA[j] = a; JB[j] = b; JT[j] = d.hinge ? HINGE : BALL;
     const xa = a * PS, xb = b * PS, back = (x, v, at, t) => { const c = -X[x + 3], f = -X[x + 4], g = -X[x + 5], w = X[x + 6], tx = 2 * (f * v[2] - g * v[1]), ty = 2 * (g * v[0] - c * v[2]), tz = 2 * (c * v[1] - f * v[0]); D[at] = v[0] + w * tx + f * tz - g * ty; D[at + 1] = v[1] + w * ty + g * tx - c * tz; D[at + 2] = v[2] + w * tz + c * ty - f * tx; };
     back(xa, [d.at[0] - X[xa], d.at[1] - X[xa + 1], d.at[2] - X[xa + 2]], e); back(xb, [d.at[0] - X[xb], d.at[1] - X[xb + 1], d.at[2] - X[xb + 2]], e + 3);
@@ -298,34 +302,35 @@ export function createPhys(o = {}) {
     for (let i = 0; i < nP2; i++) { let h = (Math.imul(PR2[i * PRS], 0x9E3779B1) >>> 0) & hm; while (HK[h]) h = (h + 1) & hm; HK[h] = i + 1; }
   }
   function lastPair(key) { let h = (Math.imul(key, 0x9E3779B1) >>> 0) & hm; for (;;) { const i = HK[h]; if (!i) return -1; if (PR2[(i - 1) * PRS] === key) return i - 1; h = (h + 1) & hm; } }
-  let curP = 0, oldP = -1, pA = 0, pB = 0, pM = 0; // the pair being looked at: solver offsets of a and b, its materials
+  // the pair being looked at: its number (-1: not written down yet; one that does not touch never is, unless it is two hulls, which remember
+  // what held them apart), its key, the numbers and the solver offsets of a and b, its materials
+  let curP = 0, oldP = -1, pKey = 0, pIA = 0, pIB = 0, pA = 0, pB = 0, pM = 0;
   function openPair(key) {
     if (nP >= pcap) { pcap *= 2; const a = new Int32Array(pcap * PRS), b = new Int32Array(pcap * PRS); a.set(PR); b.set(PR2); PR = a; PR2 = b; }
     curP = nP++; oldP = lastPair(key); const q = curP * PRS; PR[q] = key; PR[q + 1] = nC; PR[q + 2] = 0; if (oldP >= 0) { const r = oldP * PRS; PR[q + 3] = PR2[r + 3]; PR[q + 4] = PR2[r + 4]; PR[q + 5] = PR2[r + 5]; PR[q + 6] = PR2[r + 6]; } else PR[q + 3] = PR[q + 4] = PR[q + 5] = PR[q + 6] = 0;
   }
-  // a contact at (x, y, z), normal n from a to b, `gap` apart (under 0: overlapping); f: which corner it is, the same from step to step
-  function touch(x, y, z, nx, ny, nz, gap, f) {
+  // a contact at (x, y, z), normal n from a to b, `gap` apart (under 0: overlapping): these seven in `tc`; f: which corner it is, the same from step to step
+  const tc = new Float64Array(7);
+  function touch(f) {
+    if (curP < 0) openPair(pKey);
     if (nC >= ccap) { ccap *= 2; const g = (A, T, k) => { const N = new T(ccap * k); N.set(A); return N; }; C = g(C, Float64Array, CS); C2 = g(C2, Float64Array, CS); CI = g(CI, Int32Array, 4); CI2 = g(CI2, Int32Array, 4); }
-    const c = nC * CS, i = nC * 4, a = pA, b = pB, s = S; nC++; PR[curP * PRS + 2]++; CI[i] = a; CI[i + 1] = b; CI[i + 2] = curP; CI[i + 3] = f;
-    let ax = 0, ay = 0, az = 0; if (a) { const q = a / SS * PS; ax = x - X[q]; ay = y - X[q + 1]; az = z - X[q + 2]; } const r = b / SS * PS, bx = x - X[r], by = y - X[r + 1], bz = z - X[r + 2];
-    C[c] = nx; C[c + 1] = ny; C[c + 2] = nz; C[c + 3] = ax; C[c + 4] = ay; C[c + 5] = az; C[c + 6] = bx; C[c + 7] = by; C[c + 8] = bz; C[c + 9] = gap;
-    // the directions across: along the slide if there is one, so friction is not cut to a square
+    const D = C, O = C2, c = nC * CS, i = nC * 4, a = pA, b = pB, s = S, x = tc[0], y = tc[1], z = tc[2], nx = tc[3], ny = tc[4], nz = tc[5]; nC++; PR[curP * PRS + 2]++; CI[i] = a; CI[i + 1] = b; CI[i + 2] = curP; CI[i + 3] = f;
+    let ax = 0, ay = 0, az = 0; if (a) { const q = pIA * PS; ax = x - X[q]; ay = y - X[q + 1]; az = z - X[q + 2]; } const r = pIB * PS, bx = x - X[r], by = y - X[r + 1], bz = z - X[r + 2];
+    D[c] = nx; D[c + 1] = ny; D[c + 2] = nz; D[c + 3] = ax; D[c + 4] = ay; D[c + 5] = az; D[c + 6] = bx; D[c + 7] = by; D[c + 8] = bz; D[c + 9] = tc[6];
     let vx = s[b] + s[b + 4] * bz - s[b + 5] * by, vy = s[b + 1] + s[b + 5] * bx - s[b + 3] * bz, vz = s[b + 2] + s[b + 3] * by - s[b + 4] * bx; if (a) { vx -= s[a] + s[a + 4] * az - s[a + 5] * ay; vy -= s[a + 1] + s[a + 5] * ax - s[a + 3] * az; vz -= s[a + 2] + s[a + 3] * ay - s[a + 4] * ax; }
-    const vn = vx * nx + vy * ny + vz * nz; let tx, ty, tz;
+    let tx, ty, tz; // the two directions across
     if (Math.abs(nx) > 0.7) { tx = -nz; ty = 0; tz = nx; } else { tx = 0; ty = nz; tz = -ny; } let l = Math.sqrt(tx * tx + ty * ty + tz * tz); tx /= l; ty /= l; tz /= l;
-    const ux = ny * tz - nz * ty, uy = nz * tx - nx * tz, uz = nx * ty - ny * tx;
-    C[c + 10] = 1 / effMass(a, b, ax, ay, az, bx, by, bz, nx, ny, nz); C[c + 11] = tx; C[c + 12] = ty; C[c + 13] = tz; C[c + 14] = ux; C[c + 15] = uy; C[c + 16] = uz;
-    C[c + 17] = 1 / effMass(a, b, ax, ay, az, bx, by, bz, tx, ty, tz); C[c + 18] = 1 / effMass(a, b, ax, ay, az, bx, by, bz, ux, uy, uz);
-    C[c + 22] = FRI[pM]; C[c + 23] = BOU[pM]; C[c + 24] = vn; C[c + 25] = 0; C[c + 26] = a ? 5 : 8; C[c + 19] = C[c + 20] = C[c + 21] = 0;
+    const ux = ny * tz - nz * ty, uy = nz * tx - nx * tz, uz = nx * ty - ny * tx; D[c + 11] = tx; D[c + 12] = ty; D[c + 13] = tz; D[c + 14] = ux; D[c + 15] = uy; D[c + 16] = uz;
+    // the mass that meets there, along each of the three
+    const mb = s[b + 12], B0 = s[b + 13], B1 = s[b + 14], B2 = s[b + 15], B3 = s[b + 16], B4 = s[b + 17], B5 = s[b + 18], ma = s[a + 12], A0 = s[a + 13], A1 = s[a + 14], A2 = s[a + 15], A3 = s[a + 16], A4 = s[a + 17], A5 = s[a + 18];
+    for (let d = 0; d < 3; d++) {
+      const e = d === 0 ? c : c + 8 + d * 3, ex = D[e], ey = D[e + 1], ez = D[e + 2]; let p = by * ez - bz * ey, q = bz * ex - bx * ez, w = bx * ey - by * ex, k = mb + p * (B0 * p + 2 * (B1 * q + B2 * w)) + q * (B3 * q + 2 * B4 * w) + w * w * B5;
+      if (a) { p = ay * ez - az * ey; q = az * ex - ax * ez; w = ax * ey - ay * ex; k += ma + p * (A0 * p + 2 * (A1 * q + A2 * w)) + q * (A3 * q + 2 * A4 * w) + w * w * A5; } D[d === 0 ? c + 10 : c + 16 + d] = 1 / k;
+    }
+    D[c + 22] = FRI[pM]; D[c + 23] = BOU[pM]; D[c + 24] = vx * nx + vy * ny + vz * nz; D[c + 25] = 0; D[c + 26] = a ? 5 : 8; D[c + 19] = D[c + 20] = D[c + 21] = 0;
     if (oldP >= 0) for (let q = PR2[oldP * PRS + 1], e = q + PR2[oldP * PRS + 2]; q < e; q++) if (CI2[q * 4 + 3] === f) { // what it carried a moment ago
-      const g = q * CS, l1 = C2[g + 20], l2 = C2[g + 21], wx = C2[g + 11] * l1 + C2[g + 14] * l2, wy = C2[g + 12] * l1 + C2[g + 15] * l2, wz = C2[g + 13] * l1 + C2[g + 16] * l2;
-      C[c + 19] = C2[g + 19]; C[c + 20] = wx * tx + wy * ty + wz * tz; C[c + 21] = wx * ux + wy * uy + wz * uz; break; }
-  }
-  function effMass(a, b, ax, ay, az, bx, by, bz, nx, ny, nz) {
-    const s = S; let x = by * nz - bz * ny, y = bz * nx - bx * nz, z = bx * ny - by * nx;
-    let k = s[b + 12] + x * (s[b + 13] * x + 2 * (s[b + 14] * y + s[b + 15] * z)) + y * (s[b + 16] * y + 2 * s[b + 17] * z) + z * z * s[b + 18];
-    if (a) { x = ay * nz - az * ny; y = az * nx - ax * nz; z = ax * ny - ay * nx; k += s[a + 12] + x * (s[a + 13] * x + 2 * (s[a + 14] * y + s[a + 15] * z)) + y * (s[a + 16] * y + 2 * s[a + 17] * z) + z * z * s[a + 18]; }
-    return k;
+      const g = q * CS, l1 = O[g + 20], l2 = O[g + 21], wx = O[g + 11] * l1 + O[g + 14] * l2, wy = O[g + 12] * l1 + O[g + 15] * l2, wz = O[g + 13] * l1 + O[g + 16] * l2;
+      D[c + 19] = O[g + 19]; D[c + 20] = wx * tx + wy * ty + wz * tz; D[c + 21] = wx * ux + wy * uy + wz * uz; break; }
   }
 
   // ---- body against the ground
@@ -334,17 +339,17 @@ export function createPhys(o = {}) {
     const q = id * 6, x = id * PS, r = K[id * KS + 7], s = id * SS, px = X[x], pz = X[x + 2], ahead = SPEC + Math.max(0, -S[s + 1]) * STEP;
     const e = Math.min(6, Math.max(1.2, r * 0.6)), py = X[x + 1], g = ground(px, pz, py); if (BB[q + 1] > g + ahead + r * 0.9 + 3) return; // (well over it, however the land slopes)
     const gx = (ground(px + e, pz, py) - ground(px - e, pz, py)) / (2 * e), gz = (ground(px, pz + e, py) - ground(px, pz - e, py)) / (2 * e), l = 1 / Math.sqrt(1 + gx * gx + gz * gz), nx = -gx * l, ny = l, nz = -gz * l;
-    pA = 0; pB = s; pM = MT[id]; openPair(id); // (key: a = 0, the ground)
+    pIA = 0; pIB = id; pA = 0; pB = s; pM = MT[id]; pKey = id; curP = -1; // (key: a = 0, the ground)
     if (TY[id] === CAP) {
-      const k = id * KS, cr = K[k + 8], h = K[k + 9], a = X[x + 3], b = X[x + 4], c = X[x + 5], w = X[x + 6], ux = 2 * (a * b - w * c) * h, uy = (1 - 2 * (a * a + c * c)) * h, uz = 2 * (b * c + w * a) * h;
-      for (let i = 0; i < (h > 0.02 ? 2 : 1); i++) { const f = h > 0.02 ? 1 - 2 * i : 0, cx = px + ux * f, cy = py + uy * f, cz = pz + uz * f, gap = (cy - ground(cx, cz, py)) * ny - cr; if (gap < ahead) touch(cx - nx * (cr + gap / 2), cy - ny * (cr + gap / 2), cz - nz * (cr + gap / 2), nx, ny, nz, gap, i); }
+      const k = id * KS, cr = K[k + 8], h = K[k + 9], ux = EN[id * 4], uy = EN[id * 4 + 1], uz = EN[id * 4 + 2];
+      for (let i = 0; i < (h > 0.02 ? 2 : 1); i++) { const f = h > 0.02 ? 1 - 2 * i : 0, cx = px + ux * f, cy = py + uy * f, cz = pz + uz * f, gap = (cy - ground(cx, cz, py)) * ny - cr; if (gap < ahead) { const d = cr + gap / 2; tc[0] = cx - nx * d; tc[1] = cy - ny * d; tc[2] = cz - nz * d; tc[3] = nx; tc[4] = ny; tc[5] = nz; tc[6] = gap; touch(i); } }
     } else {
-      const v = B[id].wv, n = B[id].hull.nv * 3; nPick = 0;
+      openPair(pKey); const v = B[id].wv, n = B[id].hull.nv * 3; nPick = 0;
       for (let i = 0; i < n; i += 3) { const gap = (v[i + 1] - ground(v[i], v[i + 2], py)) * ny; if (gap < ahead && nPick < 64) { const t = nPick++ * 5; pick[t] = v[i] - nx * gap / 2; pick[t + 1] = v[i + 1] - ny * gap / 2; pick[t + 2] = v[i + 2] - nz * gap / 2; pick[t + 3] = gap; pick[t + 4] = i; } }
       few(nx, ny, nz, 6);
     }
   }
-  const take = (i, nx, ny, nz) => { const p = pick, t = i * 5; touch(p[t], p[t + 1], p[t + 2], nx, ny, nz, p[t + 3], p[t + 4]); };
+  const take = (i, nx, ny, nz) => { const p = pick, t = i * 5; tc[0] = p[t]; tc[1] = p[t + 1]; tc[2] = p[t + 2]; tc[3] = nx; tc[4] = ny; tc[5] = nz; tc[6] = p[t + 3]; touch(p[t + 4]); };
   // of the points found the ones that hold best: the deepest, the furthest from it, the ones widest to either side, and on the ground two more.
   // Whoever carried weight a step ago goes before the others: a stone whose choice changed from step to step would never lie still
   const bore = new Uint8Array(64);
@@ -419,7 +424,7 @@ export function createPhys(o = {}) {
     if (se > Math.max(sa, sb) + TOL && se > 0.9 * Math.max(sa, sb)) { // two edges cross
       const ea = a.hull.ed, eb = b.hull.ed, p = ea[sepF] * 3, r = ea[sepF + 1] * 3, s = eb[sepG] * 3, t = eb[sepG + 1] * 3, va = a.wv, vb = b.wv; PR[q + 3] = 3;
       nearest(va[p], va[p + 1], va[p + 2], va[r], va[r + 1], va[r + 2], vb[s], vb[s + 1], vb[s + 2], vb[t], vb[t + 1], vb[t + 2]);
-      touch((nr[0] + nr[3]) / 2, (nr[1] + nr[4]) / 2, (nr[2] + nr[5]) / 2, sepX, sepY, sepZ, se, 1 << 21); return;
+      tc[0] = (nr[0] + nr[3]) / 2; tc[1] = (nr[1] + nr[4]) / 2; tc[2] = (nr[2] + nr[5]) / 2; tc[3] = sepX; tc[4] = sepY; tc[5] = sepZ; tc[6] = se; touch(1 << 21); return;
     }
     const useB = sb > sa + (kind === 2 ? -TOL : TOL); PR[q + 3] = useB ? 2 : 1; PR[q + 4] = useB ? fb : fa;
     if (useB) byFace(b, fb, a, ahead, true); else byFace(a, fa, b, ahead, false);
@@ -432,19 +437,22 @@ export function createPhys(o = {}) {
     nr[0] = px + ux * s; nr[1] = py + uy * s; nr[2] = pz + uz * s; nr[3] = rx + vx * t; nr[4] = ry + vy * t; nr[5] = rz + vz * t; nr[6] = s; nr[7] = t;
   }
   const seg = new Float64Array(12);
-  function ends(id, at) { const x = id * PS, h = K[id * KS + 9], a = X[x + 3], b = X[x + 4], c = X[x + 5], w = X[x + 6], ux = 2 * (a * b - w * c) * h, uy = (1 - 2 * (a * a + c * c)) * h, uz = 2 * (b * c + w * a) * h; seg[at] = X[x] + ux; seg[at + 1] = X[x + 1] + uy; seg[at + 2] = X[x + 2] + uz; seg[at + 3] = X[x] - ux; seg[at + 4] = X[x + 1] - uy; seg[at + 5] = X[x + 2] - uz; }
+  function ends(id, at) { const x = id * PS, ux = EN[id * 4], uy = EN[id * 4 + 1], uz = EN[id * 4 + 2]; seg[at] = X[x] + ux; seg[at + 1] = X[x + 1] + uy; seg[at + 2] = X[x + 2] + uz; seg[at + 3] = X[x] - ux; seg[at + 4] = X[x + 1] - uy; seg[at + 5] = X[x + 2] - uz; }
   function capsules(ia, ib, ahead) {
-    const ra = K[ia * KS + 8], rb = K[ib * KS + 8], ha = K[ia * KS + 9], hb = K[ib * KS + 9]; ends(ia, 0); ends(ib, 6); const g = seg;
-    nearest(g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11]);
-    let nx = nr[3] - nr[0], ny = nr[4] - nr[1], nz = nr[5] - nr[2], d = Math.sqrt(nx * nx + ny * ny + nz * nz), gap = d - ra - rb; if (gap > ahead) return;
-    if (d < 1e-6) { nx = 0; ny = 1; nz = 0; d = 1; } nx /= d; ny /= d; nz /= d;
-    const ux = g[0] - g[3], uy = g[1] - g[4], uz = g[2] - g[5], vx = g[6] - g[9], vy = g[7] - g[10], vz = g[8] - g[11], w = ux * vx + uy * vy + uz * vz;
-    if (ha > 0.3 && hb > 0.3 && w * w > 0.9 * (ux * ux + uy * uy + uz * uz) * (vx * vx + vy * vy + vz * vz)) { // side by side: held at both ends of the shorter one
-      const short = ha < hb ? 0 : 6, o = short ? 0 : 6; let got = 0;
-      for (let i = 0; i < 2; i++) { const e = short + i * 3; nearest(g[e], g[e + 1], g[e + 2], g[e], g[e + 1], g[e + 2], g[o], g[o + 1], g[o + 2], g[o + 3], g[o + 4], g[o + 5]); const s = short ? -1 : 1, qx = (nr[3] - nr[0]) * s, qy = (nr[4] - nr[1]) * s, qz = (nr[5] - nr[2]) * s, gp = qx * nx + qy * ny + qz * nz - ra - rb; if (gp < ahead) { got++; const bx = short ? nr[3] : nr[0], by = short ? nr[4] : nr[1], bz = short ? nr[5] : nr[2]; touch(bx + nx * (ra + gp / 2), by + ny * (ra + gp / 2), bz + nz * (ra + gp / 2), nx, ny, nz, gp, i + 1); } }
+    const x = ia * PS, y = ib * PS, i = ia * 4, j = ib * 4, ra = K[ia * KS + 8], rb = K[ib * KS + 8], ex = EN[i], ey = EN[i + 1], ez = EN[i + 2], fx = EN[j], fy = EN[j + 1], fz = EN[j + 2];
+    // (the two stretches they are drawn round, and the nearest points of them: nearest(), written out)
+    const px = X[x] + ex, py = X[x + 1] + ey, pz = X[x + 2] + ez, rx = X[y] + fx, ry = X[y + 1] + fy, rz = X[y + 2] + fz, ux = X[x] - ex - px, uy = X[x + 1] - ey - py, uz = X[x + 2] - ez - pz, vx = X[y] - fx - rx, vy = X[y + 1] - fy - ry, vz = X[y + 2] - fz - rz, wx = px - rx, wy = py - ry, wz = pz - rz;
+    const a = ux * ux + uy * uy + uz * uz, e = vx * vx + vy * vy + vz * vz, f = vx * wx + vy * wy + vz * wz; let s = 0, t = 0;
+    if (a <= 1e-9) { if (e > 1e-9) t = Math.min(1, Math.max(0, f / e)); } else { const c = ux * wx + uy * wy + uz * wz; if (e <= 1e-9) s = Math.min(1, Math.max(0, -c / a)); else { const b = ux * vx + uy * vy + uz * vz, d = a * e - b * b; s = d > 1e-9 * a * e ? Math.min(1, Math.max(0, (b * f - c * e) / d)) : 0.5; t = (b * s + f) / e; if (t < 0) { t = 0; s = Math.min(1, Math.max(0, -c / a)); } else if (t > 1) { t = 1; s = Math.min(1, Math.max(0, (b - c) / a)); } } }
+    const sx = px + ux * s, sy = py + uy * s, sz = pz + uz * s; let nx = rx + vx * t - sx, ny = ry + vy * t - sy, nz = rz + vz * t - sz, d = Math.sqrt(nx * nx + ny * ny + nz * nz); const gap = d - ra - rb; if (gap > ahead) return;
+    if (d < 1e-6) { nx = 0; ny = 1; nz = 0; d = 1; } nx /= d; ny /= d; nz /= d; tc[3] = nx; tc[4] = ny; tc[5] = nz;
+    const ha = K[ia * KS + 9], hb = K[ib * KS + 9], g = seg, w = ux * vx + uy * vy + uz * vz;
+    if (ha > 0.3 && hb > 0.3 && w * w > 0.9 * a * e) { // side by side: held at both ends of the shorter one
+      const short = ha < hb ? 0 : 6, o = short ? 0 : 6; let got = 0; ends(ia, 0); ends(ib, 6);
+      for (let i = 0; i < 2; i++) { const e = short + i * 3; nearest(g[e], g[e + 1], g[e + 2], g[e], g[e + 1], g[e + 2], g[o], g[o + 1], g[o + 2], g[o + 3], g[o + 4], g[o + 5]); const s = short ? -1 : 1, qx = (nr[3] - nr[0]) * s, qy = (nr[4] - nr[1]) * s, qz = (nr[5] - nr[2]) * s, gp = qx * nx + qy * ny + qz * nz - ra - rb; if (gp < ahead) { got++; const bx = short ? nr[3] : nr[0], by = short ? nr[4] : nr[1], bz = short ? nr[5] : nr[2], m = ra + gp / 2; tc[0] = bx + nx * m; tc[1] = by + ny * m; tc[2] = bz + nz * m; tc[6] = gp; touch(i + 1); } }
       if (got) return;
     }
-    touch(nr[0] + nx * (ra + gap / 2), nr[1] + ny * (ra + gap / 2), nr[2] + nz * (ra + gap / 2), nx, ny, nz, gap, 0);
+    const m = ra + gap / 2; tc[0] = sx + nx * m; tc[1] = sy + ny * m; tc[2] = sz + nz * m; tc[6] = gap; touch(0);
   }
   // a capsule against a hull: its two ends and the place between them that comes nearest, each against the plane it is least deep behind
   // flip: the hull is body b of the pair, so the normal (out of the hull, toward the capsule) runs from b to a
@@ -454,17 +462,18 @@ export function createPhys(o = {}) {
     for (let i = 0; i < (hl > 0.3 ? 3 : 1); i++) {
       const t = hl > 0.3 ? (i < 2 ? i : tm) : 0.5; if (i === 2 && (t < 0.15 || t > 0.85)) break; const cx = g[0] + (g[3] - g[0]) * t, cy = g[1] + (g[4] - g[1]) * t, cz = g[2] + (g[5] - g[2]) * t; let s = -1e9, f = 0;
       for (let k = 0; k < nf; k++) { const o = k * 4, d = wn[o] * cx + wn[o + 1] * cy + wn[o + 2] * cz - wn[o + 3]; if (d > s) { s = d; f = k; if (s > r + ahead) break; } }
-      const gap = s - r; if (gap > ahead) continue; const o = f * 4, nx = wn[o], ny = wn[o + 1], nz = wn[o + 2], m = r + gap / 2, k = flip ? -1 : 1; touch(cx - nx * m, cy - ny * m, cz - nz * m, nx * k, ny * k, nz * k, gap, i);
+      const gap = s - r; if (gap > ahead) continue; const o = f * 4, nx = wn[o], ny = wn[o + 1], nz = wn[o + 2], m = r + gap / 2, k = flip ? -1 : 1; tc[0] = cx - nx * m; tc[1] = cy - ny * m; tc[2] = cz - nz * m; tc[3] = nx * k; tc[4] = ny * k; tc[5] = nz * k; tc[6] = gap; touch(i);
     }
   }
 
   // two bodies whose boxes touch; i is awake, j awake or not (then it counts as fixed, unless it is hit so hard that it has to wake: true)
   function meet(i, j) {
-    if (GRP[i] && GRP[i] === GRP[j]) { if (!((SELF[i] >>> BIT[j]) & 1)) return false; } else if (!(MASK[i] & CAT[j]) || !(MASK[j] & CAT[i])) return false;
-    const both = ST[j] === AWAKE; let a = both ? Math.min(i, j) : j, b = both ? Math.max(i, j) : i; // (the one that does not move is a)
-    const sa = a * SS, sb = b * SS; pA = both ? sa : 0; pB = sb; pM = MT[a] * NM + MT[b]; openPair(a * 32768 + b); PR[curP * PRS + 7] = 0;
-    const s = S, ra = K[a * KS + 7], rb = K[b * KS + 7], dvx = s[sb] - s[sa], dvy = s[sb + 1] - s[sa + 1], dvz = s[sb + 2] - s[sa + 2], v = Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz), wa = Math.sqrt(s[sa + 3] * s[sa + 3] + s[sa + 4] * s[sa + 4] + s[sa + 5] * s[sa + 5]), wb = Math.sqrt(s[sb + 3] * s[sb + 3] + s[sb + 4] * s[sb + 4] + s[sb + 5] * s[sb + 5]), way = (v + wa * ra + wb * rb) * STEP, ahead = Math.min(3, SPEC + v * STEP), n0 = nC;
-    if (TY[a] === HULL) { if (TY[b] === HULL) hulls(a, b, way < 0.08, ahead); else capHull(b, a, false, ahead); } else if (TY[b] === HULL) capHull(a, b, true, ahead); else capsules(a, b, ahead);
+    if (!(GRP[i] && GRP[i] === GRP[j]) && (!(MASK[i] & CAT[j]) || !(MASK[j] & CAT[i]))) return false; // (two of one group: pairs() has looked)
+    const both = ST[j] === AWAKE, a = both && i < j ? i : j, b = a === i ? j : i, s = S, sa = a * SS, sb = b * SS, dvx = s[sb] - s[sa], dvy = s[sb + 1] - s[sa + 1], dvz = s[sb + 2] - s[sa + 2], v = Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz), ahead = Math.min(3, SPEC + v * STEP), n0 = nC; // (the one that does not move is a)
+    const ra = K[a * KS + 7], rb = K[b * KS + 7]; pIA = a; pIB = b; pA = both ? sa : 0; pB = sb; pM = MT[a] * NM + MT[b]; pKey = a * 32768 + b; curP = oldP = -1;
+    if (TY[a] === CAP && TY[b] === CAP) { const x = a * PS, y = b * PS, dx = X[x] - X[y], dy = X[x + 1] - X[y + 1], dz = X[x + 2] - X[y + 2], far = ra + rb + ahead + 1e-6; if (dx * dx + dy * dy + dz * dz > far * far) return false; capsules(a, b, ahead); }
+    else if (TY[a] === CAP) capHull(a, b, true, ahead); else if (TY[b] === CAP) capHull(b, a, false, ahead);
+    else { openPair(pKey); const wa = Math.sqrt(s[sa + 3] * s[sa + 3] + s[sa + 4] * s[sa + 4] + s[sa + 5] * s[sa + 5]), wb = Math.sqrt(s[sb + 3] * s[sb + 3] + s[sb + 4] * s[sb + 4] + s[sb + 5] * s[sb + 5]); hulls(a, b, (v + wa * ra + wb * rb) * STEP < 0.08, ahead); }
     if (ST[j] === ASLEEP && nC > n0) { const m = K[i * KS + 13], k = m / (m + K[j * KS + 13]); for (let c = n0; c < nC; c++) if (-C[c * CS + 24] * k > WAKE_DV) { jolt(i, j, m * -C[c * CS + 24]); return true; } }
     return false;
   }
@@ -482,25 +491,41 @@ export function createPhys(o = {}) {
   }
   function pairs() {
     // the live grid, filled as we go: each pair of awake bodies turns up once, in the cell where their overlap begins
-    for (let i = 0; i < live.nu; i++) live.head[live.used[i]] = -1; live.nu = 0; live.n = 0;
+    const hd = live.head, box = BB; for (let i = 0; i < live.nu; i++) hd[live.used[i]] = -1; live.nu = 0; live.n = 0;
     for (let k = 0; k < nAw; k++) { // (whoever is woken on the way joins the end of the queue)
-      const i = AW[k], q = i * 6, s = i * SS, vx = S[s] * STEP, vy = S[s + 1] * STEP, vz = S[s + 2] * STEP, m = SPEC / 2 + 0.02; near.length = 0;
-      const x0 = BB[q] += Math.min(0, vx) - m, y0 = BB[q + 1] += Math.min(0, vy) - m, z0 = BB[q + 2] += Math.min(0, vz) - m, x1 = BB[q + 3] += Math.max(0, vx) + m, y1 = BB[q + 4] += Math.max(0, vy) + m, z1 = BB[q + 5] += Math.max(0, vz) + m;
+      const i = AW[k], q = i * 6, s = i * SS, vx = S[s] * STEP, vy = S[s + 1] * STEP, vz = S[s + 2] * STEP, m = SPEC / 2 + 0.02, gi = GRP[i], si = SELF[i]; let nn = 0;
+      const x0 = box[q] += Math.min(0, vx) - m, y0 = box[q + 1] += Math.min(0, vy) - m, z0 = box[q + 2] += Math.min(0, vz) - m, x1 = box[q + 3] += Math.max(0, vx) + m, y1 = box[q + 4] += Math.max(0, vy) + m, z1 = box[q + 5] += Math.max(0, vz) + m, rough = strips(x0, x1) | strips(z0, z1) << 16;
       for (let ci = cellOf(x0), i1 = cellOf(x1); ci <= i1; ci++) for (let cj = cellOf(z0), j1 = cellOf(z1); cj <= j1; cj++) {
-        const bk = bucket(ci, cj);
-        for (let e = live.head[bk]; e >= 0; e = live.next[e]) { const j = live.who[e], r = j * 6; if (BB[r] < x1 && BB[r + 3] > x0 && BB[r + 1] < y1 && BB[r + 4] > y0 && BB[r + 2] < z1 && BB[r + 5] > z0 && j !== i && cellOf(Math.max(x0, BB[r])) === ci && cellOf(Math.max(z0, BB[r + 2])) === cj) meet(i, j); }
-        for (let e = still.head[bk]; e >= 0; e = still.next[e]) { const j = still.who[e], r = j * 6; if (BB[r] < x1 && BB[r + 3] > x0 && BB[r + 1] < y1 && BB[r + 4] > y0 && BB[r + 2] < z1 && BB[r + 5] > z0 && cellOf(Math.max(x0, BB[r])) === ci && cellOf(Math.max(z0, BB[r + 2])) === cj) near.push(j); }
-        if (live.head[bk] < 0) { if (live.nu >= live.used.length) { const a = new Int32Array(live.nu * 2); a.set(live.used); live.used = a; } live.used[live.nu++] = bk; } put(live, bk, i);
+        const bk = bucket(ci, cj); let next = live.next, who = live.who, rg = live.rough;
+        for (let e = hd[bk]; e >= 0; e = next[e]) {
+          const g = rough & rg[e]; if (((g & 0xffff) - 1 | (g >>> 16) - 1) < 0) continue; const j = who[e]; if (gi && GRP[j] === gi && !((si >>> BIT[j]) & 1)) continue;
+          const r = j * 6; if (box[r] < x1 && box[r + 3] > x0 && box[r + 1] < y1 && box[r + 4] > y0 && box[r + 2] < z1 && box[r + 5] > z0 && j !== i && cellOf(Math.max(x0, box[r])) === ci && cellOf(Math.max(z0, box[r + 2])) === cj) meet(i, j);
+        }
+        next = still.next; who = still.who; rg = still.rough;
+        for (let e = still.head[bk]; e >= 0; e = next[e]) {
+          const g = rough & rg[e]; if (((g & 0xffff) - 1 | (g >>> 16) - 1) < 0) continue; const j = who[e]; if (gi && GRP[j] === gi && !((si >>> BIT[j]) & 1)) continue;
+          const r = j * 6; if (box[r] < x1 && box[r + 3] > x0 && box[r + 1] < y1 && box[r + 4] > y0 && box[r + 2] < z1 && box[r + 5] > z0 && cellOf(Math.max(x0, box[r])) === ci && cellOf(Math.max(z0, box[r + 2])) === cj) { if (nn >= near.length) near = grow(Int32Array, near, 2); near[nn++] = j; }
+        }
+        if (hd[bk] < 0) { if (live.nu >= live.used.length) live.used = grow(Int32Array, live.used, 2); live.used[live.nu++] = bk; } put(live, bk, i, rough);
       }
-      if (near.length) { const c0 = nC, p0 = nP; for (let n = 0; n < near.length; n++) if (ST[near[n]] !== AWAKE && meet(i, near[n])) { nC = c0; nP = p0; n = -1; } } // (one woke: again, with those that still sleep)
+      if (nn) { const c0 = nC, p0 = nP; for (let n = 0; n < nn; n++) if (ST[near[n]] !== AWAKE && meet(i, near[n])) { nC = c0; nP = p0; n = -1; } } // (one woke: again, with those that still sleep)
     }
   }
-  const near = [];
+  let near = new Int32Array(64);
 
   // ---------------------------------------------------------------- the solver
+  // Every contact and every joint is gone through eight times a step or more, a hundred thousand sums each time in a big battle. So these are
+  // written out in full: the speeds of the two bodies are taken out of S once, worked on as plain numbers and put back once, and nothing is
+  // handed to a helper (numbers handed over are wrapped up as objects, and that alone was half the time). Body 0 is all zeros: whoever does not
+  // move takes part like any other and is only never written back
   function warmContacts() {
-    const c = C, s = S; for (let i = 0, o = 0, q = 0; i < nC; i++, o += CS, q += 4) {
-      const n = c[o + 19], t = c[o + 20], u = c[o + 21]; if (!n) continue; const px = c[o] * n + c[o + 11] * t + c[o + 14] * u, py = c[o + 1] * n + c[o + 12] * t + c[o + 15] * u, pz = c[o + 2] * n + c[o + 13] * t + c[o + 16] * u; push(s, CI[q], CI[q + 1], c, o, px, py, pz);
+    const c = C, s = S, ci = CI, m = nC; for (let i = 0, o = 0, q = 0; i < m; i++, o += CS, q += 4) {
+      const n = c[o + 19]; if (!n) continue; const a = ci[q], b = ci[q + 1], t = c[o + 20], u = c[o + 21];
+      const px = c[o] * n + c[o + 11] * t + c[o + 14] * u, py = c[o + 1] * n + c[o + 12] * t + c[o + 15] * u, pz = c[o + 2] * n + c[o + 13] * t + c[o + 16] * u;
+      { const rx = c[o + 6], ry = c[o + 7], rz = c[o + 8], x = ry * pz - rz * py, y = rz * px - rx * pz, z = rx * py - ry * px, k = s[b + 12], I1 = s[b + 14], I2 = s[b + 15], I4 = s[b + 17];
+        s[b] += px * k; s[b + 1] += py * k; s[b + 2] += pz * k; s[b + 3] += s[b + 13] * x + I1 * y + I2 * z; s[b + 4] += I1 * x + s[b + 16] * y + I4 * z; s[b + 5] += I2 * x + I4 * y + s[b + 18] * z; }
+      if (a) { const rx = c[o + 3], ry = c[o + 4], rz = c[o + 5], x = ry * pz - rz * py, y = rz * px - rx * pz, z = rx * py - ry * px, k = s[a + 12], I1 = s[a + 14], I2 = s[a + 15], I4 = s[a + 17];
+        s[a] -= px * k; s[a + 1] -= py * k; s[a + 2] -= pz * k; s[a + 3] -= s[a + 13] * x + I1 * y + I2 * z; s[a + 4] -= I1 * x + s[a + 16] * y + I4 * z; s[a + 5] -= I2 * x + I4 * y + s[a + 18] * z; }
     }
   }
   function push(s, a, b, c, o, px, py, pz) {
@@ -510,17 +535,38 @@ export function createPhys(o = {}) {
   }
   // bias: take back what overlaps (the first pass of a quarter step); without it: only no closing speed (the second)
   function solveContacts(bias) {
-    const c = C, s = S, ci = CI;
-    for (let i = 0, o = 0, q = 0; i < nC; i++, o += CS, q += 4) {
-      const a = ci[q], b = ci[q + 1], nx = c[o], ny = c[o + 1], nz = c[o + 2], bx = c[o + 6], by = c[o + 7], bz = c[o + 8];
-      let vx = s[b] + s[b + 4] * bz - s[b + 5] * by, vy = s[b + 1] + s[b + 5] * bx - s[b + 3] * bz, vz = s[b + 2] + s[b + 3] * by - s[b + 4] * bx, gap = c[o + 9] + nx * (s[b + 6] + s[b + 10] * bz - s[b + 11] * by) + ny * (s[b + 7] + s[b + 11] * bx - s[b + 9] * bz) + nz * (s[b + 8] + s[b + 9] * by - s[b + 10] * bx);
-      if (a) { const ax = c[o + 3], ay = c[o + 4], az = c[o + 5]; vx -= s[a] + s[a + 4] * az - s[a + 5] * ay; vy -= s[a + 1] + s[a + 5] * ax - s[a + 3] * az; vz -= s[a + 2] + s[a + 3] * ay - s[a + 4] * ax; gap -= nx * (s[a + 6] + s[a + 10] * az - s[a + 11] * ay) + ny * (s[a + 7] + s[a + 11] * ax - s[a + 9] * az) + nz * (s[a + 8] + s[a + 9] * ay - s[a + 10] * ax); }
-      let e = 0, mk = 1, ik = 0; if (gap > 0) e = gap * IH; else if (bias) { const k = a ? CR : GR_; e = Math.max(k * Math.min(0, gap + SLOP), -c[o + 26]); mk = a ? CM : GM; ik = a ? CI_ : GI; }
-      const l0 = c[o + 19]; let l = l0 - c[o + 10] * mk * (vx * nx + vy * ny + vz * nz + e) - ik * l0; if (l < 0) l = 0; c[o + 19] = l; if (l > c[o + 25]) c[o + 25] = l; const dn = l - l0;
-      if (dn) { push(s, a, b, c, o, nx * dn, ny * dn, nz * dn); vx = s[b] + s[b + 4] * bz - s[b + 5] * by; vy = s[b + 1] + s[b + 5] * bx - s[b + 3] * bz; vz = s[b + 2] + s[b + 3] * by - s[b + 4] * bx; if (a) { const ax = c[o + 3], ay = c[o + 4], az = c[o + 5]; vx -= s[a] + s[a + 4] * az - s[a + 5] * ay; vy -= s[a + 1] + s[a + 5] * ax - s[a + 3] * az; vz -= s[a + 2] + s[a + 3] * ay - s[a + 4] * ax; } }
-      const t0 = c[o + 20], u0 = c[o + 21]; if (l === 0 && t0 === 0 && u0 === 0) continue;
-      let t = t0 - c[o + 17] * (vx * c[o + 11] + vy * c[o + 12] + vz * c[o + 13]), u = u0 - c[o + 18] * (vx * c[o + 14] + vy * c[o + 15] + vz * c[o + 16]); const f = c[o + 22] * l, w = t * t + u * u; if (w > f * f) { const k = f / Math.sqrt(w); t *= k; u *= k; }
-      c[o + 20] = t; c[o + 21] = u; t -= t0; u -= u0; push(s, a, b, c, o, c[o + 11] * t + c[o + 14] * u, c[o + 12] * t + c[o + 15] * u, c[o + 13] * t + c[o + 16] * u);
+    const c = C, s = S, ci = CI, m = nC, ih = IH;
+    for (let i = 0, o = 0, q = 0; i < m; i++, o += CS, q += 4) {
+      const a = ci[q], b = ci[q + 1], nx = c[o], ny = c[o + 1], nz = c[o + 2], bx = c[o + 6], by = c[o + 7], bz = c[o + 8]; let b0 = s[b], b1 = s[b + 1], b2 = s[b + 2], b3 = s[b + 3], b4 = s[b + 4], b5 = s[b + 5];
+      let vx = b0 + b4 * bz - b5 * by, vy = b1 + b5 * bx - b3 * bz, vz = b2 + b3 * by - b4 * bx; const t3 = s[b + 9], t4 = s[b + 10], t5 = s[b + 11]; let gap = c[o + 9] + nx * (s[b + 6] + t4 * bz - t5 * by) + ny * (s[b + 7] + t5 * bx - t3 * bz) + nz * (s[b + 8] + t3 * by - t4 * bx);
+      const l0 = c[o + 19], t0 = c[o + 20], u0 = c[o + 21];
+      if (!a) { // against what does not move: the ground, a sleeper
+        let e = 0, mk = 1, ik = 0; if (gap > 0) e = gap * ih; else if (bias) { e = Math.max(GR_ * Math.min(0, gap + SLOP), -c[o + 26]); mk = GM; ik = GI; }
+        let l = l0 - c[o + 10] * mk * (vx * nx + vy * ny + vz * nz + e) - ik * l0; if (l < 0) l = 0; const dn = l - l0; if (!dn && l === 0 && t0 === 0 && u0 === 0) continue;
+        c[o + 19] = l; if (l > c[o + 25]) c[o + 25] = l; const mb = s[b + 12], B0 = s[b + 13], B1 = s[b + 14], B2 = s[b + 15], B3 = s[b + 16], B4 = s[b + 17], B5 = s[b + 18];
+        if (dn) { const px = nx * dn, py = ny * dn, pz = nz * dn, x = by * pz - bz * py, y = bz * px - bx * pz, z = bx * py - by * px; b0 += px * mb; b1 += py * mb; b2 += pz * mb; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z; vx = b0 + b4 * bz - b5 * by; vy = b1 + b5 * bx - b3 * bz; vz = b2 + b3 * by - b4 * bx; }
+        if (l !== 0 || t0 !== 0 || u0 !== 0) {
+          const tx = c[o + 11], ty = c[o + 12], tz = c[o + 13], ux = c[o + 14], uy = c[o + 15], uz = c[o + 16]; let t = t0 - c[o + 17] * (vx * tx + vy * ty + vz * tz), u = u0 - c[o + 18] * (vx * ux + vy * uy + vz * uz); const f = c[o + 22] * l, w = t * t + u * u; if (w > f * f) { const k = f / Math.sqrt(w); t *= k; u *= k; }
+          c[o + 20] = t; c[o + 21] = u; t -= t0; u -= u0; const px = tx * t + ux * u, py = ty * t + uy * u, pz = tz * t + uz * u, x = by * pz - bz * py, y = bz * px - bx * pz, z = bx * py - by * px; b0 += px * mb; b1 += py * mb; b2 += pz * mb; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
+        }
+        s[b] = b0; s[b + 1] = b1; s[b + 2] = b2; s[b + 3] = b3; s[b + 4] = b4; s[b + 5] = b5; continue;
+      }
+      const ax = c[o + 3], ay = c[o + 4], az = c[o + 5]; let a0 = s[a], a1 = s[a + 1], a2 = s[a + 2], a3 = s[a + 3], a4 = s[a + 4], a5 = s[a + 5]; vx -= a0 + a4 * az - a5 * ay; vy -= a1 + a5 * ax - a3 * az; vz -= a2 + a3 * ay - a4 * ax;
+      { const r3 = s[a + 9], r4 = s[a + 10], r5 = s[a + 11]; gap -= nx * (s[a + 6] + r4 * az - r5 * ay) + ny * (s[a + 7] + r5 * ax - r3 * az) + nz * (s[a + 8] + r3 * ay - r4 * ax); }
+      let e = 0, mk = 1, ik = 0; if (gap > 0) e = gap * ih; else if (bias) { e = Math.max(CR * Math.min(0, gap + SLOP), -c[o + 26]); mk = CM; ik = CI_; }
+      let l = l0 - c[o + 10] * mk * (vx * nx + vy * ny + vz * nz + e) - ik * l0; if (l < 0) l = 0; const dn = l - l0; if (!dn && l === 0 && t0 === 0 && u0 === 0) continue;
+      c[o + 19] = l; if (l > c[o + 25]) c[o + 25] = l; const mb = s[b + 12], B0 = s[b + 13], B1 = s[b + 14], B2 = s[b + 15], B3 = s[b + 16], B4 = s[b + 17], B5 = s[b + 18], ma = s[a + 12], A0 = s[a + 13], A1 = s[a + 14], A2 = s[a + 15], A3 = s[a + 16], A4 = s[a + 17], A5 = s[a + 18];
+      if (dn) {
+        const px = nx * dn, py = ny * dn, pz = nz * dn; let x = by * pz - bz * py, y = bz * px - bx * pz, z = bx * py - by * px; b0 += px * mb; b1 += py * mb; b2 += pz * mb; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
+        x = ay * pz - az * py; y = az * px - ax * pz; z = ax * py - ay * px; a0 -= px * ma; a1 -= py * ma; a2 -= pz * ma; a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z;
+        vx = b0 + b4 * bz - b5 * by; vy = b1 + b5 * bx - b3 * bz; vz = b2 + b3 * by - b4 * bx; vx -= a0 + a4 * az - a5 * ay; vy -= a1 + a5 * ax - a3 * az; vz -= a2 + a3 * ay - a4 * ax;
+      }
+      if (l !== 0 || t0 !== 0 || u0 !== 0) {
+        const tx = c[o + 11], ty = c[o + 12], tz = c[o + 13], ux = c[o + 14], uy = c[o + 15], uz = c[o + 16]; let t = t0 - c[o + 17] * (vx * tx + vy * ty + vz * tz), u = u0 - c[o + 18] * (vx * ux + vy * uy + vz * uz); const f = c[o + 22] * l, w = t * t + u * u; if (w > f * f) { const k = f / Math.sqrt(w); t *= k; u *= k; }
+        c[o + 20] = t; c[o + 21] = u; t -= t0; u -= u0; const px = tx * t + ux * u, py = ty * t + uy * u, pz = tz * t + uz * u; let x = by * pz - bz * py, y = bz * px - bx * pz, z = bx * py - by * px; b0 += px * mb; b1 += py * mb; b2 += pz * mb; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
+        x = ay * pz - az * py; y = az * px - ax * pz; z = ax * py - ay * px; a0 -= px * ma; a1 -= py * ma; a2 -= pz * ma; a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z;
+      }
+      s[b] = b0; s[b + 1] = b1; s[b + 2] = b2; s[b + 3] = b3; s[b + 4] = b4; s[b + 5] = b5; s[a] = a0; s[a + 1] = a1; s[a + 2] = a2; s[a + 3] = a3; s[a + 4] = a4; s[a + 5] = a5;
     }
   }
   function bounce() {
@@ -531,103 +577,113 @@ export function createPhys(o = {}) {
     }
   }
 
-  // ---- joints. Working numbers of a joint, from 40 on: 40 arm a, 43 arm b, 46 1/K of the point 6, 52 the point's impulse 3, 55 its error at the start
+  // ---- joints. Working numbers of a joint, from 36 on: 36 the soft pull: how fast it closes what is off, how much of its mass counts, how much
+  // of what it gave before it keeps (measure() works them out once a step) | 40 arm a, 43 arm b, 46 1/K of the point 6, 52 the point's impulse 3, 55 its error at the start
   // of the step's quarter 3 | 58 1/K of the turn 6, 64 the drag's impulse 3, 67 the pull back to the pose: error 3 | 70 the swing (or a hinge's
   // stop): axis 3, how far off, mass, impulse | 76 the twist: the same | 82 a hinge's two directions 6, masses 2, impulses 2, errors 2 | 94 soft pull:
   // strength | 96 how far the two had turned against each other when all this was measured 3
-  const rot = new Float64Array(3);
-  const turn = (x, D, at) => { const a = X[x + 3], b = X[x + 4], c = X[x + 5], w = X[x + 6], vx = D[at], vy = D[at + 1], vz = D[at + 2], tx = 2 * (b * vz - c * vy), ty = 2 * (c * vx - a * vz), tz = 2 * (a * vy - b * vx); rot[0] = vx + w * tx + b * tz - c * ty; rot[1] = vy + w * ty + c * tx - a * tz; rot[2] = vz + w * tz + a * ty - b * tx; };
-  function angMass(a, b, x, y, z) { const s = S; return x * ((s[a + 13] + s[b + 13]) * x + 2 * ((s[a + 14] + s[b + 14]) * y + (s[a + 15] + s[b + 15]) * z)) + y * ((s[a + 16] + s[b + 16]) * y + 2 * (s[a + 17] + s[b + 17]) * z) + z * z * (s[a + 18] + s[b + 18]); }
-  function prepJoints() { nLJ = 0; for (let j = 0; j < jn; j++) if (JT[j] && (ST[JA[j]] === AWAKE || ST[JB[j]] === AWAKE)) { LJ[nLJ++] = j; measure(j, STEP); } }
-  function quick() { for (let k = 0; k < nLJ; k++) { const j = LJ[k], a = ST[JA[j]] === AWAKE ? JA[j] * SS : 0, b = ST[JB[j]] === AWAKE ? JB[j] * SS : 0, x = S[b + 3] - S[a + 3], y = S[b + 4] - S[a + 4], z = S[b + 5] - S[a + 5]; if (x * x + y * y + z * z > 49 || JD[j * JS + 75] > 0 || JD[j * JS + 81] > 0) measure(j, 0); } } // (a limb that whirls, or lies against a stop, is measured again in every quarter step)
-  function measure(j, dt) {
-    { const D = JD, s = S, ia = JA[j], ib = JB[j];
-      const e = j * JS, a = ST[ia] === AWAKE ? ia * SS : 0, b = ST[ib] === AWAKE ? ib * SS : 0, xa = ia * PS, xb = ib * PS; D[e + 96] = s[b + 9] - s[a + 9]; D[e + 97] = s[b + 10] - s[a + 10]; D[e + 98] = s[b + 11] - s[a + 11];
-      // the axes as they stand
-      turn(xa, D, e + 6); const cx = rot[0], cy = rot[1], cz = rot[2]; turn(xa, D, e + 9); const rx = rot[0], ry = rot[1], rz = rot[2]; turn(xb, D, e + 15); const bx = rot[0], by = rot[1], bz = rot[2]; turn(xb, D, e + 18); const qx = rot[0], qy = rot[1], qz = rot[2];
-      inv6(_i6, s[a + 13] + s[b + 13], s[a + 14] + s[b + 14], s[a + 15] + s[b + 15], s[a + 16] + s[b + 16], s[a + 17] + s[b + 17], s[a + 18] + s[b + 18]); for (let i = 0; i < 6; i++) D[e + 58 + i] = _i6[i];
-      const oldS = D[e + 75], oldT = D[e + 81]; D[e + 74] = 0; D[e + 80] = 0; D[e + 75] = 0; D[e + 81] = 0; let c, n;
-      if (JT[j] === HINGE) {
-        // the two directions square to the axis in which it must not tip
-        let ux = ry * cz - rz * cy, uy = rz * cx - rx * cz, uz = rx * cy - ry * cx; const ex = cy * bz - cz * by, ey = cz * bx - cx * bz, ez = cx * by - cy * bx;
-        D[e + 82] = rx; D[e + 83] = ry; D[e + 84] = rz; D[e + 85] = ux; D[e + 86] = uy; D[e + 87] = uz; D[e + 88] = 1 / angMass(a, b, rx, ry, rz); D[e + 89] = 1 / angMass(a, b, ux, uy, uz); D[e + 92] = ex * rx + ey * ry + ez * rz; D[e + 93] = ex * ux + ey * uy + ez * uz;
-        c = rx * qx + ry * qy + rz * qz; n = (ry * qz - rz * qy) * cx + (rz * qx - rx * qz) * cy + (rx * qy - ry * qx) * cz; stop(e, 76, a, b, cx, cy, cz, c, n, oldT);
-      } else {
-        turn(xa, D, e + 12); const zx = rot[0], zy = rot[1], zz = rot[2], dx = Math.max(-0.98, cx * bx + cy * by + cz * bz), dy = rx * bx + ry * by + rz * bz, dz = zx * bx + zy * by + zz * bz, k = 1 / (1 + dx), ty = dy * k, tz = dz * k, Ty = D[e + 21], Tz = D[e + 22], o = Math.sqrt(ty * ty / (Ty * Ty) + tz * tz / (Tz * Tz));
-        if (o > 0.55) { // near the edge of its cone: along which way out, and how far
-          const t = Math.sqrt(ty * ty + tz * tz), tb = t / o; let gy = ty / (Ty * Ty), gz = tz / (Tz * Tz); const gl = Math.sqrt(gy * gy + gz * gz) || 1; gy /= gl; gz /= gl;
-          const off = 2 * (tb - t) / (1 + tb * t) * (t > 1e-6 ? (ty * gy + tz * gz) / t : 1), m = 1 + t * t, dn = ty * gy + tz * gz; // (the way out on the sphere of directions, in the cone's own axes)
-          let ox = -4 * dn / (m * m), oy = 2 * gy / m - 4 * ty * dn / (m * m), oz = 2 * gz / m - 4 * tz * dn / (m * m); const ol = 1 / Math.sqrt(ox * ox + oy * oy + oz * oz); ox *= ol; oy *= ol; oz *= ol;
-          const wx = cx * ox + rx * oy + zx * oz, wy = cy * ox + ry * oy + zy * oz, wz = cz * ox + rz * oy + zz * oz, nx = -(by * wz - bz * wy), ny = -(bz * wx - bx * wz), nz = -(bx * wy - by * wx);
-          D[e + 70] = nx; D[e + 71] = ny; D[e + 72] = nz; D[e + 73] = off; D[e + 74] = 1 / angMass(a, b, nx, ny, nz); D[e + 75] = oldS;
-        }
-        // the twist: a's reference carried along by the swing, against b's
-        const fx = rx - ty * (cx + bx), fy = ry - ty * (cy + by), fz = rz - ty * (cz + bz); c = fx * qx + fy * qy + fz * qz; n = (fy * qz - fz * qy) * bx + (fz * qx - fx * qz) * by + (fx * qy - fy * qx) * bz; stop(e, 76, a, b, (cx + bx) * k, (cy + by) * k, (cz + bz) * k, c, n, oldT);
+  function prepJoints() { nLJ = 0; for (let j = 0; j < jn; j++) if (JT[j]) { const a = ST[JA[j]] === AWAKE ? JA[j] * SS : 0, b = ST[JB[j]] === AWAKE ? JB[j] * SS : 0; if (!a && !b) continue; LA[nLJ] = a; LB[nLJ] = b; LJ[nLJ++] = j; measure(j, a, b, STEP); } }
+  function quick() { const D = JD, s = S, n = nLJ; for (let k = 0; k < n; k++) { const j = LJ[k], e = j * JS, a = LA[k], b = LB[k], x = s[b + 3] - s[a + 3], y = s[b + 4] - s[a + 4], z = s[b + 5] - s[a + 5]; if (x * x + y * y + z * z > 49 || D[e + 75] > 0 || D[e + 81] > 0) measure(j, a, b, 0); } } // (a limb that whirls, or lies against a stop, is measured again in every quarter step)
+  function measure(j, a, b, dt) {
+    const D = JD, s = S, P = X, e = j * JS, xa = JA[j] * PS, xb = JB[j] * PS; D[e + 96] = s[b + 9] - s[a + 9]; D[e + 97] = s[b + 10] - s[a + 10]; D[e + 98] = s[b + 11] - s[a + 11];
+    // the axes as they stand: a vector v turned by a quaternion (p q r w) is v + w t + (p q r) x t, with t = 2 (p q r) x v
+    const p = P[xa + 3], q = P[xa + 4], r = P[xa + 5], w = P[xa + 6], p2 = P[xb + 3], q2 = P[xb + 4], r2 = P[xb + 5], w2 = P[xb + 6]; let vx = D[e + 6], vy = D[e + 7], vz = D[e + 8], tx = 2 * (q * vz - r * vy), ty = 2 * (r * vx - p * vz), tz = 2 * (p * vy - q * vx);
+    const cx = vx + w * tx + q * tz - r * ty, cy = vy + w * ty + r * tx - p * tz, cz = vz + w * tz + p * ty - q * tx; vx = D[e + 9]; vy = D[e + 10]; vz = D[e + 11]; tx = 2 * (q * vz - r * vy); ty = 2 * (r * vx - p * vz); tz = 2 * (p * vy - q * vx);
+    const rx = vx + w * tx + q * tz - r * ty, ry = vy + w * ty + r * tx - p * tz, rz = vz + w * tz + p * ty - q * tx; vx = D[e + 15]; vy = D[e + 16]; vz = D[e + 17]; tx = 2 * (q2 * vz - r2 * vy); ty = 2 * (r2 * vx - p2 * vz); tz = 2 * (p2 * vy - q2 * vx);
+    const bx = vx + w2 * tx + q2 * tz - r2 * ty, by = vy + w2 * ty + r2 * tx - p2 * tz, bz = vz + w2 * tz + p2 * ty - q2 * tx; vx = D[e + 18]; vy = D[e + 19]; vz = D[e + 20]; tx = 2 * (q2 * vz - r2 * vy); ty = 2 * (r2 * vx - p2 * vz); tz = 2 * (p2 * vy - q2 * vx);
+    const qx = vx + w2 * tx + q2 * tz - r2 * ty, qy = vy + w2 * ty + r2 * tx - p2 * tz, qz = vz + w2 * tz + p2 * ty - q2 * tx;
+    const I0 = s[a + 13] + s[b + 13], I1 = s[a + 14] + s[b + 14], I2 = s[a + 15] + s[b + 15], I3 = s[a + 16] + s[b + 16], I4 = s[a + 17] + s[b + 17], I5 = s[a + 18] + s[b + 18]; // (how easily the two turn against each other)
+    { const A = I3 * I5 - I4 * I4, B = I2 * I4 - I1 * I5, C = I1 * I4 - I2 * I3, det = I0 * A + I1 * B + I2 * C, k = det ? 1 / det : 0; D[e + 58] = A * k; D[e + 59] = B * k; D[e + 60] = C * k; D[e + 61] = (I0 * I5 - I2 * I2) * k; D[e + 62] = (I1 * I2 - I0 * I4) * k; D[e + 63] = (I0 * I3 - I1 * I1) * k; }
+    const oldS = D[e + 75], oldT = D[e + 81]; D[e + 74] = 0; D[e + 80] = 0; D[e + 75] = 0; D[e + 81] = 0; let c, n, sx, sy, sz;
+    if (JT[j] === HINGE) {
+      // the two directions square to the axis in which it must not tip
+      const ux = ry * cz - rz * cy, uy = rz * cx - rx * cz, uz = rx * cy - ry * cx, ex = cy * bz - cz * by, ey = cz * bx - cx * bz, ez = cx * by - cy * bx;
+      D[e + 82] = rx; D[e + 83] = ry; D[e + 84] = rz; D[e + 85] = ux; D[e + 86] = uy; D[e + 87] = uz; D[e + 88] = 1 / (rx * (I0 * rx + 2 * (I1 * ry + I2 * rz)) + ry * (I3 * ry + 2 * I4 * rz) + rz * rz * I5); D[e + 89] = 1 / (ux * (I0 * ux + 2 * (I1 * uy + I2 * uz)) + uy * (I3 * uy + 2 * I4 * uz) + uz * uz * I5); D[e + 92] = ex * rx + ey * ry + ez * rz; D[e + 93] = ex * ux + ey * uy + ez * uz;
+      c = rx * qx + ry * qy + rz * qz; n = (ry * qz - rz * qy) * cx + (rz * qx - rx * qz) * cy + (rx * qy - ry * qx) * cz; sx = cx; sy = cy; sz = cz;
+    } else {
+      vx = D[e + 12]; vy = D[e + 13]; vz = D[e + 14]; tx = 2 * (q * vz - r * vy); ty = 2 * (r * vx - p * vz); tz = 2 * (p * vy - q * vx); const zx = vx + w * tx + q * tz - r * ty, zy = vy + w * ty + r * tx - p * tz, zz = vz + w * tz + p * ty - q * tx;
+      const dx = Math.max(-0.98, cx * bx + cy * by + cz * bz), dy = rx * bx + ry * by + rz * bz, dz = zx * bx + zy * by + zz * bz, k = 1 / (1 + dx), ly = dy * k, lz = dz * k, Ty = D[e + 21], Tz = D[e + 22], o = Math.sqrt(ly * ly / (Ty * Ty) + lz * lz / (Tz * Tz));
+      if (o > 0.55) { // near the edge of its cone: along which way out, and how far
+        const t = Math.sqrt(ly * ly + lz * lz), tb = t / o; let gy = ly / (Ty * Ty), gz = lz / (Tz * Tz); const gl = Math.sqrt(gy * gy + gz * gz) || 1; gy /= gl; gz /= gl;
+        const off = 2 * (tb - t) / (1 + tb * t) * (t > 1e-6 ? (ly * gy + lz * gz) / t : 1), m = 1 + t * t, dn = ly * gy + lz * gz; // (the way out on the sphere of directions, in the cone's own axes)
+        let ox = -4 * dn / (m * m), oy = 2 * gy / m - 4 * ly * dn / (m * m), oz = 2 * gz / m - 4 * lz * dn / (m * m); const ol = 1 / Math.sqrt(ox * ox + oy * oy + oz * oz); ox *= ol; oy *= ol; oz *= ol;
+        const wx = cx * ox + rx * oy + zx * oz, wy = cy * ox + ry * oy + zy * oz, wz = cz * ox + rz * oy + zz * oz, nx = -(by * wz - bz * wy), ny = -(bz * wx - bx * wz), nz = -(bx * wy - by * wx);
+        D[e + 70] = nx; D[e + 71] = ny; D[e + 72] = nz; D[e + 73] = off; D[e + 74] = 1 / (nx * (I0 * nx + 2 * (I1 * ny + I2 * nz)) + ny * (I3 * ny + 2 * I4 * nz) + nz * nz * I5); D[e + 75] = oldS;
       }
-      // the muscles letting go: a pull back to the pose it died in, weaker by the moment
-      D[e + 94] = 0; if (D[e + 31] > 0) {
-        D[e + 31] -= dt; const f = Math.max(0, D[e + 31] / D[e + 30]); D[e + 94] = f * f;
-        const p = X[xa + 3], q = X[xa + 4], r = X[xa + 5], w = X[xa + 6], h0 = D[e + 32], h1 = D[e + 33], h2 = D[e + 34], h3 = D[e + 35], gx = w * h0 + p * h3 + q * h2 - r * h1, gy = w * h1 - p * h2 + q * h3 + r * h0, gz = w * h2 + p * h1 - q * h0 + r * h3, gw = w * h3 - p * h0 - q * h1 - r * h2; // where b would be
-        const tx = X[xb + 3], ty = X[xb + 4], tz = X[xb + 5], tw = X[xb + 6]; let m0 = tw * -gx + tx * gw + ty * -gz - tz * -gy, m1 = tw * -gy - tx * -gz + ty * gw + tz * -gx, m2 = tw * -gz + tx * -gy - ty * -gx + tz * gw; const m3 = tw * gw - tx * -gx - ty * -gy - tz * -gz, g2 = m3 < 0 ? -2 : 2; D[e + 67] = m0 * g2; D[e + 68] = m1 * g2; D[e + 69] = m2 * g2;
-      }
+      // the twist: a's reference carried along by the swing, against b's
+      const fx = rx - ly * (cx + bx), fy = ry - ly * (cy + by), fz = rz - ly * (cz + bz); c = fx * qx + fy * qy + fz * qz; n = (fy * qz - fz * qy) * bx + (fz * qx - fx * qz) * by + (fx * qy - fy * qx) * bz; sx = (cx + bx) * k; sy = (cy + by) * k; sz = (cz + bz) * k;
+    }
+    { // the stop for its angle (cosine c, sine n), which may lie within half of mid: which stop is near, and how far off it is
+      const cm = D[e + 23], sm = D[e + 24], ch = D[e + 25], sh = D[e + 26], c1 = c * cm + n * sm, s1 = n * cm - c * sm, as = Math.abs(s1), sd = sh * c1 - ch * as, cd = ch * c1 + sh * as; // (sin and cos of what is left to the stop)
+      if (!(sd > 0.56 && cd > 0)) { const k = s1 > 0 ? -1 : 1, off = cd > 0 ? sd : sd > 0 ? 1.5 : -1.5; D[e + 76] = sx * k; D[e + 77] = sy * k; D[e + 78] = sz * k; D[e + 79] = off; if (!(off > 1)) { D[e + 80] = 1 / (sx * (I0 * sx + 2 * (I1 * sy + I2 * sz)) + sy * (I3 * sy + 2 * I4 * sz) + sz * sz * I5); D[e + 81] = oldT; } }
+    }
+    // the muscles letting go: a pull back to the pose it died in, weaker by the moment
+    D[e + 94] = 0; if (D[e + 31] > 0) {
+      D[e + 31] -= dt; const f0 = Math.max(0, D[e + 31] / D[e + 30]), f = f0 * f0; D[e + 94] = f; if (f > 0) { const om = 2 * Math.PI * D[e + 28] * Math.sqrt(f), zt = D[e + 29], a1 = 2 * zt + H * om, a2 = H * om * a1, a3 = 1 / (1 + a2); D[e + 36] = om / a1; D[e + 37] = a2 * a3; D[e + 38] = a3; }
+      const h0 = D[e + 32], h1 = D[e + 33], h2 = D[e + 34], h3 = D[e + 35], gx = w * h0 + p * h3 + q * h2 - r * h1, gy = w * h1 - p * h2 + q * h3 + r * h0, gz = w * h2 + p * h1 - q * h0 + r * h3, gw = w * h3 - p * h0 - q * h1 - r * h2; // where b would be
+      const m0 = w2 * -gx + p2 * gw + q2 * -gz - r2 * -gy, m1 = w2 * -gy - p2 * -gz + q2 * gw + r2 * -gx, m2 = w2 * -gz + p2 * -gy - q2 * -gx + r2 * gw, m3 = w2 * gw - p2 * -gx - q2 * -gy - r2 * -gz, g2 = m3 < 0 ? -2 : 2; D[e + 67] = m0 * g2; D[e + 68] = m1 * g2; D[e + 69] = m2 * g2;
     }
   }
-  // a stop for an angle (its cosine c and sine n) that may lie within half of mid: which stop is near, and how far off it is
-  function stop(e, at, a, b, x, y, z, c, n, old) {
-    const D = JD, cm = D[e + 23], sm = D[e + 24], ch = D[e + 25], sh = D[e + 26], c1 = c * cm + n * sm, s1 = n * cm - c * sm, as = Math.abs(s1), sd = sh * c1 - ch * as, cd = ch * c1 + sh * as; // (sin and cos of what is left to the stop)
-    if (sd > 0.56 && cd > 0) return; const k = s1 > 0 ? -1 : 1; D[e + at] = x * k; D[e + at + 1] = y * k; D[e + at + 2] = z * k; D[e + at + 3] = cd > 0 ? sd : sd > 0 ? 1.5 : -1.5; if (D[e + at + 3] > 1) return;
-    D[e + at + 4] = 1 / angMass(a, b, x, y, z); D[e + at + 5] = old;
-  }
-  const spin = (s, a, b, x, y, z) => { if (a) { s[a + 3] -= s[a + 13] * x + s[a + 14] * y + s[a + 15] * z; s[a + 4] -= s[a + 14] * x + s[a + 16] * y + s[a + 17] * z; s[a + 5] -= s[a + 15] * x + s[a + 17] * y + s[a + 18] * z; } if (b) { s[b + 3] += s[b + 13] * x + s[b + 14] * y + s[b + 15] * z; s[b + 4] += s[b + 14] * x + s[b + 16] * y + s[b + 17] * z; s[b + 5] += s[b + 15] * x + s[b + 17] * y + s[b + 18] * z; } };
   // where the two ends of each joint are now, and how to move them together
   function placeJoints() {
-    const D = JD, s = S; for (let k = 0; k < nLJ; k++) {
-      const j = LJ[k], e = j * JS, xa = JA[j] * PS, xb = JB[j] * PS, a = ST[JA[j]] === AWAKE ? JA[j] * SS : 0, b = ST[JB[j]] === AWAKE ? JB[j] * SS : 0;
-      turn(xa, D, e); const ax = D[e + 40] = rot[0], ay = D[e + 41] = rot[1], az = D[e + 42] = rot[2]; turn(xb, D, e + 3); const bx = D[e + 43] = rot[0], by = D[e + 44] = rot[1], bz = D[e + 45] = rot[2];
-      D[e + 55] = X[xb] + bx - X[xa] - ax; D[e + 56] = X[xb + 1] + by - X[xa + 1] - ay; D[e + 57] = X[xb + 2] + bz - X[xa + 2] - az;
-      let m = s[a + 12] + s[b + 12], xx = m, xy = 0, xz = 0, yy = m, yz = 0, zz = m;
-      for (let i = 0; i < 2; i++) { const o = i ? b : a; if (!o) continue; const x = i ? bx : ax, y = i ? by : ay, z = i ? bz : az, I0 = s[o + 13], I1 = s[o + 14], I2 = s[o + 15], I3 = s[o + 16], I4 = s[o + 17], I5 = s[o + 18];
-        // [r]x I [r]x^T
-        const t0 = y * I2 - z * I1, t1 = y * I4 - z * I3, t2 = y * I5 - z * I4, u0 = z * I0 - x * I2, u1 = z * I1 - x * I4, u2 = z * I2 - x * I5, w0 = x * I1 - y * I0, w1 = x * I3 - y * I1, w2 = x * I4 - y * I2;
-        xx += y * t2 - z * t1; xy += z * t0 - x * t2; xz += x * t1 - y * t0; yy += z * u0 - x * u2; yz += x * u1 - y * u0; zz += x * w1 - y * w0; }
-      inv6(_i6, xx, xy, xz, yy, yz, zz); for (let i = 0; i < 6; i++) D[e + 46 + i] = _i6[i];
+    const D = JD, s = S, P = X, N = nLJ; for (let k = 0; k < N; k++) {
+      const j = LJ[k], e = j * JS, xa = JA[j] * PS, xb = JB[j] * PS, a = LA[k], b = LB[k];
+      let p = P[xa + 3], q = P[xa + 4], r = P[xa + 5], w = P[xa + 6], vx = D[e], vy = D[e + 1], vz = D[e + 2], tx = 2 * (q * vz - r * vy), ty = 2 * (r * vx - p * vz), tz = 2 * (p * vy - q * vx); const ax = vx + w * tx + q * tz - r * ty, ay = vy + w * ty + r * tx - p * tz, az = vz + w * tz + p * ty - q * tx; D[e + 40] = ax; D[e + 41] = ay; D[e + 42] = az;
+      p = P[xb + 3]; q = P[xb + 4]; r = P[xb + 5]; w = P[xb + 6]; vx = D[e + 3]; vy = D[e + 4]; vz = D[e + 5]; tx = 2 * (q * vz - r * vy); ty = 2 * (r * vx - p * vz); tz = 2 * (p * vy - q * vx); const bx = vx + w * tx + q * tz - r * ty, by = vy + w * ty + r * tx - p * tz, bz = vz + w * tz + p * ty - q * tx; D[e + 43] = bx; D[e + 44] = by; D[e + 45] = bz;
+      D[e + 55] = P[xb] + bx - P[xa] - ax; D[e + 56] = P[xb + 1] + by - P[xa + 1] - ay; D[e + 57] = P[xb + 2] + bz - P[xa + 2] - az;
+      const m = s[a + 12] + s[b + 12]; let xx = m, xy = 0, xz = 0, yy = m, yz = 0, zz = m; // [r]x I [r]x^T of either
+      if (a) { const I0 = s[a + 13], I1 = s[a + 14], I2 = s[a + 15], I3 = s[a + 16], I4 = s[a + 17], I5 = s[a + 18], t0 = ay * I2 - az * I1, t1 = ay * I4 - az * I3, t2 = ay * I5 - az * I4, u0 = az * I0 - ax * I2, u1 = az * I1 - ax * I4, u2 = az * I2 - ax * I5, w0 = ax * I1 - ay * I0, w1 = ax * I3 - ay * I1;
+        xx += ay * t2 - az * t1; xy += az * t0 - ax * t2; xz += ax * t1 - ay * t0; yy += az * u0 - ax * u2; yz += ax * u1 - ay * u0; zz += ax * w1 - ay * w0; }
+      if (b) { const I0 = s[b + 13], I1 = s[b + 14], I2 = s[b + 15], I3 = s[b + 16], I4 = s[b + 17], I5 = s[b + 18], t0 = by * I2 - bz * I1, t1 = by * I4 - bz * I3, t2 = by * I5 - bz * I4, u0 = bz * I0 - bx * I2, u1 = bz * I1 - bx * I4, u2 = bz * I2 - bx * I5, w0 = bx * I1 - by * I0, w1 = bx * I3 - by * I1;
+        xx += by * t2 - bz * t1; xy += bz * t0 - bx * t2; xz += bx * t1 - by * t0; yy += bz * u0 - bx * u2; yz += bx * u1 - by * u0; zz += bx * w1 - by * w0; }
+      const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C, g = det ? 1 / det : 0; D[e + 46] = A * g; D[e + 47] = B * g; D[e + 48] = C * g; D[e + 49] = (xx * zz - xz * xz) * g; D[e + 50] = (xy * xz - xx * yz) * g; D[e + 51] = (xx * yy - xy * xy) * g;
     }
   }
-  function pushJoint(s, a, b, D, e, px, py, pz) {
-    if (a) { const rx = D[e + 40], ry = D[e + 41], rz = D[e + 42], x = ry * pz - rz * py, y = rz * px - rx * pz, z = rx * py - ry * px, m = s[a + 12]; s[a] -= px * m; s[a + 1] -= py * m; s[a + 2] -= pz * m; s[a + 3] -= s[a + 13] * x + s[a + 14] * y + s[a + 15] * z; s[a + 4] -= s[a + 14] * x + s[a + 16] * y + s[a + 17] * z; s[a + 5] -= s[a + 15] * x + s[a + 17] * y + s[a + 18] * z; }
-    if (b) { const rx = D[e + 43], ry = D[e + 44], rz = D[e + 45], x = ry * pz - rz * py, y = rz * px - rx * pz, z = rx * py - ry * px, m = s[b + 12]; s[b] += px * m; s[b + 1] += py * m; s[b + 2] += pz * m; s[b + 3] += s[b + 13] * x + s[b + 14] * y + s[b + 15] * z; s[b + 4] += s[b + 14] * x + s[b + 16] * y + s[b + 17] * z; s[b + 5] += s[b + 15] * x + s[b + 17] * y + s[b + 18] * z; }
-  }
-  function warmJoints() {
-    const D = JD, s = S; for (let k = 0; k < nLJ; k++) {
-      const j = LJ[k], e = j * JS, a = ST[JA[j]] === AWAKE ? JA[j] * SS : 0, b = ST[JB[j]] === AWAKE ? JB[j] * SS : 0; pushJoint(s, a, b, D, e, D[e + 52], D[e + 53], D[e + 54]);
-      let x = D[e + 64] + D[e + 70] * D[e + 75] + D[e + 76] * D[e + 81], y = D[e + 65] + D[e + 71] * D[e + 75] + D[e + 77] * D[e + 81], z = D[e + 66] + D[e + 72] * D[e + 75] + D[e + 78] * D[e + 81]; if (JT[j] === HINGE) { const p = D[e + 90], q = D[e + 91]; x += D[e + 82] * p + D[e + 85] * q; y += D[e + 83] * p + D[e + 86] * q; z += D[e + 84] * p + D[e + 87] * q; } spin(s, a, b, x, y, z);
+  function warmJoints() { // (what held them a moment ago: at the point they share, then what turned them)
+    const D = JD, s = S, N = nLJ; for (let k = 0; k < N; k++) {
+      const j = LJ[k], e = j * JS, a = LA[k], b = LB[k], px = D[e + 52], py = D[e + 53], pz = D[e + 54], g = D[e + 75], h = D[e + 81];
+      let x = D[e + 64] + D[e + 70] * g + D[e + 76] * h, y = D[e + 65] + D[e + 71] * g + D[e + 77] * h, z = D[e + 66] + D[e + 72] * g + D[e + 78] * h; if (JT[j] === HINGE) { const p = D[e + 90], q = D[e + 91]; x += D[e + 82] * p + D[e + 85] * q; y += D[e + 83] * p + D[e + 86] * q; z += D[e + 84] * p + D[e + 87] * q; }
+      if (a) { const rx = D[e + 40], ry = D[e + 41], rz = D[e + 42], u = ry * pz - rz * py, v = rz * px - rx * pz, w = rx * py - ry * px, m = s[a + 12], I0 = s[a + 13], I1 = s[a + 14], I2 = s[a + 15], I3 = s[a + 16], I4 = s[a + 17], I5 = s[a + 18]; s[a] -= px * m; s[a + 1] -= py * m; s[a + 2] -= pz * m;
+        s[a + 3] = s[a + 3] - (I0 * u + I1 * v + I2 * w) - (I0 * x + I1 * y + I2 * z); s[a + 4] = s[a + 4] - (I1 * u + I3 * v + I4 * w) - (I1 * x + I3 * y + I4 * z); s[a + 5] = s[a + 5] - (I2 * u + I4 * v + I5 * w) - (I2 * x + I4 * y + I5 * z); }
+      if (b) { const rx = D[e + 43], ry = D[e + 44], rz = D[e + 45], u = ry * pz - rz * py, v = rz * px - rx * pz, w = rx * py - ry * px, m = s[b + 12], I0 = s[b + 13], I1 = s[b + 14], I2 = s[b + 15], I3 = s[b + 16], I4 = s[b + 17], I5 = s[b + 18]; s[b] += px * m; s[b + 1] += py * m; s[b + 2] += pz * m;
+        s[b + 3] = s[b + 3] + (I0 * u + I1 * v + I2 * w) + (I0 * x + I1 * y + I2 * z); s[b + 4] = s[b + 4] + (I1 * u + I3 * v + I4 * w) + (I1 * x + I3 * y + I4 * z); s[b + 5] = s[b + 5] + (I2 * u + I4 * v + I5 * w) + (I2 * x + I4 * y + I5 * z); }
     }
   }
   function solveJoints(bias) {
-    const D = JD, s = S, mk = bias ? JM : 1, ik = bias ? JI_ : 0;
-    for (let k = 0; k < nLJ; k++) {
-      const j = LJ[k], e = j * JS, a = ST[JA[j]] === AWAKE ? JA[j] * SS : 0, b = ST[JB[j]] === AWAKE ? JB[j] * SS : 0; let wx, wy, wz;
+    const D = JD, s = S, N = nLJ, mk = bias ? JM : 1, ik = bias ? JI_ : 0, er = bias ? JR : 0;
+    for (let k = 0; k < N; k++) {
+      const j = LJ[k], e = j * JS, a = LA[k], b = LB[k];
+      let a0 = s[a], a1 = s[a + 1], a2 = s[a + 2], a3 = s[a + 3], a4 = s[a + 4], a5 = s[a + 5], b0 = s[b], b1 = s[b + 1], b2 = s[b + 2], b3 = s[b + 3], b4 = s[b + 4], b5 = s[b + 5];
+      const A0 = s[a + 13], A1 = s[a + 14], A2 = s[a + 15], A3 = s[a + 16], A4 = s[a + 17], A5 = s[a + 18], B0 = s[b + 13], B1 = s[b + 14], B2 = s[b + 15], B3 = s[b + 16], B4 = s[b + 17], B5 = s[b + 18];
       // how far each has turned since the step began: the stops were measured then
       const tx = s[b + 9] - s[a + 9] - D[e + 96], ty = s[b + 10] - s[a + 10] - D[e + 97], tz = s[b + 11] - s[a + 11] - D[e + 98];
       // stiffness: the pull back to the pose while it lasts, then only drag, up to a limit
       const f = D[e + 94], dr = D[e + 27]; if (f > 0 || dr > 0) {
-        wx = s[b + 3] - s[a + 3]; wy = s[b + 4] - s[a + 4]; wz = s[b + 5] - s[a + 5]; let x = wx, y = wy, z = wz, m = 1, q = 0;
-        if (f > 0) { const om = 2 * Math.PI * D[e + 28] * Math.sqrt(f), zt = D[e + 29], a1 = 2 * zt + H * om, a2 = H * om * a1, a3 = 1 / (1 + a2), r = om / a1; x += r * (D[e + 67] + tx); y += r * (D[e + 68] + ty); z += r * (D[e + 69] + tz); m = a2 * a3; q = a3; }
-        const l0 = D[e + 64], l1 = D[e + 65], l2 = D[e + 66], p = e + 58; let n0 = l0 - m * (D[p] * x + D[p + 1] * y + D[p + 2] * z) - q * l0, n1 = l1 - m * (D[p + 1] * x + D[p + 3] * y + D[p + 4] * z) - q * l1, n2 = l2 - m * (D[p + 2] * x + D[p + 4] * y + D[p + 5] * z) - q * l2;
-        if (!(f > 0)) { const lm = dr * H, l = Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2); if (l > lm) { const u = lm / l; n0 *= u; n1 *= u; n2 *= u; } }
-        D[e + 64] = n0; D[e + 65] = n1; D[e + 66] = n2; spin(s, a, b, n0 - l0, n1 - l1, n2 - l2);
+        let x = b3 - a3, y = b4 - a4, z = b5 - a5, n0, n1, n2; const l0 = D[e + 64], l1 = D[e + 65], l2 = D[e + 66], k1 = D[e + 59], k2 = D[e + 60], k4 = D[e + 62];
+        if (f > 0) {
+          const r = D[e + 36], m = D[e + 37], q = D[e + 38]; x += r * (D[e + 67] + tx); y += r * (D[e + 68] + ty); z += r * (D[e + 69] + tz);
+          n0 = l0 - m * (D[e + 58] * x + k1 * y + k2 * z) - q * l0; n1 = l1 - m * (k1 * x + D[e + 61] * y + k4 * z) - q * l1; n2 = l2 - m * (k2 * x + k4 * y + D[e + 63] * z) - q * l2;
+        } else {
+          n0 = l0 - (D[e + 58] * x + k1 * y + k2 * z); n1 = l1 - (k1 * x + D[e + 61] * y + k4 * z); n2 = l2 - (k2 * x + k4 * y + D[e + 63] * z); const lm = dr * H, l = Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2); if (l > lm) { const u = lm / l; n0 *= u; n1 *= u; n2 *= u; }
+        }
+        D[e + 64] = n0; D[e + 65] = n1; D[e + 66] = n2; x = n0 - l0; y = n1 - l1; z = n2 - l2; a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
       }
-      if (JT[j] === HINGE) for (let i = 0; i < 2; i++) { // no tipping
-        const p = e + 82 + i * 3, x = D[p], y = D[p + 1], z = D[p + 2], er = D[e + 92 + i] + tx * x + ty * y + tz * z, l0 = D[e + 90 + i], l = -D[e + 88 + i] * mk * ((s[b + 3] - s[a + 3]) * x + (s[b + 4] - s[a + 4]) * y + (s[b + 5] - s[a + 5]) * z + (bias ? JR * er : 0)) - ik * l0; D[e + 90 + i] = l0 + l; spin(s, a, b, x * l, y * l, z * l);
+      if (JT[j] === HINGE) { // no tipping, in either direction
+        let ux = D[e + 82], uy = D[e + 83], uz = D[e + 84], l0 = D[e + 90], l = -D[e + 88] * mk * ((b3 - a3) * ux + (b4 - a4) * uy + (b5 - a5) * uz + (bias ? JR * (D[e + 92] + tx * ux + ty * uy + tz * uz) : 0)) - ik * l0, x = ux * l, y = uy * l, z = uz * l; D[e + 90] = l0 + l;
+        a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
+        ux = D[e + 85]; uy = D[e + 86]; uz = D[e + 87]; l0 = D[e + 91]; l = -D[e + 89] * mk * ((b3 - a3) * ux + (b4 - a4) * uy + (b5 - a5) * uz + (bias ? JR * (D[e + 93] + tx * ux + ty * uy + tz * uz) : 0)) - ik * l0; x = ux * l; y = uy * l; z = uz * l; D[e + 91] = l0 + l;
+        a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z;
       }
-      for (let at = 70; at <= 76; at += 6) { const m = D[e + at + 4]; if (!m) continue; // the stops: they only push back
-        const x = D[e + at], y = D[e + at + 1], z = D[e + at + 2], off = D[e + at + 3] + tx * x + ty * y + tz * z, l0 = D[e + at + 5]; let v = 0, m2 = 1, q = 0; if (off > 0) v = off * IH; else if (bias) { v = Math.max(LR * off, -12); m2 = LM; q = LI; }
-        const l = Math.max(0, l0 - m * m2 * ((s[b + 3] - s[a + 3]) * x + (s[b + 4] - s[a + 4]) * y + (s[b + 5] - s[a + 5]) * z + v) - q * l0); D[e + at + 5] = l; const d = l - l0; if (d) spin(s, a, b, x * d, y * d, z * d);
+      for (let g = e + 70; g <= e + 76; g += 6) { const m = D[g + 4]; if (!m) continue; // the stops: they only push back
+        const ux = D[g], uy = D[g + 1], uz = D[g + 2], off = D[g + 3] + tx * ux + ty * uy + tz * uz, l0 = D[g + 5]; let v = 0, m2 = 1, q = 0; if (off > 0) v = off * IH; else if (bias) { v = Math.max(LR * off, -12); m2 = LM; q = LI; }
+        const l = Math.max(0, l0 - m * m2 * ((b3 - a3) * ux + (b4 - a4) * uy + (b5 - a5) * uz + v) - q * l0); D[g + 5] = l; const d = l - l0; if (d) { const x = ux * d, y = uy * d, z = uz * d; a3 -= A0 * x + A1 * y + A2 * z; a4 -= A1 * x + A3 * y + A4 * z; a5 -= A2 * x + A4 * y + A5 * z; b3 += B0 * x + B1 * y + B2 * z; b4 += B1 * x + B3 * y + B4 * z; b5 += B2 * x + B4 * y + B5 * z; }
       }
       // the point they share
-      const ax = D[e + 40], ay = D[e + 41], az = D[e + 42], bx = D[e + 43], by = D[e + 44], bz = D[e + 45], er = bias ? JR : 0;
-      const vx = s[b] + s[b + 4] * bz - s[b + 5] * by - s[a] - s[a + 4] * az + s[a + 5] * ay + er * D[e + 55], vy = s[b + 1] + s[b + 5] * bx - s[b + 3] * bz - s[a + 1] - s[a + 5] * ax + s[a + 3] * az + er * D[e + 56], vz = s[b + 2] + s[b + 3] * by - s[b + 4] * bx - s[a + 2] - s[a + 3] * ay + s[a + 4] * ax + er * D[e + 57], p = e + 46;
-      const px = -mk * (D[p] * vx + D[p + 1] * vy + D[p + 2] * vz) - ik * D[e + 52], py = -mk * (D[p + 1] * vx + D[p + 3] * vy + D[p + 4] * vz) - ik * D[e + 53], pz = -mk * (D[p + 2] * vx + D[p + 4] * vy + D[p + 5] * vz) - ik * D[e + 54]; D[e + 52] += px; D[e + 53] += py; D[e + 54] += pz; pushJoint(s, a, b, D, e, px, py, pz);
+      const ax = D[e + 40], ay = D[e + 41], az = D[e + 42], bx = D[e + 43], by = D[e + 44], bz = D[e + 45], j0 = D[e + 52], j1 = D[e + 53], j2 = D[e + 54], c1 = D[e + 47], c2 = D[e + 48], c4 = D[e + 50];
+      const vx = b0 + b4 * bz - b5 * by - a0 - a4 * az + a5 * ay + er * D[e + 55], vy = b1 + b5 * bx - b3 * bz - a1 - a5 * ax + a3 * az + er * D[e + 56], vz = b2 + b3 * by - b4 * bx - a2 - a3 * ay + a4 * ax + er * D[e + 57];
+      const px = -mk * (D[e + 46] * vx + c1 * vy + c2 * vz) - ik * j0, py = -mk * (c1 * vx + D[e + 49] * vy + c4 * vz) - ik * j1, pz = -mk * (c2 * vx + c4 * vy + D[e + 51] * vz) - ik * j2; D[e + 52] = j0 + px; D[e + 53] = j1 + py; D[e + 54] = j2 + pz;
+      if (a) { const x = ay * pz - az * py, y = az * px - ax * pz, z = ax * py - ay * px, m = s[a + 12]; s[a] = a0 - px * m; s[a + 1] = a1 - py * m; s[a + 2] = a2 - pz * m; s[a + 3] = a3 - (A0 * x + A1 * y + A2 * z); s[a + 4] = a4 - (A1 * x + A3 * y + A4 * z); s[a + 5] = a5 - (A2 * x + A4 * y + A5 * z); }
+      if (b) { const x = by * pz - bz * py, y = bz * px - bx * pz, z = bx * py - by * px, m = s[b + 12]; s[b] = b0 + px * m; s[b + 1] = b1 + py * m; s[b + 2] = b2 + pz * m; s[b + 3] = b3 + (B0 * x + B1 * y + B2 * z); s[b + 4] = b4 + (B1 * x + B3 * y + B4 * z); s[b + 5] = b5 + (B2 * x + B4 * y + B5 * z); }
     }
   }
 

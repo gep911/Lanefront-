@@ -188,10 +188,12 @@ export function skinMaterial(animTex, atlas, o = {}) {
 // (from whichever pack holds it: a pack's units arrive when it has loaded)
 export function skinFor(key, race, id) {
   const l = SKIN.byUnit.get(key); if (!l) return null;
-  const r = race === 'hum' ? 'hum' : race;
-  const own = l.filter(m => m.race === r); if (!own.length) return null;
+  // (asked for every unit in every picture: those of each race are kept beside the list, until it grows)
+  let k = OWN.get(l); if (!k || k.n !== l.length) OWN.set(l, k = { n: l.length, of: {} });
+  const own = k.of[race] || (k.of[race] = l.filter(m => m.race === race)); if (!own.length) return null;
   return own[(id >>> 0) % own.length];
 }
+const OWN = new WeakMap();
 // the two rows and the blend for a clip of pack pk at time t (s). loop clips wrap; others hold their last frame
 export function clipRows(pk, name, t) {
   const c = pk.clips[name]; if (!c) return [pk.skels, pk.skels, 0];

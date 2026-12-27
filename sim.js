@@ -1685,23 +1685,36 @@ function gainAll(P, v) { P.mat += v; }
 // went, so a match had thousands of kinds, and every loop over units and buildings ran at less than half its speed. So a record has
 // every field from the start, in one order, those that come later still unset: a step of a battle of 540 units took 35 ms before and
 // 16 after, and the battle goes exactly as it did. A new field belongs in this list too (without it: slower again, nothing else).
-const unitRecord = () => ({ id: 0, kind: 'unit', side: 0, pl: 0, key: '', def: null, x: 0.5, y: 0.5, r: 0.5, age: 1, cls: '', armor: 0.5, tough: 0.5, rangeMult: 0.5, lvl: 0.5, spd: 0.5, rof: 0.5, fly: false, arty: false, hp: 0.5, maxHp: 0.5,
-    alive: true, incoming: 0.5, weapons: null, ws: null, charged: false, ammo: undefined, cost: 0.5, homeX: undefined, homeY: undefined, face: 1, moving: true, plane: false, alt: 0.5,
-    locks: undefined, stallX: undefined, stallY: undefined, stallT: undefined, mob: undefined, nav: undefined, avA: undefined, avS: undefined, hx: undefined, hy: undefined, ox: undefined, oy: undefined, terr: undefined,
-    cover: undefined, hide: undefined, highK: undefined, terrK: undefined, crater: undefined, home: undefined, homeDmg: undefined, vx: undefined, vy: undefined, homeHp: undefined, from: undefined, blv: undefined,
-    ab: undefined, bf: undefined, aim: undefined, killType: undefined, killProj: undefined, hurtT: undefined, shotT: undefined, queue: undefined, blockedBy: undefined, side_step: undefined, sideT: undefined,
-    bump: undefined, lastText: undefined, avoid: undefined, hold: undefined, crewOf: undefined, crewK: undefined, inPost: undefined, lineFx: undefined, vk: undefined, blind: undefined, losSpot: undefined,
-    auraFx: undefined, terror: undefined, siegeK: undefined, thorns: undefined, leech: undefined, stand: undefined, unstop: undefined, aura: undefined, auraT: undefined, layT: undefined, run: undefined, runAt: undefined,
-    runI: undefined, lock: undefined, ext: undefined, runX: undefined, runY: undefined, runEnd: undefined, passT: undefined, rallyT: undefined, rearmAt: undefined, recall: undefined, wg: undefined, wc: undefined,
-    wq: undefined, wo: undefined, wn: undefined, digX: undefined, digY: undefined, wdig: undefined, wD: undefined, wF: undefined, wG: undefined, wS: undefined, wT: undefined, wH: undefined, supK: undefined,
-    supT: undefined, head: undefined, px: undefined, py: undefined, lockUntil: undefined, hxHp: undefined, extT: undefined, ward: undefined, wardT: undefined, wardMax: undefined, wardK: undefined, homeTough: undefined,
-    homeRof: undefined, wm: undefined, wx: undefined, by: undefined, wk: undefined, sea: undefined, laneY: undefined, gunA: undefined, fishing: undefined, atGoal: undefined, dread: undefined, dreadT: undefined,
-    xg: undefined, xt: undefined, xe: undefined, goal: undefined, wM: undefined, acc: undefined, fishX: undefined, fishY: undefined, fleeT: undefined, friedT: undefined, k: undefined, revived: undefined,
-    rootT: undefined, sh: undefined, shMax: undefined, shT: undefined, stunImm: undefined, stunT: undefined, sub: undefined, det: undefined, dome: undefined, domeT: undefined, gone: undefined, noShot: undefined,
-    patK: undefined, pinned: undefined, repT: undefined, screenT: undefined, staked: undefined, stock: undefined, undying: undefined, waitT: undefined, wardCd: undefined, wA: undefined, wing: undefined, risen: undefined,
-    sabK: undefined, sabT: undefined, warHitT: undefined, detour: undefined, lookT: undefined, heldT: undefined, turnK: undefined, standT: undefined, aside: undefined, gapT: undefined, hurry: undefined, // (terrain.js: its way round the others)
-    carrier: undefined, cx: undefined, cy: undefined, wingK: undefined, readyT: undefined, launchT: undefined, retire: undefined, undone: undefined,
-});
+// (A function and not one `{ ... }`: with more than 128 fields the engine made the first eleven units of every battle a kind each,
+// and that was enough to have every place that reads a unit look its fields up the slow way for the rest of the battle.)
+function UnitRecord() {
+  const U = undefined;
+  this.id = 0; this.kind = 'unit'; this.side = 0; this.pl = 0; this.key = ''; this.def = null; this.x = 0.5; this.y = 0.5; this.r = 0.5;
+  this.age = 1; this.cls = ''; this.armor = 0.5; this.tough = 0.5; this.rangeMult = 0.5; this.lvl = 0.5; this.spd = 0.5; this.rof = 0.5;
+  this.fly = false; this.arty = false; this.hp = 0.5; this.maxHp = 0.5; this.alive = true; this.incoming = 0.5; this.weapons = null; this.ws = null;
+  this.charged = false; this.ammo = U; this.cost = 0.5; this.homeX = U; this.homeY = U; this.face = 1; this.moving = true; this.plane = false;
+  this.alt = 0.5; this.locks = U; this.stallX = U; this.stallY = U; this.stallT = U; this.mob = U; this.nav = U; this.avA = U; this.avS = U;
+  this.hx = U; this.hy = U; this.ox = U; this.oy = U; this.terr = U; this.cover = U; this.hide = U; this.highK = U; this.terrK = U; this.crater = U;
+  this.home = U; this.homeDmg = U; this.vx = U; this.vy = U; this.homeHp = U; this.from = U; this.blv = U; this.ab = U; this.bf = U; this.aim = U;
+  this.killType = U; this.killProj = U; this.hurtT = U; this.shotT = U; this.queue = U; this.blockedBy = U; this.side_step = U; this.sideT = U;
+  this.bump = U; this.lastText = U; this.avoid = U; this.hold = U; this.crewOf = U; this.crewK = U; this.inPost = U; this.lineFx = U; this.vk = U;
+  this.blind = U; this.losSpot = U; this.auraFx = U; this.terror = U; this.siegeK = U; this.thorns = U; this.leech = U; this.stand = U;
+  this.unstop = U; this.aura = U; this.auraT = U; this.layT = U; this.run = U; this.runAt = U; this.runI = U; this.lock = U; this.ext = U;
+  this.runX = U; this.runY = U; this.runEnd = U; this.passT = U; this.rallyT = U; this.rearmAt = U; this.recall = U; this.wg = U; this.wc = U;
+  this.wq = U; this.wo = U; this.wn = U; this.digX = U; this.digY = U; this.wdig = U; this.wD = U; this.wF = U; this.wG = U; this.wS = U;
+  this.wT = U; this.wH = U; this.supK = U; this.supT = U; this.head = U; this.px = U; this.py = U; this.lockUntil = U; this.hxHp = U; this.extT = U;
+  this.ward = U; this.wardT = U; this.wardMax = U; this.wardK = U; this.homeTough = U; this.homeRof = U; this.wm = U; this.wx = U; this.by = U;
+  this.wk = U; this.sea = U; this.laneY = U; this.gunA = U; this.fishing = U; this.atGoal = U; this.dread = U; this.dreadT = U; this.xg = U;
+  this.xt = U; this.xe = U; this.goal = U; this.wM = U; this.acc = U; this.fishX = U; this.fishY = U; this.fleeT = U; this.friedT = U; this.k = U;
+  this.revived = U; this.rootT = U; this.sh = U; this.shMax = U; this.shT = U; this.stunImm = U; this.stunT = U; this.sub = U; this.det = U;
+  this.dome = U; this.domeT = U; this.gone = U; this.noShot = U; this.patK = U; this.pinned = U; this.repT = U; this.screenT = U; this.staked = U;
+  this.stock = U; this.undying = U; this.waitT = U; this.wardCd = U; this.wA = U; this.wing = U; this.risen = U; this.sabK = U; this.sabT = U;
+  this.warHitT = U;
+  this.detour = U; this.lookT = U; this.heldT = U; this.turnK = U; this.standT = U; this.aside = U; this.gapT = U; this.hurry = U; // (terrain.js: its way round the others)
+  this.carrier = U; this.cx = U; this.cy = U; this.wingK = U; this.readyT = U; this.launchT = U; this.retire = U; this.undone = U;
+}
+UnitRecord.prototype = Object.prototype; // a plain object like any other
+const unitRecord = () => new UnitRecord();
 const bldRecord = () => ({ id: 0, kind: 'building', side: 0, pl: 0, base: 0, key: null, def: null, x: 0.5, y: 0.5, r: 0.5, wall: false, age: 1, cls: 'str', armor: 0.5, hp: 0.5, maxHp: 0.5, alive: true, incoming: 0.5, prog: 0.5,
     cost: 0.5, paid: 0.5, ws: null, hq: false, level: 1, picks: null, timer: 0.5, abmCd: 0.5, extra: 0.5,
     weapons: undefined, upK: undefined, rangeMult: undefined, rof: undefined, locks: undefined, cons: undefined, consT: undefined, dk: undefined, doneT: undefined, up: undefined, hqHpM: undefined, defHpM: undefined,
@@ -1710,11 +1723,14 @@ const bldRecord = () => ({ id: 0, kind: 'building', side: 0, pl: 0, base: 0, key
     sh: undefined, shMax: undefined, shT: undefined, aiAim: undefined, aimR: undefined, boat: undefined, broken: undefined, burstT: undefined, charges: undefined, crushT: undefined, kitShort: undefined, runs: undefined,
     shK: undefined, shells: undefined, shellsAi: undefined, sold: undefined, vgK: undefined, vrK: undefined, wC: undefined, wD: undefined, wF: undefined, wG: undefined, wT: undefined, lastText: undefined,
 });
+// what a weapon of theirs remembers: when it fires again, its target, and what it found out about the line to it (all of it from the start too)
+const weaponState = cd => ({ cd, target: null, retarget: 0, lid: undefined, keepT: undefined, losId: undefined, losT: undefined, losOk: undefined, blockT: undefined, blockId: undefined,
+  wasteId: undefined, waste: undefined, wasteT: undefined });
 // an empty one for a battle that comes from a snapshot (lockstep.js): every field unset
-function blankRecord(kind) { const o = kind === 'unit' ? unitRecord() : kind === 'building' ? bldRecord() : {}; for (const k in o) o[k] = undefined; return o; }
+function blankRecord(kind) { const o = kind === 'unit' ? unitRecord() : kind === 'building' ? bldRecord() : kind === 'weapon' ? weaponState(0) : {}; for (const k in o) o[k] = undefined; return o; }
 function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; on the lane, the side); at: its spot { x, y }
   const st = STRUCT[age], O = s.players[pl], side = O ? O.side : pl & 1, base = O ? O.base : 0;
-  const R = RACES[raceOf(O)], def = key ? BUILDINGS[key] : { name: (R.hq && R.hq[age]) || st.hqName, cat: 'hq', cost: 1000 };
+  const R = RACES[raceOf(O)], def = key ? BUILDINGS[key] : defForm({ name: (R.hq && R.hq[age]) || st.hqName, cat: 'hq', cost: 1000 });
   if (!key && st.veil) def.shield = st.veil; // the Age 5 HQ's own veil
   let hp = key ? (def.hp || st.hp) : st.hqHp;
   const wall = def.cat === 'wall' && !def.line; // line works sit on the wall lines too, but do not block
@@ -1727,7 +1743,7 @@ function mkStructure(s, pl, key, at, age) { // pl: the owner (the player index; 
   if (def.shield) { b.sh = b.shMax = def.shield.hp; b.shT = -99; }
   if (def.ram) { b.ramN = def.ram.shots; b.ramT = b.ramCd = 0; } // counter-artillery: tries left, seconds to a full magazine, to the next try
   const weapons = key ? def.weapons : [HQ_GUN[age]];
-  if (weapons) { b.weapons = weapons; b.ws = weapons.map(() => ({ cd: 0, target: null, retarget: 0 })); }
+  if (weapons) { b.weapons = weapons; b.ws = weapons.map(() => weaponState(0)); }
   return b;
 }
 function addBuilding(s, pl, key, at) {
@@ -4240,6 +4256,30 @@ for (const key in KITS) {
     return { tier: i + 1, name: x.name, tag: x.tag, text: x.text, fee, def: V, lines: kitLines(U, x, V) };
   });
 }
+// One form for every kind of unit and building, and one for every weapon: all the fields any of them has, in one order, unset where
+// it has none. The tables above give each only what it needs. To the JavaScript engine that made over a hundred forms (see `records`),
+// and a battle looked up every number of a unit or a weapon the slow way. So the tables hold these from here on; what is written
+// above keeps no hold of the old ones. A kind added further down still works, it is only slower to read.
+function inForm(list) { // -> what gives a thing the form they all share
+  const keys = [...new Set(list.flatMap(o => Object.keys(o)))], blank = JSON.parse('{' + keys.map(k => JSON.stringify(k) + ':0').join() + '}');
+  for (const k of keys) blank[k] = undefined;
+  return o => ({ ...blank, ...o });
+}
+const ALL_DEFS = [UNITS, BUILDINGS].flatMap(T => Object.values(T)).flatMap(d => [d, ...(d.kits || []).map(k => k.def)]);
+const defForm = inForm(ALL_DEFS), gunForm = inForm(ALL_DEFS.flatMap(d => [...(d.weapons || []), ...(d.ap || [])]).concat(Object.values(HQ_GUN)));
+{
+  const done = new Map(), once = (o, make) => { if (!done.has(o)) done.set(o, make(o)); return done.get(o); };
+  const gun = w => once(w, () => { const n = gunForm(w); if (w.he) n.he = gun(w.he); return n; });
+  const def = d => once(d, () => {
+    const n = defForm(d);
+    if (d.weapons) n.weapons = d.weapons.map(gun);
+    if (d.ap) n.ap = d.ap.map(gun);
+    if (d.kits) n.kits = d.kits.map(k => ({ ...k, def: def(k.def) }));
+    return n;
+  });
+  for (const T of [UNITS, NAVAL_UNITS, BUILDINGS, LINE_WORKS, NAVAL_BUILDINGS, FAITH_B, NAVY_B, WAR_B]) for (const k in T) T[k] = def(T[k]);
+  for (const a in HQ_GUN) HQ_GUN[a] = gun(HQ_GUN[a]);
+}
 // The loadout a unit kind offers at a choice (1: second, 2: third), or null.
 function kitOf(key, tier) { const U = UNITS[key]; return tier > 0 && U && U.kits ? U.kits[tier - 1] || null : null; }
 // The loadouts a building offers: only spawners (not scouts, strike wings or the HQ).
@@ -4288,7 +4328,7 @@ function spawnUnit(s, pl, key, x, y, lvl, kit) { // pl: the owner (the side, on 
   const hp = d.hp * m.hp * lv * (d.raid && s.mode === 'match' && P ? 1 + P.mods.strikeEvade : 1); // strategic bombers: the strike doctrine
   const u = Object.assign(unitRecord(), { id: s.nextId++, kind: 'unit', side, pl, key, def: d, x: x != null ? x : (side === 0 ? BASE_W : W - BASE_W),
     y: y != null ? y : MID - 135 + s.rand() * 270, r: d.r, age: d.age, cls: d.cls, armor: d.armor, tough: toughOf(m.armor), rangeMult: m.range, lvl: lv, spd: d.speed * m.speed, rof: m.rof, // no y given (sandbox, tests): the middle 270 of the lane, the old 7-row band, so duels stay as close
-    fly: !!d.fly, arty: isArty(d), hp, maxHp: hp, alive: true, incoming: 0, weapons: d.weapons, ws: d.weapons.map(() => ({ cd: s.rand() * 0.5, target: null, retarget: 0 })),
+    fly: !!d.fly, arty: isArty(d), hp, maxHp: hp, alive: true, incoming: 0, weapons: d.weapons, ws: d.weapons.map(() => weaponState(s.rand() * 0.5)),
     charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 });
   // island map: every unit marches on one of the two enemy bases, in turn, so each player's army splits in half (goalHQ)
   if (P && s.players.length > 2) { const foes = teamOf(s, 1 - side), n = P.sent = (P.sent || 0) + 1; u.goal = foes[n % foes.length].id; }
@@ -4362,10 +4402,15 @@ function homeTick(s) {
 }
 // Per-hit damage with its full breakdown. Used by combat, targeting, tooltips and the AI.
 function damage(att, w, t) {
-  if (t.cls === 'air' ? !w.air : w.airOnly) return { dmg: 0, mult: 0, m: 0, P: 0, G: 1, tr: 1, noReach: true };
+  return dealt(att, w, t) ? { dmg: HIT[0], mult: HIT[1], m: HIT[2], P: HIT[3], G: HIT[4], tr: HIT[5] } : { dmg: 0, mult: 0, m: 0, P: 0, G: 1, tr: 1, noReach: true };
+}
+// The same into HIT (dmg, mult, m, P, G, tr), for whoever asks thousands of times a second; false: the weapon does not reach such a target.
+const HIT = new Float64Array(6);
+function dealt(att, w, t) {
+  if (t.cls === 'air' ? !w.air : w.airOnly) return none();
   // the sea (GEP 2026-12-19): only naval guns, torpedoes and aircraft reach a ship, only anti-submarine weapons a submarine, and a
   // naval gun that cannot reach the land still hits the sea buildings on the shore
-  if (t.cls === 'ship' ? !(w.sea || w.strike) : t.cls === 'sub' ? !(w.asw || w.strike || w.deep) : t.seaMid ? !(w.sea || w.strike) : w.seaOnly && !(t.def && t.def.sea)) return { dmg: 0, mult: 0, m: 0, P: 0, G: 1, tr: 1, noReach: true };
+  if (t.cls === 'ship' ? !(w.sea || w.strike) : t.cls === 'sub' ? !(w.asw || w.strike || w.deep) : t.seaMid ? !(w.sea || w.strike) : w.seaOnly && !(t.def && t.def.sea)) return none();
   const H = w.he && t.cls === 'str' ? w.he : w; // an armor-piercing artillery round only punches a hole in a building: an HE round's hit
   const m = MATRIX[H.type][t.cls];
   const pen = H.pen * (att.penMult || 1);
@@ -4382,8 +4427,10 @@ function damage(att, w, t) {
   if (t.homeTough) tr *= t.homeTough; // Dwarves fighting for their home (homeTick)
   if (t.def && t.def.stout) tr *= t.def.stout; // Dwarves: stout, 8% less damage from everything
   const mult = m * P * G * tr;
-  return { dmg: (H === w ? w.dmg : w.dmg / w.heK) * mult * (att.dmgMult || 1) * (t.cls === 'air' && att.airMult || 1) * (att.unit && t.kind === 'unit' ? LETHAL[t.age] || 1 : 1) * (att.bldK && t.kind === 'building' ? 1 + att.bldK : 1) * (att.vs ? warVs(att.vs, t) : 1), mult, m, P, G, tr }; // bldK: a champion's Wall-breaker
+  HIT[0] = (H === w ? w.dmg : w.dmg / w.heK) * mult * (att.dmgMult || 1) * (t.cls === 'air' && att.airMult || 1) * (att.unit && t.kind === 'unit' ? LETHAL[t.age] || 1 : 1) * (att.bldK && t.kind === 'building' ? 1 + att.bldK : 1) * (att.vs ? warVs(att.vs, t) : 1); // bldK: a champion's Wall-breaker
+  HIT[1] = mult; HIT[2] = m; HIT[3] = P; HIT[4] = G; HIT[5] = tr; return true;
 }
+function none() { HIT[0] = HIT[1] = HIT[2] = HIT[3] = 0; HIT[4] = HIT[5] = 1; return false; }
 function attOf(s, u) {
   const bk = u.bf ? 1 + u.bf.dmg : 1; // a Radio team's fire orders
   if (s.mode !== 'match') return { age: u.age, dmgMult: bk * (u.homeDmg || 1), penMult: 1, unit: u.kind === 'unit' }; // (homeDmg: only tests set it here)
@@ -4411,70 +4458,93 @@ function enemiesOf(s, side) { // earthworks, wire and traps cannot be targeted (
   return { units: s.units.filter(u => u.alive && u.side !== side && visible(s, side, u)), blds: s.buildings.filter(b => b.alive && b.side !== side && visible(s, side, b) && !(b.def.line && !b.def.ward)) };
 }
 // hand to hand: is this foe worth a blow (for a fighter who cannot get at the one he chose: terrain.js, plan)
-function canStrike(s, u, e) { return !e.fly && visible(s, u.side, e) && e.incoming < e.hp && damage(attOf(s, u), u.weapons[0], e).dmg / e.maxHp >= 0.002; }
+function canStrike(s, u, e) { return !e.fly && visible(s, u.side, e) && e.incoming < e.hp && dealt(attOf(s, u), u.weapons[0], e) && HIT[0] / e.maxHp >= 0.002; }
 const THREAT_TOP = 1.6; // threatOf is never more than this times the foe's price (and never less than 1)
 function threatOf(e, me) {
   let canHurt = 0;
-  if (e.weapons) for (const w of e.weapons) canHurt = Math.max(canHurt, Math.min(2, damage(e, w, me).mult));
+  if (e.weapons) for (const w of e.weapons) if (dealt(e, w, me)) canHurt = Math.max(canHurt, Math.min(2, HIT[1]));
   let base = e.cost * (0.4 + 0.6 * canHurt);
   if (e.def && e.def.support) base *= 0.5; // healers and banner bearers: worth a strike when in reach, but nobody turns his back on a soldier to chase one
   if (e.kind === 'building') base = stakeOf(e, base) * (e.weapons ? 0.6 : 0.25);
   return Math.max(1, base);
 }
 function shipSeen(foes) { if (foes.ship == null) foes.ship = foes.units.some(e => e.cls === 'ship'); return foes.ship; } // an enemy ship in sight (worked out once a step)
+// pickTarget's foes in reach: their place in the lists (units, then buildings), how far off their edge is, what they are worth in plain sight
+let PICK_O = new Int32Array(256), PICK_D = new Float64Array(256), PICK_W = new Float64Array(256);
 function pickTarget(s, u, wi, foes) {
   const w = u.weapons[wi], st = u.ws[wi];
   // units look out to AGGRO and walk into range; a building cannot move, so it only considers what is already in its range
   // (an anti-air escort watches the sky a little beyond its reach, and moves up to meet what it sees: escortSpot)
   const reach = u.kind === 'building' || u.crewOf ? rangeOf(u, w) + u.r : wi === 0 ? Math.max(w.melee ? 0 : rangeOf(u, w) + (u.def && u.def.escort ? ESC.watch : 0) + (u.sea && w.minRange ? SHORE_SEEK : 0), s.mode === 'sandbox' ? 3000 : AGGRO) : rangeOf(u, w); // (an artillery ship sails in to the shore for a target a little out of its reach)
-  let att = null; // worked out for the first foe in reach (most foes are far away)
-  let best = null, bs = 0;
   const cur = st.target && st.target.alive ? st.target : null;
   const wr = wi === 0 && u.carrier != null ? WING_R[u.wingK] || AGGRO : 0; // a carrier's aircraft: what comes within its wing's reach of the carrier (carrierTick)
   const wide = !wr && wi === 0 && HAS_SEA && bombs(u) && shipSeen(foes); // a bomber looks out over the sea too, with ships about
   const out = wr || (wide ? Math.max(SEA_SEEK, reach) : reach);
   const ux = wr ? u.cx : u.x, uy = wr ? u.cy : u.y;
-  const consider = (e) => {
-    // late-game speed (2026-12-16): a foe further than reach + its radius along x or y is out of reach whatever the full
-    // distance says (it is never shorter than either side); the +1 keeps this test clear of rounding, so exactly the same
-    // foes go on to the full check as before
-    const far = out + e.r + 1, ox = e.x - ux, oy = e.y - uy;
-    if (ox > far || ox < -far || oy > far || oy < -far) return;
-    const d = (wr ? hyp(ox, oy) : dist(u, e)) - e.r;
-    if (d > out) return;
-    if (w.minRange && d < w.minRange) return;
-    if (w.proj === 'torpedo' && torpBlock(s, u, e)) return; // no open water all the way: a torpedo cannot reach it from here
-    if (e.incoming >= e.hp) return; // already doomed (below)
-    const r = damage(att || (att = attOf(s, u)), w, e), hit = r.dmg;
+  // Big armies (GEP 2026-12-18; caps doubled 2026-12-25; written out 2026-12-26). First those in reach are gathered, from the step's
+  // foe lists laid out by x. Then they are weighed, the target it has first: most others could not be worth as much even in plain
+  // sight, and are passed over. Last, those that could are looked at, the most promising first: is there cover or a veil in the
+  // way, which only takes from what they are worth. The pick is what a plain look through the lists, units and then buildings,
+  // comes to: the foe worth the most, and of equals the one that stands first there.
+  const units = foes.units, blds = foes.blds, nu = units.length; let m = 0, at = -1;
+  for (let part = u.def && u.def.raid ? 1 : 0; part < 2; part++) {
+    const list = part ? blds : units, n = list.length, ix = part ? foes._blds || (foes._blds = xOrder(blds)) : foes._units || (foes._units = xOrder(units));
+    const { ord, xs, ys, rs } = ix, lim = out + 1 + (part || !foes.mv ? 0 : foes.mv.d + foes.mv.y), lo = ux - lim - ix.rMax, hi = ux + lim + ix.rMax; // (foes.mv: how far one may have moved since they were laid out)
+    let i = 0, i1 = n;
+    while (i < i1) { const mid = (i + i1) >> 1; if (xs[mid] < lo) i = mid + 1; else i1 = mid; }
+    for (; i < n; i++) {
+      if (xs[i] > hi) break;
+      const ax = xs[i] - ux, ay = ys[i] - uy, far = lim + rs[i]; if (ax * ax + ay * ay > far * far) continue;
+      const o = ord[i], e = list[o], ox = e.x - ux, oy = e.y - uy, d = Math.sqrt(ox * ox + oy * oy) - e.r;
+      if (d > out || (w.minRange && d < w.minRange)) continue;
+      if (m === PICK_O.length) { const go = new Int32Array(m * 2), gd = new Float64Array(m * 2); go.set(PICK_O); gd.set(PICK_D); PICK_O = go; PICK_D = gd; PICK_W = new Float64Array(m * 2); }
+      if (e === cur) at = m;
+      PICK_O[m] = part ? nu + o : o; PICK_D[m++] = d;
+    }
+  }
+  let best = null, bs = 0, bo = -1, left = 0; // bo: where the best one stands in the lists; left: how many are still to be looked at
+  const att = m ? attOf(s, u) : null, odds = u.sea || u.kind === 'building', per = w.melee ? 60 : wide ? SEA_SEEK : 250, nv = !m || w.melee || w.proj === 'bomb' || w.proj === 'torpedo' ? 0 : veilsFacing(s, u);
+  const look = (o, d, e, sc) => { // what is it worth from here, and is that more than the best so far?
+    if (s.map) sc *= sightK(s, u, wi, w, e, d); // hidden behind a hill, a house or deep woods (line of sight)
+    if (nv && (sc > bs || (sc === bs && o < bo))) { const v = veilFacing(s, u, nv, e); if (v && v !== e) sc *= VEIL_PICK; } // under an enemy veil this shot would only wear the veil down (a Colossus' own veil is part of it: worth wearing down)
+    if (sc > bs || (sc === bs && o < bo)) { bs = sc; best = e; bo = o; }
+  };
+  for (let k = at < 0 ? 0 : -1; k < m; k++) {
+    if (k === at) continue; // (had his turn as the first)
+    const c = k < 0 ? at : k, o = PICK_O[c], d = PICK_D[c], e = o < nu ? units[o] : blds[o - nu];
+    if (w.proj === 'torpedo' && torpBlock(s, u, e)) continue; // no open water all the way: a torpedo cannot reach it from here
+    if (e.incoming >= e.hp) continue; // already doomed (below)
+    dealt(att, w, e); const hit = HIT[0];
     // cannot hurt it: ignore and move on (buildings only count as immune when the hit cannot penetrate, so armies never idle next to a base)
-    if (hit <= 0 || (e.kind === 'building' ? r.P < 0.02 : hit / e.maxHp < 0.002)) return;
+    if (hit <= 0 || (e.kind === 'building' ? HIT[3] < 0.02 : hit / e.maxHp < 0.002)) continue;
     // already doomed: shots in flight (round 8) plus the next salvo of weapons locked on it that land before this one
     // (round 13) will kill it, so spend this shot on something else
-    const com = committed(e, st, etaOf(u, w, st, e)), doomed = com >= e.hp;
+    const com = e.locks ? committed(e, st, etaOf(u, w, st, e)) : e.incoming, doomed = com >= e.hp;
     const rem = doomed ? Math.max(1, e.hp - e.incoming) : Math.max(1, e.hp - com);
     // inaccurate guns prefer targets they are likely to hit; a bomber weighing the army against ships counts no more than what is
     // left of a target (a bomb that would kill a rifleman five times over is worth one rifleman, or no ship would ever be picked),
     // and so does a gun loaded with armor-piercing rounds (lead), which keeps them for armor while there is any in reach
-    const worth = (wide || w.lead ? Math.min(hit, rem) : hit) * hitChance(u, w, e) / w.cd, away = 1 + Math.max(0, d) / (w.melee ? 60 : wide ? SEA_SEEK : 250);
-    // big armies (2026-12-25): a foe that could not beat the best so far even as the greatest threat there is (THREAT_TOP) is passed
-    // over before its threat is worked out; all that follows can only add the factors in this line, so the pick stays the same
-    if (Math.max(1, e.cost * THREAT_TOP) * worth / rem / away * (hit >= rem ? 1.5 : 1) * (e === cur ? 2 : 1) * 1.000001 < bs) return;
+    const worth = (wide || w.lead ? Math.min(hit, rem) : hit) * (odds ? hitChance(u, w, e) : 1) / w.cd, away = 1 + Math.max(0, d) / per;
+    // a foe that could not beat the best so far even as the greatest threat there is (THREAT_TOP) is passed over before its threat
+    // is worked out; all that follows can only add the factors in this line
+    if (Math.max(1, e.cost * THREAT_TOP) * worth / rem / away * (hit >= rem ? 1.5 : 1) * (e === cur ? 2 : 1) * 1.000001 < bs) continue;
     let sc = threatOf(e, u) * worth / rem;
     if (w.lead && (e.cls === 'inf' || e.cls === 'hinf')) sc *= AP_FOOT;
     if (hit >= rem) sc *= 1.5;
     sc /= away; // melee strongly prefers what it can actually reach; a few seconds' more flight matter little to a bomber's sortie
-    if (u.avoid && u.avoid.id === e.id && s.t < u.avoid.until) return;
+    if (u.avoid && u.avoid.id === e.id && s.t < u.avoid.until) continue;
     if (e === cur) sc *= 1.25;
     if (wi === 0 && u.sea && u.def.aim) { sc /= 1 + layTime(u, e) / 4; if (e === cur) sc *= 1.6; } // a ship keeps to what its guns bear on
     if (doomed) sc *= 0.02; // the salvo already on its way will finish it: any other target comes first, but never idle
-    if (sc > bs && s.map) sc *= sightK(s, u, wi, w, e, d); // hidden behind a hill, a house or deep woods (line of sight)
-    if (sc > bs) { const v = veiledFrom(s, u, w, e); if (v && v !== e) sc *= VEIL_PICK; } // under an enemy veil this shot would only wear the veil down (a Colossus' own veil is part of it: worth wearing down)
-    if (sc > bs) { bs = sc; best = e; }
-  };
-  // big armies (GEP 2026-12-18; caps doubled 2026-12-25): only the foes within reach along x, in the list's own order (same pick)
-  const span = out + 1;
-  if (!u.def || !u.def.raid) nearX(foes, 'units', ux, span, foes.mv ? foes.mv.d : 0, consider, uy);
-  nearX(foes, 'blds', ux, span, 0, consider, uy);
+    if (!(sc > bs || (sc === bs && o < bo))) continue;
+    if (k < 0) look(o, d, e, sc); else { PICK_O[left] = o; PICK_D[left] = d; PICK_W[left++] = sc; } // (left never runs ahead of k)
+  }
+  while (left) {
+    let t = 0; for (let i = 1; i < left; i++) if (PICK_W[i] > PICK_W[t] || (PICK_W[i] === PICK_W[t] && PICK_O[i] < PICK_O[t])) t = i;
+    const sc = PICK_W[t], o = PICK_O[t]; if (sc < bs || (sc === bs && o > bo)) break; // nobody left is worth more than the best
+    look(o, PICK_D[t], o < nu ? units[o] : blds[o - nu], sc);
+    left--; PICK_W[t] = PICK_W[left]; PICK_O[t] = PICK_O[left]; PICK_D[t] = PICK_D[left];
+  }
   // hand to hand, nobody walks off from a foe in his reach to one that is not, only because that one is as good as dead already
   // (2026-12-22: fighters ran to and fro between two foes, four times a second)
   if (w.melee && wi === 0 && cur && cur !== best && cur.kind !== 'building' && !(u.avoid && u.avoid.id === cur.id && s.t < u.avoid.until)) {
@@ -4482,14 +4552,13 @@ function pickTarget(s, u, wi, foes) {
   }
   return best;
 }
-// Foes near an x (late-game speed, 2026-12-18): each foe list of a step gets its order by x once, the first time a target search
-// needs it. A search then visits only the foes whose x is within span + their radius of x, in the list's own order, so it picks
-// exactly the target the full scan would. slack: how far a unit may have moved along x since the order was taken (the step's
-// actor loop keeps foes.mv.d up to date; buildings never move). Short lists are scanned whole, as before. y: leave out the foes
-// further than span + their radius along y as well (2026-12-25, armies twice the size), for a caller that turns those down itself.
+// Foes near an x (late-game speed, 2026-12-18): each foe list of a step gets its order by x once, the first time a search needs
+// it. A search then visits only the foes whose x is within span + their radius of x, in the list's own order. slack: how far a
+// unit may have moved along x since the order was taken (the step's actor loop keeps foes.mv up to date; buildings never move).
+// Short lists are scanned whole.
 const NX_MIN = 24;
 let NX_SEL = new Int32Array(256);
-function nearX(foes, key, x, span, slack, fn, y) {
+function nearX(foes, key, x, span, slack, fn) {
   const list = foes[key], n = list.length;
   if (n < NX_MIN || !(span < 1e6)) { for (let i = 0; i < n; i++) fn(list[i]); return; }
   const ix = foes['_' + key] || (foes['_' + key] = xOrder(list));
@@ -4498,8 +4567,7 @@ function nearX(foes, key, x, span, slack, fn, y) {
   while (i0 < i1) { const mid = (i0 + i1) >> 1; if (xs[mid] < lo) i0 = mid + 1; else i1 = mid; }
   let m = 0;
   for (let i = i0; i < n && xs[i] <= hi; i++) {
-    const o = ix.ord[i]; if (y != null) { const e = list[o], d = e.y - y, far = span + e.r + 1; if (d > far || d < -far) continue; }
-    if (m >= NX_SEL.length) { const g = new Int32Array(NX_SEL.length * 2); g.set(NX_SEL); NX_SEL = g; } NX_SEL[m++] = o;
+    if (m >= NX_SEL.length) { const g = new Int32Array(NX_SEL.length * 2); g.set(NX_SEL); NX_SEL = g; } NX_SEL[m++] = ix.ord[i];
   }
   if (!m) return;
   const sel = NX_SEL; sortInts(sel, m); // back into the list's order (numbers ascending)
@@ -4510,12 +4578,12 @@ function sortInts(a, m) { // the first m numbers, ascending: by insertion while 
   for (let i = 1; i < m; i++) { const v = a[i]; let j = i; while (j > 0 && a[j - 1] > v) { a[j] = a[j - 1]; j--; } a[j] = v; }
 }
 function xOrder(list) {
-  const n = list.length, ord = new Int32Array(n), x0 = new Float64Array(n), xs = new Float64Array(n);
+  const n = list.length, ord = new Int32Array(n), x0 = new Float64Array(n), xs = new Float64Array(n), ys = new Float64Array(n), rs = new Float64Array(n);
   let rMax = 0;
   for (let i = 0; i < n; i++) { ord[i] = i; x0[i] = list[i].x; const r = list[i].r || 0; if (r > rMax) rMax = r; }
   ord.sort((a, b) => x0[a] - x0[b] || a - b);
-  for (let i = 0; i < n; i++) xs[i] = x0[ord[i]];
-  return { ord, xs, rMax };
+  for (let i = 0; i < n; i++) { const e = list[ord[i]]; xs[i] = e.x; ys[i] = e.y; rs[i] = e.r; }
+  return { ord, xs, ys, rs, rMax };
 }
 
 // ---------- salvo locks (GEP round 13) ----------
@@ -4534,17 +4602,18 @@ function committed(e, st, eta) {
 function updateLocks(s, actors) {
   for (const o of s.units) o.locks = null;
   for (const o of s.buildings) o.locks = null;
-  for (const u of actors) u.ws.forEach((st, wi) => {
-    const t = st.target, w = u.weapons[wi];
-    if (st.lid == null) st.lid = u.id * 8 + wi;
-    if (!t || !t.alive || t.point || st.cd > LOCK_WIN || gapTo(u, t) > rangeOf(u, w)) return;
-    if (u.plane && !planeCanFire(u, t, w)) return;
-    if (u.sea && !shipCanFire(u, t, wi)) return; // a ship's main gun not yet bearing
-    let dmg = damage(attOf(s, u), w, t).dmg * hitChance(u, w, t); // an inaccurate gun only promises its odds
+  for (const u of actors) for (let wi = 0; wi < u.ws.length; wi++) {
+    const st = u.ws[wi], t = st.target; if (st.lid == null) st.lid = u.id * 8 + wi;
+    if (!t || !t.alive || t.point || st.cd > LOCK_WIN) continue;
+    const w = u.weapons[wi]; if (gapTo(u, t) > rangeOf(u, w)) continue;
+    if (u.plane && !planeCanFire(u, t, w)) continue;
+    if (u.sea && !shipCanFire(u, t, wi)) continue; // a ship's main gun not yet bearing
+    if (!dealt(attOf(s, u), w, t)) continue;
+    let dmg = HIT[0] * hitChance(u, w, t); // an inaccurate gun only promises its odds
     if (veiledFrom(s, u, w, t)) dmg = Math.max(0, dmg - veilRoom(s, u.side, u.x, u.y, t.x, t.y)); // charged enemy veils in between soak it first
-    if (dmg <= 0) return;
+    if (dmg <= 0) continue;
     (t.locks || (t.locks = [])).push({ st, id: st.lid, eta: etaOf(u, w, st, t), dmg });
-  });
+  }
 }
 
 // ---------- defensive artillery accuracy (GEP, after round 13) ----------
@@ -4622,8 +4691,9 @@ function fire(s, u, wi, t) {
   const air = t.point && w.proj === 'bomb' ? fallTime(a0) : d / projSpeed(w); // a bomb falls, everything else flies
   // it lands when its flight time runs out: the shot only counts down (tx, ty: where a shell bursts or the cover it meets;
   // a shot at a unit lands on that unit wherever it has gone, as before)
-  const p = { side: u.side, att, w, target: aim, sx: u.x, sy: u.y, tx: end.x, ty: end.y, life: air, max: air, exp, src: u, a0, a1, miss, block };
-  if (vg) Object.assign(p, { veil: vg, vd, ox: end.ox, oy: end.oy }); // ox, oy: where the rest goes on if the veil breaks
+  const p = { side: u.side, att, w, target: aim, sx: u.x, sy: u.y, tx: end.x, ty: end.y, life: air, max: air, exp, src: u, a0, a1, miss, block,
+    veil: vg || undefined, vd: vg ? vd : undefined, ox: vg ? end.ox : undefined, oy: vg ? end.oy : undefined, // ox, oy: where the rest goes on if the veil breaks
+    done: undefined, ramBy: undefined, ram: undefined, ramK: undefined, ramR: undefined, ramHit: undefined }; // (counter-artillery: ramStep)
   s.projs.push(p);
   s.fx.push({ kind: 'muzzle', x: u.x, y: u.y, a: a0, tx: t.x, proj: w.proj, life: 0.08 });
   ev(s, { k: 'fire', id: u.id, wi, x: u.x, y: u.y, a: a0, tx: vg ? end.x : t.x, ty: vg ? end.y : t.y, proj: w.proj, type: w.type, big: w.dmg >= 100 }); // wi: which weapon, so the view fires the right barrel
@@ -4986,6 +5056,26 @@ function veilOver(s, side, ux, uy, x, y) {
     if (f < bf) { best = g; bf = f; }
   }
   return best;
+}
+// The same for one shooter who looks at many targets (pickTarget): first the veils that could be in his way, those of the other
+// side that are up and do not stand over him, into FACING; then the one a shot from him at e would meet.
+const FACING = [];
+function veilsFacing(s, u) {
+  let n = 0;
+  for (const g of veilsOf(s)) {
+    if (g.side === u.side || !veilUp(g)) continue;
+    const R = g.def.shield.radius, ex = u.x - g.x, ey = u.y - g.y; if (ex * ex + ey * ey > R * R) FACING[n++] = g;
+  }
+  return n;
+}
+function veilFacing(s, u, n, e) {
+  let v = null;
+  for (let i = 0; i < n; i++) {
+    const g = FACING[i], R = g.def.shield.radius, dx = e.x - g.x, dy = e.y - g.y; if (!(dx * dx + dy * dy <= R * R)) continue;
+    if (v) return veilOver(s, u.side, u.x, u.y, e.x, e.y); // (more than one: which does it meet first)
+    v = g;
+  }
+  return v;
 }
 // How much damage all the veils between a shooter at (ux, uy) and (x, y) can still soak together.
 function veilRoom(s, side, ux, uy, x, y) {
@@ -6049,7 +6139,7 @@ function step(s, dt) {
   if (s.mode === 'match') { warTick(s); warAI(s); } // war doctrines: how each unit stands; computer sides choose theirs
   if (s.map) TR.update(s, dt);
   carrierTick(s, dt); // carriers launch, recover and steer their air wings
-  const foesBy = [enemiesOf(s, 0), enemiesOf(s, 1)], mv = { d: 0 }; // mv.d: the furthest any unit has moved along x so far this step
+  const foesBy = [enemiesOf(s, 0), enemiesOf(s, 1)], mv = { d: 0, y: 0 }; // mv: the furthest any unit has moved so far this step, along x (d) and along y
   foesBy[0].mv = foesBy[1].mv = mv;
   foesBy[0].walls = []; foesBy[1].walls = []; // the enemy walls standing as the step begins (wallBetween: every fighter with a target asks)
   for (const b of s.buildings) if (b.alive && b.wall) foesBy[1 - b.side].walls.push(b);
@@ -6060,21 +6150,21 @@ function step(s, dt) {
   const troops = s.units.filter(u => u.alive), actors = troops.concat(s.buildings.filter(b => b.alive && b.weapons && b.cons == null));
   updateLocks(s, actors);
   TR.bodies(s, troops, W, H, TOP, BOT); // where everybody on the ground stands: nobody walks into anybody (terrain.js)
-  let mvU = null, mvX = 0; // the actor before this one and where it stood (units only move in their own turn of this loop)
+  let mvU = null, mvX = 0, mvY = 0; // the actor before this one and where it stood (units only move in their own turn of this loop)
   for (let ai = 0; ai < actors.length; ai++) {
     const u = actors[ai];
-    if (mvU) { const m = Math.abs(mvU.x - mvX); if (m > mv.d) mv.d = m; } mvU = u; mvX = u.x;
+    if (mvU) { const m = Math.abs(mvU.x - mvX), n = Math.abs(mvU.y - mvY); if (m > mv.d) mv.d = m; if (n > mv.y) mv.y = n; } mvU = u; mvX = u.x; mvY = u.y;
     if (u.stunT > s.t) { u.moving = false; continue; } // knocked out by an EMP: no shots, no steps, cooldowns wait
     if (u.recall || (u.def && u.def.sortie && u.ammo <= 0)) { if (u.plane) flyPlane(s, u, null, dt); else heliHome(s, u, dt); continue; } // out of bombs, or sent home by an EMP: no shots until it has rearmed
     const foes = foesBy[u.side];
     let engaged = false, chase = null;
     // a brawler (Sepulchre walker) closes in while shooting; once its melee weapon has a foe within reach it stops, holds the gun and strikes
     const mt = u.def && u.def.brawl && u.ws[1] && u.ws[1].target, brawl = !!(mt && mt.alive && gapTo(u, mt) <= u.weapons[1].range);
-    u.weapons.forEach((w, wi) => {
-      const st = u.ws[wi];
+    for (let wi = 0; wi < u.weapons.length; wi++) {
+      const w = u.weapons[wi], st = u.ws[wi];
       st.cd -= dt; st.retarget -= dt;
-      if (w.spell === 'emp') { if (st.cd <= 0) empTick(s, u, w, st, foes); return; } // an EMP picks its own spot
-      if (w.spell === 'root') { if (st.cd <= 0) rootTick(s, u, w, st, foes); return; } // so do an Elf Thorn-weaver's roots
+      if (w.spell === 'emp') { if (st.cd <= 0) empTick(s, u, w, st, foes); continue; } // an EMP picks its own spot
+      if (w.spell === 'root') { if (st.cd <= 0) rootTick(s, u, w, st, foes); continue; } // so do an Elf Thorn-weaver's roots
       const lk = wi === 0 && u.lock;
       if (lk && (!lk.alive || s.t > u.lockUntil || (u.ammo != null && u.ammo <= 0))) u.lock = null;
       if (wi === 0 && u.run && u.runEnd && s.t > u.runEnd) endStick(s, u, w, st);
@@ -6099,14 +6189,14 @@ function step(s, dt) {
         else if (w.melee && bt && !bt.fly && !bt.wall) { const wb = wallBetween(foes.walls, u, bt); if (wb) st.target = wb; }
       }
       const t = st.target;
-      if (!t) return;
+      if (!t) continue;
       if (wi === 0 && w.proj === 'bomb' && u.kind === 'unit') { // a bomber never stops: it drops each bomb as it passes over its mark
         if (u.run && overMark(u, t)) { fire(s, u, wi, t); if (u.runI >= u.run.length) endStick(s, u, w, st); }
-        chase = u.aim = t; return;
+        chase = u.aim = t; continue;
       }
       const d = gapTo(u, t), rg = fireRange(s, u, wi, t, d); // -1 when cover blocks the shot: walk on for a clear one
       if (wi === 0 && d > rg) chase = chaseOf(u, t, rg);
-      if (wi === 0 && brawl) { engaged = true; u.aim = mt; return; }
+      if (wi === 0 && brawl) { engaged = true; u.aim = mt; continue; }
       // a mage whose first spell finds nothing it can hurt (forked lightning against tanks) stops for its thunderbolt instead
       const lead = wi === 0 || (w.spell && !u.ws[0].target);
       if (d <= rg) {
@@ -6114,7 +6204,7 @@ function step(s, dt) {
         if (st.cd <= 0 && (!u.plane || planeCanFire(u, t, w)) && (!u.sea || shipCanFire(u, t, wi))) { fire(s, u, wi, t); st.cd = w.cd / rofOf(u, s); }
       }
       if (lead) u.aim = t;
-    });
+    }
     if (u.kind !== 'unit') continue;
     if (u.sea) { shipStep(s, u, engaged, chase, foes, dt); continue; } // ships and submarines (the sea, above)
     if (u.crewOf && crewMove(s, u, dt)) continue; // a trench, motte or fighting position's own crew stays in its place

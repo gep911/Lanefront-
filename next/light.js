@@ -101,7 +101,8 @@ export const sunTo = (p, wide, turn) => {
   return out;
 };
 
-export function createShadow(renderer, scene) {
+// put: draws one thing (again.js)
+export function createShadow(renderer, scene, put) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), X = new THREE.Vector3(), Y = new THREE.Vector3(), M = new THREE.Matrix4(), ray = new THREE.Vector3(), pts = Array.from({ length: 8 }, () => new THREE.Vector3());
   const depth = new THREE.DepthTexture(1024, 1024, THREE.UnsignedIntType); depth.name = 'SunDepth'; depth.minFilter = depth.magFilter = THREE.NearestFilter; depth.compareFunction = null;
   const rt = new THREE.RenderTarget(1024, 1024, { count: 0, depthBuffer: true, depthTexture: depth }); let size = 1024; map.value = depth;
@@ -109,7 +110,7 @@ export function createShadow(renderer, scene) {
   const mat = new THREE.NodeMaterial(); mat.colorNode = vec4(0, 0, 0, 1); mat.isShadowPassMaterial = true; mat.name = 'SunShadow'; mat.blending = THREE.NoBlending; mat.fog = false; mat.lights = false;
   const known = new WeakMap();
   renderer._getShadowNodes = m => { let c = known.get(m); if (!c || c.version !== m.version) known.set(m, c = { version: m.version, colorNode: m.holes && m.opacityNode ? vec4(0, 0, 0, m.opacityNode) : null, depthNode: null, positionNode: m.castShadowPositionNode || m.positionNode || null }); return c; };
-  const draw = (o, sc, c, g, m, group, ln, clip, pass) => { if (o.castShadow) renderer.renderObject(o, sc, c, g, m, group, ln, clip, pass); };
+  const draw = (o, sc, c, g, m, group, ln, clip, pass) => { if (o.castShadow) put(o, sc, c, g, m, group, ln, clip, pass); };
   return {
     cam, rt, depth, get size() { return size; },
     setSize(n) { if (n !== size) { size = n; depth.image.width = depth.image.height = n; depth.needsUpdate = true; rt.setSize(n, n); } SHADE.texels.value = n; }, // (a target of depth alone takes its size from the texture)

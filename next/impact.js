@@ -99,7 +99,7 @@ export function createImpact(ctx) {
     // least half a picture of it is left: three pictures at 60 a second, also when they are not quite even)
     if (j.flash > (j.lit ? s * 0.5 : EPS)) { j.lit = true; j.flash -= s; if (j.frec && j.frec.t1 == null) j.frec.t1 = now; } else if (j.lit) { j.lit = false; j.flash = r.fl = 0; done(j.frec, 'flashMs', 't1', false); j.frec = null; }
     if (j.krec.length) { // (over when it is back to a tenth of the way it went, and slow)
-      const d = Math.hypot(r.kx || 0, r.ky || 0), e = Math.hypot(d, Math.hypot(r.kvx || 0, r.kvy || 0) / 13);
+      const kx = r.kx || 0, ky = r.ky || 0, vx = r.kvx || 0, vy = r.kvy || 0, d = Math.sqrt(kx * kx + ky * ky), e = Math.sqrt(d * d + (vx * vx + vy * vy) / 169);
       for (let i = 0; i < j.krec.length; i++) { const k = j.krec[i]; if (d > 1e-4 && k.t3 == null) k.t3 = now; if (d > k.push) k.push = +d.toFixed(2); else if (k.t3 != null && e < 0.1 * k.push) { k.pushMs = ms(k.t3); j.krec.splice(i--, 1); } }
     }
     if (j.srec && j.srec.t2 == null) j.srec.t2 = now;
@@ -404,7 +404,7 @@ export function createImpact(ctx) {
       for (let i = 0; i < ws.length && i < 4; i++) {
         const w = u.weapons[i], st = ws[i], t = st.target; if (!w || st.cd > 0.55 || !t || !t.alive || t.wall) continue;
         let how = seen.get(w); if (!how) seen.set(w, how = w.melee ? { k: 'blow', lead: 0.42 } : w.spell && w.spell !== 'emp' && w.spell !== 'root' && !CASTERS.has(u.key) ? { k: 'cast', lead: 0.42 } : (w.proj === 'beam' || w.proj === 'plasma') && w.cd >= 2.5 ? { k: 'charge', lead: 0.5 } : { k: null });
-        if (!how.k) continue; const gap = Math.hypot(t.x - u.x, t.y - u.y) - (u.r || 5) - (t.r || 5) - w.range; let left = st.cd;
+        if (!how.k) continue; const tx = t.x - u.x, ty = t.y - u.y, gap = Math.sqrt(tx * tx + ty * ty) - (u.r || 5) - (t.r || 5) - w.range; let left = st.cd;
         if (gap > w.range * 0.02 + 1) {
           if (how.k !== 'blow' || gap > 90) continue; const c = r.closing || (r.closing = { id: null, gap: 0, v: 0, t: 0 }), at = ctx.time();
           if (c.id !== t.id || at - c.t > 0.3) { c.id = t.id; c.gap = gap; c.v = 0; c.t = at; continue; } if (at > c.t) { c.v += ((c.gap - gap) / (at - c.t) - c.v) * 0.35; c.gap = gap; c.t = at; }

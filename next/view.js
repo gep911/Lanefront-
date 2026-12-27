@@ -118,7 +118,7 @@ export async function createView(host, overlay, S, opt = {}) {
   const skinPool = (mdl, x, y, z) => {
     const cp = camera.position, dx = x - cp.x, dy = y - cp.y, dz = z - cp.z;
     if (level <= 1 || dx * dx + dy * dy + dz * dz > SKIN_FAR2) mdl = mdl.far || mdl;
-    return pools.skin.get('s:' + mdl.pool, () => ({ geo: mdl.geo, mat: mdl.pk.mat })); // (per pack: a model key may repeat in another pack)
+    return pools.skin.had(mdl) || pools.skin.keep(mdl, 's:' + mdl.pool, () => ({ geo: mdl.geo, mat: mdl.pk.mat })); // (per pack: a model key may repeat in another pack)
   };
   // Feet, legs, body, head and tail of their own for those near enough to see it (steps.js). ownShare: how much of it a body of size s (against a
   // soldier) at a spot gets: 1 to where a soldier is some 28 pixels tall, none a little further out, outside the picture (nor its shadow in it) or on the
@@ -186,7 +186,7 @@ export async function createView(host, overlay, S, opt = {}) {
   }
   // real war machines and aircraft (machines.js): one pack per Age, loaded the first time a unit of that Age is drawn
   const mach = opt.machines !== false ? createMachines(scene, { camera, fx: null, level: () => level, drawSkin, skinFor, race: (u, d) => ownerRace(u, d), steps, groundAt: (x, z) => world.hS(x + S.W / 2, z + S.MID), base: new URL('../assets/next/', import.meta.url).href }) : null;
-  const discPool = (R, wide) => pools.still.get((wide ? 'discw:' : 'disc:') + R, () => { const k = new Kit(7 + R); k.torus(R * (wide ? 0.86 : 0.88), R * (wide ? 0.105 : 0.065), 0, 0.14, 0, '#ffffff', 28, F.TEAM); return k.geometry(); }); // (wide: from far off, or it is a hair)
+  const discPool = (R, wide) => pools.still.had(wide ? -R : R) || pools.still.keep(wide ? -R : R, (wide ? 'discw:' : 'disc:') + R, () => { const k = new Kit(7 + R); k.torus(R * (wide ? 0.86 : 0.88), R * (wide ? 0.105 : 0.065), 0, 0.14, 0, '#ffffff', 28, F.TEAM); return k.geometry(); }); // (wide: from far off, or it is a hair)
   const discR = (d) => Math.round(Math.max(3.2, Math.min(9, (d.r || 5) * 0.95)) / ((d && d.scale) || 1) * 2) / 2;
   // a big animated model (a giant, a golem, a war beast: armour-class, drawn at scale 1 at its own height) stands on a ring
   // that fits its footprint, not the low-poly armour's (which shrinks by def.scale)
@@ -518,29 +518,28 @@ export async function createView(host, overlay, S, opt = {}) {
   // What the view remembers of a unit. Every field is there from the start: records that grow a field at a time, each in its own order,
   // are read many times slower, and drawUnits() reads some sixty of them a unit.
   const unitRec = u => ({ o: u, kind: 'unit', seen: true, px: u.x, py: u.y, yaw: u.side ? Math.PI : 0, ph: Math.random() * 6, spd: 0.1, mv: 0.1, act: 0.1, fl: 0.1, hp: u.hp, aux: 0.1, bank: 0.1, alt: 0.1,
-    ox: 0.1, oy: 0.1, tx: null, ty: 0.1, vx: null, vy: 0.1, bx: null, by: 0.1, ax: 0.1, ay: 0.1, room: 0.1, px2: 0.1, py2: 0.1, gx2: 0.1, gy2: 0.1, j: null, wu: null, trailT: -9.1, hitAt: undefined, hitBy: null, closing: null, casts: null, shotKey: null, gt: null, gt0: 0.1, goT: null, gv: 0.1, wx: 0.1, wy: 0.1, aimT: 0.1, aimA: 0.1, turnT: 0.1, off: 0.1,
+    ox: 0.1, oy: 0.1, tx: null, ty: 0.1, vx: null, vy: 0.1, bx: null, by: 0.1, ax: 0.1, ay: 0.1, room: 0.1, pic: 0, j: null, wu: null, trailT: -9.1, hitAt: undefined, hitBy: null, closing: null, casts: null, shotKey: null, gt: null, gt0: 0.1, goT: null, gv: 0.1, wx: 0.1, wy: 0.1, aimT: 0.1, aimA: 0.1, turnT: 0.1, off: 0.1,
     kx: 0.1, ky: 0.1, kvx: 0.1, kvy: 0.1, kp: 0.1, kpv: 0.1, kr: 0.1, krv: 0.1, shoved: false,
     born: null, skin: null, sa: null, sm: null, saAtk: 0, cart: null, tc: null, ts: null, tm: null, th: null, tf: null, mach: null, mk: null, md: 0.1, lp: 0.1, lper: 0.1, ft: 0.1, ht: 0.1, palt: null, pitch: 0.1, shots: null, muz: null, crew: null, vm: null,
     f1: null, f2: null, kept: null, lk: null, way: null, jumpT: null, shuf: false, back: false, rest: 0.1, stands: false, // (these: steps.js, its own steps near the camera)
     known: null, hitN: 0, climb: 0.1, over: 0.1, wet: 0.1, slosh: 0.1, feet: 0 }); // (known: falls.js, the model whose body has been measured; hitN: impact.js, how many hits it has taken; climb, over: breakup.js, a hull riding over rubble; wet, slosh, feet: splash.js, how long it still drips and which foot was last down)
   const NUMS = ['spd', 'mv', 'act', 'fl', 'aux', 'bank', 'alt', 'ox', 'oy', 'ty', 'vy', 'by', 'ax', 'ay', 'gt0', 'gv', 'wx', 'wy', 'aimT', 'aimA', 'turnT', 'off', 'kx', 'ky', 'kvx', 'kvy', 'kp', 'kpv', 'kr', 'krv', 'md', 'lp', 'lper', 'ft', 'ht', 'pitch', 'rest', 'climb', 'over', 'wet', 'slosh']; // (made as fractions, so that the engine keeps them as such; then 0)
   function newUnit(u) { const r = unitRec(u); for (const k of NUMS) r[k] = 0; return r; }
-  const ROCK = { y: 0, roll: 0, pitch: 0 };
+  const ROCK = { y: 0, roll: 0, pitch: 0 }, GAIT = { moving: false, walk: false, go: 0, spd: 0, hurt: false, rests: false, own: 0 }, warded = []; let picture = 0; // (GAIT: what one unit's legs do, filled for one after the other; warded: who walks under a veil or a ward, for drawDomes(); picture: the number of this one, r.pic: of the last one it was in)
   function drawUnits(g, o, dt) {
-    const seen = new Set(), stepped = g.t !== stepT; wakes.begin();
+    const stepped = g.t !== stepT, fxDt = o.fxDt || 0; wakes.begin(); picture++; warded.length = 0;
     crowd.begin(standsAt);
     if (stepped) { if (stepT >= 0 && g.t > stepT) stepGap += (clamp(clock - stepAt, 1 / 250, 0.12) - stepGap) * 0.35; stepT = g.t; stepAt = clock; }
     const glide = Math.min(1, (clock - stepAt) / stepGap); bodies = steps.stat.posed; steps.stat.posed = 0; flip ^= 1; // (bodies: how many bodies of their own the last picture had)
     for (const u of g.units) {
       if (!u.alive || !o.seeable(u)) continue;
-      seen.add(u.id);
       let r = objs.get(u.id);
       if (!r) { objs.set(u.id, r = newUnit(u)); life.arrived(r); }
-      r.o = u; r.seen = true;
+      r.o = u; r.seen = true; r.pic = picture;
       if (r.tx == null || len2(u.x - r.tx, u.y - r.ty) > 40) { r.ox = r.tx = u.x; r.oy = r.ty = u.y; } // new, or moved too far to glide
       else if (stepped) { r.ox = r.tx; r.oy = r.ty; r.tx = u.x; r.ty = u.y; }
       let ux = r.ox + (r.tx - r.ox) * glide, uy = r.oy + (r.ty - r.oy) * glide; // where it is drawn
-      const j = r.j, udt = j ? impact.pace(r, dt, o.fxDt || 0) : dt; if (j) { impact.hold(r, ux, uy, o.fxDt || 0); ux += j.dx; uy += j.dy; } // (a hard blow stops it for a moment, its own clock too: impact.js)
+      const j = r.j, udt = j ? impact.pace(r, dt, fxDt) : dt; if (j) { impact.hold(r, ux, uy, fxDt); ux += j.dx; uy += j.dy; } // (a hard blow stops it for a moment, its own clock too: impact.js)
       r.bx = ux; r.by = uy; if (r.ax || r.ay) { ux += r.ax * off; uy += r.ay * off; } // (a step aside in a crowd: crowd.js; on the march his legs carry him there too)
       let gx = r.vx == null ? 0 : ux - r.vx, gy = r.vx == null ? 0 : uy - r.vy; if (gx * gx + gy * gy > 1600) gx = gy = 0; // ... and how far that is from the last picture
       r.vx = ux; r.vy = uy;
@@ -578,7 +577,7 @@ export async function createView(host, overlay, S, opt = {}) {
       // spinning on planted feet (r.turnT: how long it still counts as stepping)
       const turn = u.fly ? 0 : Math.abs(turning);
       // how far its feet have to carry it: what it moved along the way it faces (backing off: backwards), and some steps for going sideways
-      const along = gx * Math.cos(r.yaw) - gy * Math.sin(r.yaw), aside = Math.abs(gx * Math.sin(r.yaw) + gy * Math.cos(r.yaw));
+      const cy = Math.cos(r.yaw), sy = Math.sin(r.yaw), along = gx * cy - gy * sy, aside = Math.abs(gx * sy + gy * cy);
       let go = along + (along < 0 ? -1 : 1) * Math.max(0, aside - Math.abs(along) * 0.5);
       if (!moved && dt > 0 && turn / dt > 1.2) { r.turnT = 0.25; go += turn * 3.5; } else if (r.turnT > 0) r.turnT -= dt;
       if (d.sea && u.gunA != null) r.aux += wrap(wrap(-u.gunA - r.yaw) - r.aux) * Math.min(1, dt * 10); // a ship's turrets: the sim's gun bearing (they traverse slowly, and fire once they bear)
@@ -586,17 +585,18 @@ export async function createView(host, overlay, S, opt = {}) {
       r.mv += ((moved && !u.fly ? 1 : 0) - r.mv) * Math.min(1, dt * 6);
       r.ph += step * (STRIDE[u.cls] || 0.5);
       r.spd += ((udt > 0 ? step / udt : 0) - r.spd) * Math.min(1, udt * 8);
-      const gait = { moving: moved || r.turnT > 0, walk: moved && u.moving !== false && r.spd > (u.spd || d.speed || 20) * 0.35, go, spd: r.gv, hurt: false, rests: false, own: 0 };
+      const gait = GAIT; gait.moving = moved || r.turnT > 0; gait.walk = moved && u.moving !== false && r.spd > (u.spd || d.speed || 20) * 0.35; gait.go = go; gait.spd = r.gv; gait.rests = false; gait.own = 0;
       r.act = Math.max(0, r.act - udt * (u.cls === 'arm' || u.cls === 'veh' ? 2.2 : 2.8));
       // a blow taken: a warm flash, as strong as the share of its health it lost (a bullet on a tank barely shows). Not for what a hit
       // took: that has its own flash and flinch, when it lands (impact.js: j.told, when the sim last named it in a hit)
       const lost = u.hp < r.hp - 0.5, told = !!j && g.t - j.told < 0.05, hurt = j && j.flinch || lost && !told; if (j) j.flinch = false; gait.hurt = !!hurt;
       if (lost && !told) r.fl = Math.max(r.fl, clamp((r.hp - u.hp) / (u.maxHp || 100) * 2, 0.05, 0.26)); r.hp = u.hp; r.fl = j && j.lit ? j.fk : Math.max(0, r.fl - dt * 6);
       if (stepped) impact.foresee(r, u); // (a blow, a spell or a heavy beam that is coming: he winds up for it)
-      if (!u.fly && !d.sea) crowd.add(r, (d.r || 5) * larger(d) * (ROOM[d.cls] || 0.8), moved);
+      const plain = unitScale(d), more = larger(d); // (its true size, and how much larger than life it is drawn)
+      if (!u.fly && !d.sea) crowd.add(r, (d.r || 5) * more * (ROOM[d.cls] || 0.8), moved);
       knockStep(r, udt);
       let y; const J = r.born ? life.born(r, u, r.alt || S.altOf(u) * ALT) : null; if (J) { ux += J.x; uy += J.y; } // on its way out of the building that made it, or cheering (lively.js)
-      const us = J ? drawnScale(d) * J.k : drawnScale(d);
+      const us = J ? plain * more * J.k : plain * more;
       if (u.fly) {
         r.alt = Math.max(S.altOf(u) * ALT + (u.plane ? 0 : Math.sin(clock * 2 + u.id) * 1.5), world.ceil(ux, uy) + 9); // (up and over a mountain)
         y = r.alt;
@@ -609,71 +609,72 @@ export async function createView(host, overlay, S, opt = {}) {
         r.bank += (Math.sin(clock * 1.1 + u.id) * 0.045 * k + clamp(turnRate * 0.1, -0.1, 0.1) + ROCK.roll - r.bank) * Math.min(1, dt * (4 + 60 * Math.abs(ROCK.roll)));
       } else y = world.hU(ux, uy);
       if (J) y += J.h;
-      const c = TEAM[u.side] || TEAM[0];
+      const c = TEAM[u.side] || TEAM[0], wx = X(ux), wz = Z(uy); // (wx, y, wz: where it stands in the picture's world)
       // an animated model: a flying unit only gets a flying one (fly: true, a beast on the wing), a walker only a walker
       let sk = skinFor(u.key, ownerRace(u, d), u.id); if (sk && !sk.fly !== !u.fly) sk = null;
       const mm = !sk && mach && mach.model(u, d), whole = j && j.q ? SQUASH * (1 + j.q) : 1e5;
-      if (mm && !u.fly && !d.sea && !mm.d.legs && !mm.d.hover) y += brk.ride(r, X(ux), Z(uy), r.yaw, (d.r || 8) * 0.9, dt); // (rubble: it rides up and over)
+      if (mm && !u.fly && !d.sea && !mm.d.legs && !mm.d.hover) y += brk.ride(r, wx, wz, r.yaw, (d.r || 8) * 0.9, dt); // (rubble: it rides up and over)
       const cart = !sk && !mm && CART[u.key], crew = cart && skinFor(cart.crew, ownerRace(u, d), u.id);
       if (sk && u.fly) { // a beast on the wing: its flight loop (wing beats) by the clock, banking into turns like a plane
         r.skin = sk;
-        drawSkin(r, sk, { moving: u.plane || r.spd > 4, hurt, bank: r.bank }, X(ux), y, Z(uy), us, c, 1, r.fl, 0, udt);
+        drawSkin(r, sk, { moving: u.plane || r.spd > 4, hurt, bank: r.bank }, wx, y, wz, us, c, 1, r.fl, 0, udt);
       } else if (sk) {
         // (how much of a body of its own it gets goes by its true size, not by how large it is drawn from afar)
-        const size = unitScale(d) * (sk.mount || sk.beast ? 1.5 : 1) * (sk.scale || 1), own = ownNow(r, J, X(ux), y, Z(uy), size), K = r.kept;
+        const size = plain * (sk.mount || sk.beast ? 1.5 : 1) * (sk.scale || 1), own = ownNow(r, J, wx, y, wz, size), K = r.kept;
         const rests = own > 0 && dt < 1 / 95 && bodies > REST_MANY && ownFar > REST_AT; // (ownFar: how far off it is, ownShare)
         if (K && K.on && rests && clock - K.t < 0.015 && r.skin === sk && ((u.id + flip) & 1)) { K.dt += udt; K.step += step; K.hurt = K.hurt || hurt; sameSkin(r, sk, c, r.fl); }
         else {
           let dt1 = udt, step1 = step, hurt1 = hurt; if (K) { dt1 += K.dt; step1 += K.step; hurt1 = hurt1 || K.hurt; K.dt = K.step = 0; K.hurt = false; } // (with the time it has rested)
           r.skin = sk; gait.hurt = !!hurt1; const st = own > 0 ? ownGait(r, u, own, step1, moved, gait, hurt1, dt1) : gait; st.rests = rests;
-          drawSkin(r, sk, st, X(ux), y, Z(uy), us, c, 1, r.fl, 0, dt1);
+          drawSkin(r, sk, st, wx, y, wz, us, c, 1, r.fl, 0, dt1);
         }
-        discPool(skinDiscR(d, sk), off > 0.4).put(X(ux), y, Z(uy), 0, unitScale(d) * (1 + LARGER.ring * off), 0, 0, 0, c[0], c[1], c[2], 0.18 * off, 0, 0, 0, 1e5); // (it shines a little, so it shows in the shade)
+        discPool(skinDiscR(d, sk), off > 0.4).put(wx, y, wz, 0, plain * (1 + LARGER.ring * off), 0, 0, 0, c[0], c[1], c[2], 0.18 * off, 0, 0, 0, 1e5); // (it shines a little, so it shows in the shade)
       } else if (crew) { // a low-poly engine pushed by an animated crewman (the carriage alone, the soldier behind it)
         const gm = cart.model && BLD.ready && BLD.models.get(cart.model), sc = us, lx = (gm ? cart.atM : cart.at) * sc;
         const cp = gm ? pools.still.get('bp:' + cart.model, () => ({ geo: bldGeometry(gm), mat: bldMaterial(gm) })) : unitPool(u, cart.look);
-        r.skin = crew; r.cart = { pool: cp, at: lx }; const T = r.tc || (r.tc = {}); T.x = X(ux); T.y = y; T.z = Z(uy); T.yaw = r.yaw; T.s = sc; // (tc: cartMouth)
-        cp.put(X(ux), y, Z(uy), r.yaw, sc, r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + r.kr, 0, whole, r.kp);
-        drawSkin(r, crew, gait, X(ux) + lx * Math.cos(r.yaw), y, Z(uy) - lx * Math.sin(r.yaw), sc, c, 1, r.fl, 0, udt);
+        r.skin = crew; r.cart = { pool: cp, at: lx }; const T = r.tc || (r.tc = {}); T.x = wx; T.y = y; T.z = wz; T.yaw = r.yaw; T.s = sc; // (tc: cartMouth)
+        cp.put(wx, y, wz, r.yaw, sc, r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + r.kr, 0, whole, r.kp);
+        drawSkin(r, crew, gait, wx + lx * Math.cos(r.yaw), y, wz - lx * Math.sin(r.yaw), sc, c, 1, r.fl, 0, udt);
       } else if (mm) { // a real war machine or aircraft
-        const own = !u.fly && mach.walks(mm) ? ownNow(r, J, X(ux), y, Z(uy), clamp((mm.d.top || 13) * unitScale(d) / 13, 1, 2.5)) : 0;
-        mach.draw(r, u, d, mm, X(ux), y, Z(uy), us, c, udt, o, go, own > 0 ? ownGait(r, u, own, step, moved, gait, hurt, udt) : gait);
+        const own = !u.fly && mach.walks(mm) ? ownNow(r, J, wx, y, wz, clamp((mm.d.top || 13) * plain / 13, 1, 2.5)) : 0;
+        mach.draw(r, u, d, mm, wx, y, wz, us, c, udt, o, go, own > 0 ? ownGait(r, u, own, step, moved, gait, hurt, udt) : gait);
       }
       else {
-        const pl = unitPool(u); pl.put(X(ux), y, Z(uy), r.yaw, us, r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, whole, r.kp || 0);
-        if (pl.hull) { const T = r.th || (r.th = {}); T.hull = pl; T.x = X(ux); T.y = y; T.z = Z(uy); T.yaw = r.yaw; T.s = us; T.aux = r.aux; T.roll = r.bank; } // (a ship: shipMouths)
-        if (pl.sm && pl.sm.d.smoke && o.fxDt > 0) funnels(r, u, d, pl, X(ux), y, Z(uy), us, o.fxDt);
+        const pl = unitPool(u); pl.put(wx, y, wz, r.yaw, us, r.ph, r.mv, r.act, c[0], c[1], c[2], r.fl, r.aux, r.bank / HALF + (r.kr || 0), 0, whole, r.kp || 0);
+        if (pl.hull) { const T = r.th || (r.th = {}); T.hull = pl; T.x = wx; T.y = y; T.z = wz; T.yaw = r.yaw; T.s = us; T.aux = r.aux; T.roll = r.bank; } // (a ship: shipMouths)
+        if (pl.sm && pl.sm.d.smoke && fxDt > 0) funnels(r, u, d, pl, wx, y, wz, us, fxDt);
       }
-      if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) discPool(discR(d)).put(X(ux), y + 0.2, Z(uy), 0, unitScale(d) * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), 0, 0, 0, HOME_GLOW[0], HOME_GLOW[1], HOME_GLOW[2], 0, 0, 0, 0, 1e5); // fighting for its home: a warm ring, pulsing
-      if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(X(ux), y, Z(uy), clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * unitScale(d), 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
-      if (!u.fly) front.warm(X(ux), Z(uy), hurt || r.act > 0.05 || (!moved && u.aim && u.aim.alive) ? 1 : 0.04, o.fxDt || 0); // (where the fight is: the clouds open over it)
-      if (!u.fly && !d.sea && !moved && u.aim && u.aim.alive && u.weapons[0] && u.weapons[0].melee && Math.hypot(u.aim.x - u.x, u.aim.y - u.y) < 30) blows.stand(X(ux), y, Z(uy)); // (in a melee their feet stir the ground)
-      if (lowFog && !u.fly) lowFog.unit(X(ux), Z(uy), d.r || 5, r.spd, o.fxDt || 0, r.act); // it parts the low fog, which closes up behind it
+      if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) discPool(discR(d)).put(wx, y + 0.2, wz, 0, plain * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), 0, 0, 0, HOME_GLOW[0], HOME_GLOW[1], HOME_GLOW[2], 0, 0, 0, 0, 1e5); // fighting for its home: a warm ring, pulsing
+      if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(wx, y, wz, clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * plain, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
+      if (!u.fly) front.warm(wx, wz, hurt || r.act > 0.05 || (!moved && u.aim && u.aim.alive) ? 1 : 0.04, fxDt); // (where the fight is: the clouds open over it)
+      if (!u.fly && !d.sea && !moved && u.aim && u.aim.alive && u.weapons[0] && u.weapons[0].melee && Math.hypot(u.aim.x - u.x, u.aim.y - u.y) < 30) blows.stand(wx, y, wz); // (in a melee their feet stir the ground)
+      if (lowFog && !u.fly) lowFog.unit(wx, wz, d.r || 5, r.spd, fxDt, r.act); // it parts the low fog, which closes up behind it
       // in the water (water.js, splash.js): a ship's wake, the foam along its hull and the spray off its bow; the rings round whoever wades, his
       // splashing steps, and once he is out the drops that run off him
       if (d.sea) {
-        const L = (d.r || 10) * (d.sub ? 1.3 : 1.15), fwd = splash.sees(X(ux), y, Z(uy), L * 2);
-        if (!d.swim) wakes.ship(X(ux), world.water + 0.2, Z(uy), r.yaw, L, clamp(r.spd / 6.5, 0, 1) * (d.sub ? 0.7 : 1)); if (fwd) splash.ship(r, X(ux), Z(uy), r.yaw, L, (d.r || 10) * 0.32, r.spd, o.fxDt || 0, d.sub || d.swim, fwd < 1100);
+        const L = (d.r || 10) * (d.sub ? 1.3 : 1.15), fwd = splash.sees(wx, y, wz, L * 2);
+        if (!d.swim) wakes.ship(wx, world.water + 0.2, wz, r.yaw, L, clamp(r.spd / 6.5, 0, 1) * (d.sub ? 0.7 : 1)); if (fwd) splash.ship(r, wx, wz, r.yaw, L, (d.r || 10) * 0.32, r.spd, fxDt, d.sub || d.swim, fwd < 1100);
       } else if (!u.fly) {
         const wl = world.surface(ux, uy), R = d.r || 5;
-        if (wl != null) { wakes.wade(X(ux), wl + 0.12, Z(uy), R * 1.7 + 2, clamp(r.spd / 28, 0.1, 0.5), u.id); const e = splash.sees(X(ux), y, Z(uy), R * 3); if (e) splash.wade(r, X(ux), Z(uy), wl, R, r.spd, r.spd > 3 && len2(r.wx, r.wy) > 2 ? Math.atan2(-r.wy, r.wx) : r.yaw, clock, o.fxDt || 0, u.cls === 'arm' || u.cls === 'veh', e < 700); else r.wet = 0; }
-        else if (r.wet > 0) { const e = splash.sees(X(ux), y, Z(uy), R * 3); if (e && e < 900) splash.drip(r, X(ux), y, Z(uy), R, 12 * us, r.spd, r.yaw, o.fxDt || 0, u.cls === 'arm' || u.cls === 'veh', e < 520); else r.wet = 0; }
+        if (wl != null) { wakes.wade(wx, wl + 0.12, wz, R * 1.7 + 2, clamp(r.spd / 28, 0.1, 0.5), u.id); const e = splash.sees(wx, y, wz, R * 3); if (e) splash.wade(r, wx, wz, wl, R, r.spd, r.spd > 3 && len2(r.wx, r.wy) > 2 ? Math.atan2(-r.wy, r.wx) : r.yaw, clock, fxDt, u.cls === 'arm' || u.cls === 'veh', e < 700); else r.wet = 0; }
+        else if (r.wet > 0) { const e = splash.sees(wx, y, wz, R * 3); if (e && e < 900) splash.drip(r, wx, y, wz, R, 12 * us, r.spd, r.yaw, fxDt, u.cls === 'arm' || u.cls === 'veh', e < 520); else r.wet = 0; }
       }
       // exhaust and dust
-      if (o.fxDt > 0 && moved && (u.cls === 'arm' || u.cls === 'veh') && Math.random() < o.fxDt * 6) fx.dust(X(ux) - Math.cos(r.yaw) * 8, y + 1, Z(uy) + Math.sin(r.yaw) * 8, 3, 0.35);
+      if (fxDt > 0 && moved && (u.cls === 'arm' || u.cls === 'veh') && Math.random() < fxDt * 6) fx.dust(wx - Math.cos(r.yaw) * 8, y + 1, wz + Math.sin(r.yaw) * 8, 3, 0.35);
       // hooves kick up a little dust behind a mount at a trot or faster
-      else if (o.fxDt > 0 && sk && sk.mount && r.spd > 25 && Math.random() < o.fxDt * 5) {
+      else if (fxDt > 0 && sk && sk.mount && r.spd > 25 && Math.random() < fxDt * 5) {
         const b = rnd(4, 9) * unitScale(d), sd = rnd(-2, 2);
-        fx.dust(X(ux) - Math.cos(r.yaw) * b + Math.sin(r.yaw) * sd, y + 2, Z(uy) + Math.sin(r.yaw) * b + Math.cos(r.yaw) * sd, 3, 0.2);
+        fx.dust(wx - Math.cos(r.yaw) * b + Math.sin(r.yaw) * sd, y + 2, wz + Math.sin(r.yaw) * b + Math.cos(r.yaw) * sd, 3, 0.2);
       }
-      if (sk && o.fxDt > 0) smoke(r, sk, o.fxDt);
+      if (sk && fxDt > 0) smoke(r, sk, fxDt);
+      if (d.shield && u.shMax > 0 || u.wardT > g.t && u.ward > 0) warded.push(u);
       r.px = u.x; r.py = u.y;
     }
     wakes.end();
     // gone: dead ones leave a body or a wreck; the rest just left our sight
-    for (const [id, r] of objs) {
-      if (r.kind !== 'unit' || seen.has(id)) continue;
-      objs.delete(id);
+    for (const r of objs.values()) {
+      if (r.kind !== 'unit' || r.pic === picture) continue;
+      objs.delete(r.o.id);
       if (r.o.alive === false && r.seen) corpse(r);
     }
     crowd.settle(dt, off);
@@ -1577,12 +1578,12 @@ export async function createView(host, overlay, S, opt = {}) {
       const d = b.alive && b.cons == null && b.def; if (!d || !(d.shield || d.ward) || !(b.shMax > 0) || !o.seeable(b)) continue; // (no dome over a generator still being built)
       veils.put(b.id, X(b.x), Z(b.y), d.shield ? d.shield.radius : d.ward.r, clamp(b.sh / b.shMax, 0, 1));
     }
-    for (const u of g.units) { // the Cathedral colossus' own veil walks with him (GEP 2026-12-25)
-      const d = u.def.shield; if (!d || !(u.shMax > 0) || !u.alive || !o.seeable(u)) continue;
+    for (const u of warded) { // the Cathedral colossus' own veil walks with him (GEP 2026-12-25)
+      const d = u.def.shield; if (!d || !(u.shMax > 0)) continue;
       const [ux, uy] = drawnAt(u); veils.put(u.id, X(ux), Z(uy), d.radius, clamp(u.sh / u.shMax, 0, 1), d.mid, world.hU(ux, uy));
     }
-    for (const u of g.units) { // a healer's barrier (gold) or a mage's ward (blue) round a unit
-      if (!(u.wardT > g.t) || !(u.ward > 0) || !u.alive || !o.seeable(u)) continue;
+    for (const u of warded) { // a healer's barrier (gold) or a mage's ward (blue) round a unit
+      if (!(u.wardT > g.t) || !(u.ward > 0)) continue;
       const r = objs.get(u.id); if (!r) continue;
       const [ux, uy] = drawnAt(u), R = Math.max(7.5, (u.r || 5) * 1.25), y = u.fly ? r.alt || 0 : u.sea ? world.water + 2 : world.hU(ux, uy) + R * 0.55;
       veils.bubble(X(ux), y, Z(uy), R, clamp(u.ward / (u.wardMax || u.ward), 0, 1) * Math.min(1, (u.wardT - g.t) * 3), u.wardK === 1);

@@ -140,47 +140,53 @@ export function createLowFog(S) {
   }
 
   // ---- where it is parted: 0 closed, 1 open; over 1: open for longer
-  let C = 4, w = 0, h = 0, F = null, bytes = null, lo = null, hi = null, dirty = false; const M = 130, blasts = [];
+  // Gone through some thirty times a second, not with every picture: a soldier walks a hand's breadth in that time, and the gaps have soft
+  // edges. now: how much time this picture works off; 0: the map rests, only a shove or a shot is entered in it
+  let C = 4, w = 0, h = 0, F = null, bytes = null, lo = null, hi = null, dirty = false, owe = 0, now = 0; const M = 130, PACE = 1 / 31, blasts = [], time = dt => dt > 0 ? Math.max(now, dt >= PACE ? dt : 0) : 0;
   function fresh() {
     C = S.W * (S.H + 2 * M) > 3e6 ? 5 : 4; const nw = Math.round(S.W / C), nh = Math.round((S.H + 2 * M) / C);
     if (nw !== w || nh !== h) { w = nw; h = nh; F = new Float32Array(w * h); bytes = new Uint8Array(w * h); lo = new Int32Array(h); hi = new Int32Array(h); fill(openTex, bytes, w, h); }
     LOW.openAt.value.set(1 / (C * w), S.W / 2 / (C * w), 1 / (C * h), (S.MID + M) / (C * h));
     clear();
   }
-  function clear() { blasts.length = 0; if (!F) return; F.fill(0); bytes.fill(0); lo.fill(w); hi.fill(-1); dirty = false; openTex.needsUpdate = true; }
+  function clear() { blasts.length = 0; owe = now = 0; if (!F) return; F.fill(0); bytes.fill(0); lo.fill(w); hi.fill(-1); dirty = false; openTex.needsUpdate = true; }
   // push it aside round (x, z), radius r: up to `v` in the middle, less toward the rim; k: how much of the way there this time;
-  // lobes: a blast's own ragged outline (how far it reaches in each of 32 directions)
-  function part(x, z, r, v, k, lobes) {
-    const cx = (x + S.W / 2) / C - 0.5, cy = (z + S.MID + M) / C - 0.5, q = r / C, j1 = Math.min(h - 2, Math.floor(cy + q));
+  // edge: a blast's own ragged outline (ragged())
+  function part(x, z, r, v, k, edge) {
+    const f = F, cx = (x + S.W / 2) / C - 0.5, cy = (z + S.MID + M) / C - 0.5, q = r / C, q2 = q * q, dv = v / q2, j1 = Math.min(h - 2, Math.floor(cy + q));
     for (let j = Math.max(1, Math.ceil(cy - q)); j <= j1; j++) {
-      const dy = j - cy, wide = Math.sqrt(Math.max(0, q * q - dy * dy)), i0 = Math.max(1, Math.ceil(cx - wide)), i1 = Math.min(w - 2, Math.floor(cx + wide)); if (i1 < i0) continue;
+      const dy = j - cy, dy2 = dy * dy, wide = Math.sqrt(Math.max(0, q2 - dy2)), i0 = Math.max(1, Math.ceil(cx - wide)), i1 = Math.min(w - 2, Math.floor(cx + wide)); if (i1 < i0) continue;
       if (i0 < lo[j]) lo[j] = i0; if (i1 > hi[j]) hi[j] = i1;
-      for (let i = i0, n = j * w + i0; i <= i1; i++, n++) {
-        const dx = i - cx; let d = (dx * dx + dy * dy) / (q * q);
-        if (lobes) { const a = (Math.atan2(dy, dx) / 6.28319 + 1) * 32, b = Math.floor(a), l = lobes[b & 31] + (lobes[(b + 1) & 31] - lobes[b & 31]) * (a - b); d /= l * l; if (d >= 1) continue; }
-        const e = 1 - d, t = v * e - F[n]; if (t > 0) F[n] += t * k;
+      let n = j * w + i0, dx = i0 - cx; const end = n + i1 - i0;
+      if (!edge) { const top = v - dy2 * dv; for (; n <= end; n++, dx++) { const was = f[n], t = top - dx * dx * dv - was; if (t > 0) f[n] = was + t * k; } continue; } // (six hundred units do this thirty times a second: the plain way round first)
+      for (; n <= end; n++, dx++) {
+        const s = Math.abs(dx) + Math.abs(dy), p = s > 0 ? dy / s : 0, a = (dx < 0 ? 2 - p : p < 0 ? 4 + p : p) * 32, b = a | 0, d = (dx * dx + dy2) / q2 * (edge[b] + (edge[b + 1] - edge[b]) * (a - b)); if (d >= 1) continue;
+        const t = v * (1 - d) - f[n]; if (t > 0) f[n] += t * k;
       }
     }
   }
+  // how far a blast reaches (lobes: in each of 32 directions), as part() looks it up: 1 / reach^2, by a stand-in for the angle that costs
+  // a division, 0 .. 4 once round (dy / (|dx| + |dy|) in the first quarter): a big blast asks for it ten thousand times
+  const ragged = lobes => Float32Array.from({ length: 129 }, (_, i) => { const q = Math.min(3, i >> 5), f = i / 32 - q, a = (q * Math.PI / 2 + Math.atan2(f, 1 - f)) / 6.28319 * 32, b = Math.floor(a), l = lobes[b & 31] + (lobes[(b + 1) & 31] - lobes[b & 31]) * (a - b); return 1 / (l * l); });
   return {
     build, clear, get field() { return { F, w, h, C }; },
     // a frame: it closes a little everywhere, the blasts go on opening
     begin(dt) {
-      if (!F || !(dt > 0)) return; dt = Math.min(dt, 0.1);
+      now = 0; if (!F || !(dt > 0)) return; owe += dt; if (owe < PACE) return; now = dt = Math.min(owe, 0.1); owe = 0; const f = F, less = 0.2 * dt, more = 0.24 * dt;
       for (let j = 0; j < h; j++) {
         let a = lo[j], b = hi[j]; if (a > b) continue;
-        const r = j * w; for (let n = r + a, e = r + b; n <= e; n++) { const v = F[n]; if (v > 0) F[n] = Math.max(0, v - (0.2 + 0.24 * Math.min(v, 1.2)) * dt); }
-        while (a <= b && F[r + a] === 0) bytes[r + a++] = 0; while (b >= a && F[r + b] === 0) bytes[r + b--] = 0;
+        const r = j * w; for (let n = r + a, e = r + b; n <= e; n++) { const v = f[n]; if (v > 0) { const u = v - less - more * (v < 1.2 ? v : 1.2); f[n] = u > 0 ? u : 0; } }
+        while (a <= b && f[r + a] === 0) bytes[r + a++] = 0; while (b >= a && f[r + b] === 0) bytes[r + b--] = 0;
         if (a > b) { lo[j] = w; hi[j] = -1; } else { lo[j] = a; hi[j] = b; } dirty = true;
       }
-      for (let i = blasts.length - 1; i >= 0; i--) { const b = blasts[i]; b.t += dt; const u = Math.min(1, b.t / b.rise); part(b.x, b.z, b.r * (0.35 + 0.65 * u * (2 - u)), b.v, 1, b.lobes); if (u >= 1) blasts.splice(i, 1); }
+      for (let i = blasts.length - 1; i >= 0; i--) { const b = blasts[i]; b.t += dt; const u = Math.min(1, b.t / b.rise); part(b.x, b.z, b.r * (0.35 + 0.65 * u * (2 - u)), b.v, 1, b.edge); if (u >= 1) blasts.splice(i, 1); }
     },
     // someone on the ground at (x, z), r wide, at this speed: whoever stands still only thins it round them; act: 1 as they strike
     // or fire, 0 a third of a second later
-    unit(x, z, r, speed, dt, act = 0) { if (F && dt > 0) part(x, z, 5 + r + 2 * act, 0.4 + 0.72 * Math.min(1, speed / 14 + 0.6 * act), Math.min(1, dt * 9)); },
+    unit(x, z, r, speed, dt, act = 0) { const t = time(dt); if (F && t > 0) part(x, z, 5 + r + 2 * act, 0.4 + 0.72 * Math.min(1, speed / 14 + 0.6 * act), Math.min(1, t * 9)); },
     // a building's plot, r wide: half the fog, for as long as it stands (what stands round it would be lost in it)
     // v: more than half where it has come down and its pieces lie low
-    plot(x, z, r, dt, v = 0.66) { if (F && dt > 0) part(x, z, r, v, Math.min(1, dt * 9)); },
+    plot(x, z, r, dt, v = 0.66) { const t = time(dt); if (F && t > 0) part(x, z, r, v, Math.min(1, t * 9)); },
     // one shove, r wide: a muzzle's breath, a blow, a shot striking (v: 0.4 thins it for a moment .. 1 clears it)
     shove(x, z, r, v) { if (F) part(x, z, r, v, 0.85); },
     // along the way of a shot or a beam, from h0 to h1 over the ground: only where that runs through the fog
@@ -190,10 +196,10 @@ export function createLowFog(S) {
       for (let i = 0; i <= n; i++) { const t = a + (b - a) * (n ? i / n : 1); part(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, r, v, 0.85); }
     },
     // an explosion, its fire s wide
-    blast(x, z, s) { if (F) { const r = Math.min(230, 6 + s * 0.78), p = [3, 5, 8, 13].map(n => [n, Math.random() * 6.283]), lobes = Array.from({ length: 32 }, (_, i) => 0.84 + p.reduce((v, [n, o]) => v + Math.sin(i / 32 * 6.28319 * n + o) * (0.13 - n * 0.006), 0)); blasts.push({ x, z, r, lobes, t: 0, rise: 0.16 + r * 0.0023, v: 1.3 + Math.min(0.7, r / 110) }); if (blasts.length > 60) blasts.shift(); } },
+    blast(x, z, s) { if (F) { const r = Math.min(230, 6 + s * 0.78), p = [3, 5, 8, 13].map(n => [n, Math.random() * 6.283]), lobes = Array.from({ length: 32 }, (_, i) => 0.84 + p.reduce((v, [n, o]) => v + Math.sin(i / 32 * 6.28319 * n + o) * (0.13 - n * 0.006), 0)); blasts.push({ x, z, r, edge: ragged(lobes), t: 0, rise: 0.16 + r * 0.0023, v: 1.3 + Math.min(0.7, r / 110) }); if (blasts.length > 60) blasts.shift(); } },
     end() {
-      if (!dirty) return; dirty = false;
-      for (let j = 0; j < h; j++) for (let n = j * w + lo[j], e = j * w + hi[j]; n <= e; n++) { const v = F[n]; bytes[n] = v >= 1 ? 255 : v * 255; }
+      if (!dirty) return; dirty = false; const f = F, to = bytes;
+      for (let j = 0; j < h; j++) for (let n = j * w + lo[j], e = j * w + hi[j]; n <= e; n++) { const v = f[n]; to[n] = v >= 1 ? 255 : v * 255; }
       openTex.needsUpdate = true;
     }
   };

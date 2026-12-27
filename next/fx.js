@@ -9,8 +9,8 @@ import * as THREE from 'three/webgpu';
 import { attribute, vec2, vec3, vec4, float, positionGeometry, cameraViewMatrix, cameraProjectionMatrix, length, smoothstep, sin, cos, mix, Fn, uv, varyingProperty } from 'three/tsl';
 import { Pool } from './rig.js';
 import { Kit, F, col } from './kit.js';
-import { createToon, large, RAMP } from './toon.js';
-import { gustOf, mistPlain } from './air.js';
+import { createToon, LARGE, RAMP } from './toon.js';
+import { AIR, gustOf, mistPlain } from './air.js';
 import { behind } from './frame.js';
 import { LAMP } from './light.js';
 
@@ -123,28 +123,25 @@ class Batch {
     this.gy[i] = this.grav[i] > 0 ? (o && o.gy != null ? o.gy : 0.5) : -1e9;
   }
   step(dt, cam, wind) {
-    const a = this.buf.array; let w = 0;
+    if (!this.n) { this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; return; }
+    const a = this.buf.array, { p, v, life, age, s0, s1, a0, a1, c0, c1, rot, spin, drag, grav, str, shape, gy } = this, share = this.wind, calm = !AIR.blows.value, K = LARGE.k; let w = 0;
+    const e = cam && cam.matrixWorldInverse.elements;
     for (let i = 0; i < this.n; i++) {
-      this.age[i] += dt;
-      if (this.age[i] >= this.life[i]) { this.kill(i); i--; continue; }
-      if (this.age[i] < 0) continue; // not yet
-      const j = i * 3, p = this.p, v = this.v, dr = Math.max(0, 1 - this.drag[i] * dt);
-      v[j] *= dr; v[j + 1] = v[j + 1] * dr - this.grav[i] * dt; v[j + 2] *= dr;
-      const wk = this.wind[i] * dt && this.wind[i] * dt * (1 + gustOf(p[j], p[j + 2]) * 2.2); // (a gust sweeps along only what it passes over)
+      const old = age[i] += dt, all = life[i];
+      if (old >= all) { this.kill(i); i--; continue; }
+      if (old < 0) continue; // not yet
+      const j = i * 3, dr = Math.max(0, 1 - drag[i] * dt), u = share[i] * dt;
+      v[j] *= dr; v[j + 1] = v[j + 1] * dr - grav[i] * dt; v[j + 2] *= dr;
+      const wk = u && !calm ? u * (1 + gustOf(p[j], p[j + 2]) * 2.2) : u; // (a gust sweeps along only what it passes over)
       p[j] += v[j] * dt + wind[0] * wk; p[j + 1] += v[j + 1] * dt; p[j + 2] += v[j + 2] * dt + wind[1] * wk;
-      if (p[j + 1] < this.gy[i]) { p[j + 1] = this.gy[i]; v[j + 1] *= -0.3; v[j] *= 0.6; v[j + 2] *= 0.6; }
-      this.rot[i] += this.spin[i] * dt;
-      const t = this.age[i] / this.life[i], k = w * 12;
-      a[k] = p[j]; a[k + 1] = p[j + 1]; a[k + 2] = p[j + 2]; const sz = this.s0[i] + (this.s1[i] - this.s0[i]) * t, more = large(sz); a[k + 3] = sz * more;
-      a[k + 4] = this.c0[j] + (this.c1[j] - this.c0[j]) * t; a[k + 5] = this.c0[j + 1] + (this.c1[j + 1] - this.c0[j + 1]) * t; a[k + 6] = this.c0[j + 2] + (this.c1[j + 2] - this.c0[j + 2]) * t;
-      a[k + 7] = this.a0[i] + (this.a1[i] - this.a0[i]) * t;
-      let rot = this.rot[i];
-      if (this.str[i] > 1 && cam) { // a streak: turn it along its velocity as the camera sees it
-        const e = cam.matrixWorldInverse.elements, vx = v[j], vy = v[j + 1], vz = v[j + 2];
-        const sx = e[0] * vx + e[4] * vy + e[8] * vz, sy = e[1] * vx + e[5] * vy + e[9] * vz; rot = Math.atan2(sy, sx);
-      }
-      a[k + 8] = rot; a[k + 9] = this.str[i] > 10 ? this.str[i] / more : this.str[i]; a[k + 10] = this.shape[i]; a[k + 11] = 0;
-      w++;
+      if (p[j + 1] < gy[i]) { p[j + 1] = gy[i]; v[j + 1] *= -0.3; v[j] *= 0.6; v[j + 2] *= 0.6; }
+      rot[i] += spin[i] * dt;
+      const t = old / all, k = w++ * 12, b0 = s0[i], q0 = c0[j], q1 = c0[j + 1], q2 = c0[j + 2], q3 = a0[i], s = str[i], sz = b0 + (s1[i] - b0) * t, more = 1 + K / (1 + sz * sz / 484); // (more: large())
+      let turn = rot[i];
+      if (s > 1 && e) { const x = v[j], y = v[j + 1], z = v[j + 2]; turn = Math.atan2(e[1] * x + e[5] * y + e[9] * z, e[0] * x + e[4] * y + e[8] * z); } // a streak: turn it along its velocity as the camera sees it
+      a[k] = p[j]; a[k + 1] = p[j + 1]; a[k + 2] = p[j + 2]; a[k + 3] = sz * more;
+      a[k + 4] = q0 + (c1[j] - q0) * t; a[k + 5] = q1 + (c1[j + 1] - q1) * t; a[k + 6] = q2 + (c1[j + 2] - q2) * t; a[k + 7] = q3 + (a1[i] - q3) * t;
+      a[k + 8] = turn; a[k + 9] = s > 10 ? s / more : s; a[k + 10] = shape[i]; a[k + 11] = 0;
     }
     const g = this.mesh.geometry; g.instanceCount = w; this.mesh.visible = w > 0;
     if (w) { this.buf.clearUpdateRanges(); this.buf.addUpdateRange(0, w * 12); this.buf.needsUpdate = true; }

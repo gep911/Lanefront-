@@ -124,9 +124,14 @@ export function createMachines(scene, ctx) {
   const pools = new Pools(scene, null);
   const FAR2 = 700 * 700;
   // the model for a unit (its own key, else the Humanity unit it mirrors), loading its Age's pack on first sight
+  const found = new Map(); // (a unit's description -> its models by race, once they are there: every unit asks in every picture)
   function model(u, d) {
+    const race = ctx.race ? ctx.race(u, d) : null, l = found.get(d), had = l && l[race]; if (had && l.key === u.key) return had;
+    const m = seek(u, d, race); if (m) { if (l && l.key === u.key) l[race] = m; else found.set(d, { key: u.key, [race]: m }); }
+    return m;
+  }
+  function seek(u, d, race) {
     const age = d.age || 1;
-    const race = ctx.race ? ctx.race(u, d) : null;
     if (race && racePack('machines', age, race)) { // its race's own pack first; the Age's only for what that one lacks
       const own = MACH.packs.get(packName(age, race)); if (!own) { loadPack(age, packUrl(age, race, ctx.base), race); return null; }
       const m = own.ready && own.models.get(u.key); if (m) return m;
@@ -139,7 +144,9 @@ export function createMachines(scene, ctx) {
     return MACH.models.get(u.key) || (d.base && MACH.models.get(d.base)) || null;
   }
   const near = mdl => mdl.geo || (mdl.geo = geometry(mdl, false));
-  const poolOf = (mdl, far) => pools.get((far ? 'mf:' : 'm:') + mdl.pool, () => ({ geo: far ? (mdl.far || (mdl.far = geometry(mdl, true))) : near(mdl), mat: far ? mdl.farMat || mdl.pk.mat : mdl.mat || mdl.pk.mat }));
+  const poolsOf = [new Map(), new Map()]; // (the near ones and the far ones, by their model)
+  const makePool = (mdl, far) => { const p = pools.get((far ? 'mf:' : 'm:') + mdl.pool, () => ({ geo: far ? (mdl.far || (mdl.far = geometry(mdl, true))) : near(mdl), mat: far ? mdl.farMat || mdl.pk.mat : mdl.mat || mdl.pk.mat })); poolsOf[far ? 1 : 0].set(mdl, p); return p; };
+  const poolOf = (mdl, far) => poolsOf[far ? 1 : 0].get(mdl) || makePool(mdl, far);
   // a point of the model (sim px, model space) in the world, for a copy at x, y, z turned yaw, scaled s (rig.js rotY)
   const at = (p, x, y, z, yaw, s) => { const c = Math.cos(yaw), n = Math.sin(yaw); return [x + (p[0] * c + p[2] * n) * s, y + p[1] * s, z + (p[2] * c - p[0] * n) * s]; };
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -183,7 +190,7 @@ export function createMachines(scene, ctx) {
     }
     const whole = r.j && r.j.q ? SQUASH * (1 + r.j.q) : 1e5; if (!ref) { roll += (r.kr || 0) * HALF; pitch += r.kp || 0; } // (a hit rocks it and squashes it: view.js knock, impact.js; on legs of its own steps.js has rocked it already)
     const pool = poolOf(mdl, far); if (r.climb && !u.fly) pitch += r.climb; // (up and over rubble: breakup.js)
-    r.mach = poolOf(mdl, false); r.mk = mdl.key; // a wreck uses the near copy
+    r.mach = far ? poolOf(mdl, false) : pool; r.mk = mdl.key; // a wreck uses the near copy
     const T = r.tm || (r.tm = {}), carried = D.carry && r.mv > 0.3; // where it is drawn (mouth())
     T.mdl = mdl; T.x = x; T.y = yy; T.z = z; T.yaw = r.yaw; T.s = s; T.aux = D.stores ? 0 : r.aux; T.roll = roll; T.pitch = pitch;
     if (carried) { // a tube the crew carry between them on the march (set down to fire): lifted to their hands,
@@ -195,28 +202,28 @@ export function createMachines(scene, ctx) {
       roll / HALF, 0, whole, pitch, -ref);
     // engine effects: each on its own spot of the model as that is turned in this frame (T: its roll and its climb too)
     const fdt = o.fxDt || 0, jets = M_.exhaust && enginesOf(mdl, () => near(mdl)); if (jets && jets.length) M_.exhaust.jets(r, T, jets); // (their flames and smoke: exhaust.js)
-    if (fdt > 0 && D.fx) for (const e of D.fx) {
-      if (jets && (e.t === 'jet' || e.own)) continue;
-      const [wx, wy, wz] = onModel(e.at, null, T), back = -1;
-      if (jets && e.t === 'trail') { M_.exhaust.tip(r, T, D.fx.indexOf(e), wx, wy, wz, e.c ? C[e.c] || e.c : null); continue; }
-      const bx = Math.cos(r.yaw) * back, bz = -Math.sin(r.yaw) * back; // backwards along the hull
+    if (fdt > 0 && D.fx) for (let i = 0; i < D.fx.length; i++) {
+      const e = D.fx[i]; if (jets && (e.t === 'jet' || e.own)) continue;
+      if (jets && e.t === 'trail') { const q = onModel(e.at, null, T); M_.exhaust.tip(r, T, i, q[0], q[1], q[2], e.c ? C[e.c] || e.c : null); continue; }
+      const bx = -Math.cos(r.yaw), bz = Math.sin(r.yaw); // backwards along the hull
+      // (the dice first: where on the model a puff comes from is worked out when there is one)
       switch (e.t) {
         case 'exhaust': // diesel: dark puffs, more when moving
-          if (Math.random() < fdt * (r.mv > 0.3 ? 9 : 2)) M_.fx.exhaust(wx, wy, wz, bx * 4 + rnd(-1, 1), rnd(5, 9), bz * 4 + rnd(-1, 1), rnd(1.2, 2), 1.2 * s, 5 * s, 0.4, C.exhaust); break;
+          if (Math.random() < fdt * (r.mv > 0.3 ? 9 : 2)) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], bx * 4 + rnd(-1, 1), rnd(5, 9), bz * 4 + rnd(-1, 1), rnd(1.2, 2), 1.2 * s, 5 * s, 0.4, C.exhaust); } break;
         case 'stack': // coal or steam: big grey puffs rising
-          if (Math.random() < fdt * (r.mv > 0.3 ? 6 : 2.5)) M_.fx.exhaust(wx, wy, wz, rnd(-1.5, 1.5) + bx * 3, rnd(10, 16), rnd(-1.5, 1.5) + bz * 3, rnd(2.4, 3.6), 2 * s, 9 * s, 0.45, e.c ? C[e.c] || e.c : C.stack); break;
+          if (Math.random() < fdt * (r.mv > 0.3 ? 6 : 2.5)) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], rnd(-1.5, 1.5) + bx * 3, rnd(10, 16), rnd(-1.5, 1.5) + bz * 3, rnd(2.4, 3.6), 2 * s, 9 * s, 0.45, e.c ? C[e.c] || e.c : C.stack); } break;
         case 'jet': // heat haze and a thin grey trail behind the nozzle
-          if (Math.random() < fdt * 14) M_.fx.exhaust(wx, wy, wz, bx * 30, rnd(-1, 1), bz * 30, rnd(0.5, 0.9), 0.8 * s, 3 * s, 0.22, C.jet); break;
+          if (Math.random() < fdt * 14) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], bx * 30, rnd(-1, 1), bz * 30, rnd(0.5, 0.9), 0.8 * s, 3 * s, 0.22, C.jet); } break;
         case 'trail': // contrail / smoke trail
-          if (Math.random() < fdt * 22) M_.fx.exhaust(wx, wy, wz, bx * 2, 0, bz * 2, rnd(1.2, 1.8), 0.6 * s, 2.2 * s, 0.3, e.c ? C[e.c] || e.c : C.trail); break;
+          if (Math.random() < fdt * 22) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], bx * 2, 0, bz * 2, rnd(1.2, 1.8), 0.6 * s, 2.2 * s, 0.3, e.c ? C[e.c] || e.c : C.trail); } break;
         case 'prop': // a piston engine's faint exhaust
-          if (Math.random() < fdt * 6) M_.fx.exhaust(wx, wy, wz, bx * 12, rnd(0, 2), bz * 12, rnd(0.6, 1.1), 0.6 * s, 2.6 * s, 0.25, C.exhaust); break;
+          if (Math.random() < fdt * 6) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], bx * 12, rnd(0, 2), bz * 12, rnd(0.6, 1.1), 0.6 * s, 2.6 * s, 0.25, C.exhaust); } break;
         case 'glim': // a crystal: a glint now and then, a breath of light
-          if (Math.random() < fdt * 2.2) M_.fx.spark(wx, wy, wz, 1, 7, e.c);
-          if (Math.random() < fdt * 3) M_.fx.exhaust(wx, wy, wz, bx * 3 + rnd(-1, 1), rnd(1, 4), bz * 3 + rnd(-1, 1), rnd(0.7, 1.2), 0.5 * s, 1.7 * s, 0.2, e.c); break;
+          if (Math.random() < fdt * 2.2) { const q = onModel(e.at, null, T); M_.fx.spark(q[0], q[1], q[2], 1, 7, e.c); }
+          if (Math.random() < fdt * 3) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], bx * 3 + rnd(-1, 1), rnd(1, 4), bz * 3 + rnd(-1, 1), rnd(0.7, 1.2), 0.5 * s, 1.7 * s, 0.2, e.c); } break;
         case 'ember': // forge glow and sparks (techgothic engines)
-          if (Math.random() < fdt * 5) M_.fx.exhaust(wx, wy, wz, rnd(-1, 1), rnd(8, 14), rnd(-1, 1), rnd(1.6, 2.4), 1.4 * s, 6 * s, 0.4, C.ember);
-          if (Math.random() < fdt * 3) M_.fx.spark(wx, wy, wz, 1, 12, '#ffb060'); break;
+          if (Math.random() < fdt * 5) { const q = onModel(e.at, null, T); M_.fx.exhaust(q[0], q[1], q[2], rnd(-1, 1), rnd(8, 14), rnd(-1, 1), rnd(1.6, 2.4), 1.4 * s, 6 * s, 0.4, C.ember); }
+          if (Math.random() < fdt * 3) { const q = onModel(e.at, null, T); M_.fx.spark(q[0], q[1], q[2], 1, 12, '#ffb060'); } break;
       }
     }
     // crewmen beside a gun (the soldiers' pack: '<unit>_crew', else the Age's unarmed gun crew, of the owner's race; none

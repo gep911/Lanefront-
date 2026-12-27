@@ -153,7 +153,7 @@ export const LOOK = {
 };
 // how blurred a spot at distance z is, 0 .. 1 of the widest
 const blurAt = z => clamp(abs(z.sub(LOOK.focus.x)).sub(LOOK.focus.y).div(max(LOOK.focus.x, z).mul(0.9)), 0, 1);
-export function createFinish(renderer, scene, camera, shadow, show) { // (show: told before each pass whether it draws for the sun's shadows or for the picture)
+export function createFinish(renderer, scene, camera, shadow, show, put) { // (show: told before each pass whether it draws for the sun's shadows or for the picture; put: draws one thing, again.js)
   const D = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); D.name = 'depth'; D.minFilter = D.magFilter = THREE.NearestFilter;
   const T = target('picture', { depthBuffer: true, depthTexture: D }), A = target('light', { depthBuffer: true, depthTexture: D }); // (the later one owns the depth and is drawn first)
   const raw = target('veil-raw', B8), half = target('half'), dof = target('dof'), done = target('done', B8), split = target('split', B8), B = [0, 1, 2, 3, 4].map(i => target('bloom' + i));
@@ -223,6 +223,7 @@ export function createFinish(renderer, scene, camera, shadow, show) { // (show: 
   const made = new Map(), veilPass = q => { const k = JSON.stringify([q.seek, q.taps, q.sides, q.steps, q.air, q.smoke]); if (!made.has(k)) made.set(k, pass('veil', sunAndSky(q, shadow.depth))); return made.get(k); };
   const airs = new Map(), airOf = q => { const k = q.fine ? 1 : 0; if (!airs.has(k)) airs.set(k, pass('air', airPass(!!q.fine))); return airs.get(k); };
   const draw = (q, to) => { renderer.setRenderTarget(to); q.render(renderer); };
+  const field = to => { renderer.setRenderTarget(to); renderer.setRenderObjectFunction(put); try { renderer.render(scene, camera); } finally { renderer.setRenderObjectFunction(null); } }; // (what stands on the field)
   // Every level's passes are made ready aside while the game loads, one a frame: made at the first change of the level, a pass
   // would hold the picture up
   const ahead = [], ready = (q, to) => ahead.push([q, to]);
@@ -255,11 +256,11 @@ export function createFinish(renderer, scene, camera, shadow, show) { // (show: 
       try {
         if (F.first) F.first();
         if (shadowNow) { show(true); shadow.render(); smoke.render(q.smoke); } show(false);
-        renderer.transparent = false; renderer.setRenderTarget(A); renderer.render(scene, camera); renderer.transparent = true;
+        renderer.transparent = false; field(A); renderer.transparent = true;
         draw(P.far, PIC.far); draw(P.far2, PIC.far2); draw(veilPass(q), raw); draw(P.smooth, PIC.veil); draw(airOf(q), PIC.air);
         renderer.autoClear = false; draw(P.together, T);
         if (F.water()) draw(P.under, PIC.under);
-        renderer.opaque = false; renderer.setRenderTarget(T); renderer.render(scene, camera); renderer.opaque = true; renderer.autoClear = true;
+        renderer.opaque = false; field(T); renderer.opaque = true; renderer.autoClear = true;
         // the finish
         draw(P.glow, B[0]); const deep = Math.min(4, q.bloom); for (let i = 0; i < deep; i++) draw(down[i], B[i + 1]); renderer.autoClear = false; for (let i = 4 - deep; i < 4; i++) draw(upTo[i], B[3 - i]); renderer.autoClear = true;
         const soft = q.dof && LOOK.focus.value.z > 0.4 && ON.dof.value > 0; if (soft) { draw(P.half, half); draw(P.dof, dof); }

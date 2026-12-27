@@ -222,7 +222,15 @@ export function createWorld(st, ctx) {
     return (G[k] * (1 - tx) + G[k + 1] * tx) * (1 - ty) + (G[k + n] * (1 - tx) + G[k + n + 1] * tx) * ty;
   }
   // hG: the ground's surface, hS: with the rock of the mountains on it (what a shell, smoke or lightning meets), hU: where units stand
-  const hG = (x, y) => sampleG(W.HG, x, y), hS = (x, y) => sampleG(W.HG, x, y) + sampleG(W.MG, x, y), hU = (x, y) => sampleG(W.UG, x, y) + (over ? over(x, y) : 0);
+  const hG = (x, y) => sampleG(W.HG, x, y), hU = (x, y) => sampleG(W.UG, x, y) + (over ? over(x, y) : 0);
+  // (sampleG of both in one go: what falls, burns and smokes asks for it ten thousand times a second, and on most of the land there is no rock)
+  function hS(x, y) {
+    const G = W.HG, M = W.MG; if (!G) return 0;
+    const n = W.gnx + 1, fx = clamp(x / GD, 0, W.gnx - 0.001), fy = clamp((y + MARGIN) / GD, 0, W.gny - 0.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * n + i, q = k + n;
+    const h = (G[k] * (1 - tx) + G[k + 1] * tx) * (1 - ty) + (G[q] * (1 - tx) + G[q + 1] * tx) * ty;
+    if (!M || (M[k] === 0 && M[k + 1] === 0 && M[q] === 0 && M[q + 1] === 0)) return h;
+    return h + ((M[k] * (1 - tx) + M[k + 1] * tx) * (1 - ty) + (M[q] * (1 - tx) + M[q + 1] * tx) * ty);
+  }
   let over = null; // (what lies there and is climbed over: the rubble of buildings, breakup.js. floor: without it)
   const grad = (x, y) => [(hG(x + 3, y) - hG(x - 3, y)) / 6, (hG(x, y + 3) - hG(x, y - 3)) / 6];
   // the far hills past the lane: 0 at the lane's ground edge, rising and rolling outward

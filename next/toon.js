@@ -77,17 +77,20 @@ export async function loadSheet(url) {
 // ---------------------------------------------------------------- the cards
 // what a card carries (one Float32Array, STRIDE numbers each)
 const N = { x: 0, y: 1, z: 2, vx: 3, vy: 4, vz: 5, life: 6, age: 7, s0: 8, s1: 9, a: 10, cut0: 11, cut1: 12, hold: 13, h0: 14, h1: 15, r0: 16, g0: 17, b0: 18, r1: 19, g1: 20, b1: 21, rot: 22, spin: 23, drag: 24, grav: 25, wind: 26, gy: 27, asp: 28, ax: 29, ay: 30, pull: 31, ramp: 32, shade: 33, sheet: 34, f0: 35, fps: 36, dir: 37, ease: 38, fade: 39, lx: 40, ly: 41, lz: 42 };
-const STRIDE = 43, OUT = 24;
+const STRIDE = 43, OUT = 24, LOWER = new Int32Array(2048), UPPER = new Int32Array(2048);
+// how far a sheet that plays once has come at a share t of its life: quick at first, 1 - (1 - t)^1.6, from a table
+const ONCE = Float32Array.from({ length: 258 }, (_, i) => 1 - Math.pow(Math.max(0, 1 - i / 256), 1.6)), once = t => { const q = t * 256, b = q | 0; return ONCE[b] + (ONCE[b + 1] - ONCE[b]) * (q - b); };
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // From where a battle is watched soldiers are drawn larger than life (view.js drawnScale), and so are the small things they do to each other:
 // a muzzle flash, a tracer, a glint on armour. At their true size they were a pixel or two ("you do not see the blows", a blind comparison
 // with Legion TD 2, 2026-12-26). What is big already, a blast, a column of smoke, hardly grows. LARGE.k: 0 close up .. about 1 from there
-export const LARGE = { k: 0 }, large = s => 1 + LARGE.k / (1 + s * s / 484);
+// (a card of the size s is drawn 1 + LARGE.k / (1 + s * s / 484) times as large: Toon.step here, Batch.step in fx.js)
+export const LARGE = { k: 0 };
 export class Toon {
   // o.flat: the cards lie on the ground instead of facing the camera
   constructor(scene, cap, o = {}) {
-    this.cap = cap; this.n = 0; this.flat = !!o.flat; this.p = new Float32Array(cap * STRIDE); this.key = new Float64Array(cap);
+    this.cap = cap; this.n = 0; this.flat = !!o.flat; this.p = new Float32Array(cap * STRIDE); this.key = new Float64Array(cap); [this.who, this.half, this.order] = [0, 0, 0].map(() => new Uint16Array(cap)); // (of the cards to be drawn: how deep each lies, which card it is, half sorted, sorted)
     this.names = []; this.small = []; this.cells = []; this.art = { w: 64, h: 64 };
     const quad = new THREE.PlaneGeometry(1, 1), g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', quad.attributes.position); g.setAttribute('uv', quad.attributes.uv); g.setIndex(quad.index);
@@ -155,49 +158,52 @@ export class Toon {
     return i;
   }
   step(dt, cam, wind) {
-    const p = this.p, e = cam.matrixWorldInverse.elements;
-    const reach = cam.matrixWorld.elements[13] / Math.max(0.35, e[6]); // how far the camera is from the ground it looks at
-    let live = 0;
+    const p = this.p, e = cam.matrixWorldInverse.elements, e0 = e[0], e1 = e[1], e2 = e[2], e4 = e[4], e5 = e[5], e6 = e[6], e8 = e[8], e9 = e[9], e10 = e[10], e12 = e[12], e13 = e[13], e14 = e[14], key = this.key, who = this.who, half = this.half, order = this.order, calm = !AIR.blows.value;
+    const reach = cam.matrixWorld.elements[13] / Math.max(0.35, e6); // how far the camera is from the ground it looks at
+    let live = 0, low = Infinity;
     for (let i = 0; i < this.n; i++) {
-      const j = i * STRIDE; p[j + N.age] += dt;
-      if (p[j + N.age] >= p[j + N.life]) { const L = --this.n; if (i !== L) p.copyWithin(j, L * STRIDE, (L + 1) * STRIDE); i--; continue; }
-      if (p[j + N.age] < 0) continue; // not yet
+      const j = i * STRIDE; p[j + N.age] += dt; const age = p[j + N.age];
+      if (age >= p[j + N.life]) { const L = --this.n; if (i !== L) p.copyWithin(j, L * STRIDE, (L + 1) * STRIDE); i--; continue; }
+      if (age < 0) continue; // not yet
       if (p[j + N.dir] !== 1) {
-        const dr = Math.max(0, 1 - p[j + N.drag] * dt), wk = p[j + N.wind] && p[j + N.wind] * dt * (1 + gustOf(p[j], p[j + 2]) * 2.2); // (a gust sweeps along only what it passes over)
+        const dr = Math.max(0, 1 - p[j + N.drag] * dt), wd = p[j + N.wind], wk = wd && wd * dt * (calm ? 1 : 1 + gustOf(p[j], p[j + 2]) * 2.2); // (a gust sweeps along only what it passes over)
         p[j + 3] *= dr; p[j + 4] = p[j + 4] * dr - p[j + N.grav] * dt; p[j + 5] *= dr;
         p[j] += p[j + 3] * dt + wind[0] * wk; p[j + 1] += p[j + 4] * dt; p[j + 2] += p[j + 5] * dt + wind[1] * wk;
         if (p[j + 1] < p[j + N.gy]) { p[j + 1] = p[j + N.gy]; p[j + 4] *= -0.25; p[j + 3] *= 0.6; p[j + 5] *= 0.6; }
       }
       p[j + N.rot] += p[j + N.spin] * dt;
-      // far ones first (they cover each other): the distance and the index in one number, sorted natively
-      this.key[live++] = Math.round((e[2] * p[j] + e[6] * p[j + 1] + e[10] * p[j + 2] + e[14] + p[j + N.pull] * p[j + N.s0]) * 16 + 4e6) * 8192 + i;
+      const d = Math.round((e2 * p[j] + e6 * p[j + 1] + e10 * p[j + 2] + e14 + p[j + N.pull] * p[j + N.s0]) * 16); if (d < low) low = d; key[live] = d; who[live++] = i;
     }
-    const order = this.key.subarray(0, live); order.sort();
-    const a = this.buf.array;
+    // far ones first (they cover each other): sorted by their depth digit by digit, twice eleven bits, a tenth of the time of comparing them
+    // all. Two at the same depth stay in the order they lie in, so they never change places from picture to picture
+    LOWER.fill(0); UPPER.fill(0); for (let w = 0; w < live; w++) { const v = key[w] = Math.min(key[w] - low, 4194303); LOWER[v & 2047]++; UPPER[v >> 11]++; }
+    for (let b = 0, l = 0, u = 0; b < 2048; b++) { const m = LOWER[b], q = UPPER[b]; LOWER[b] = l; UPPER[b] = u; l += m; u += q; }
+    for (let w = 0; w < live; w++) half[LOWER[key[w] & 2047]++] = w;
+    for (let w = 0; w < live; w++) { const q = half[w]; order[UPPER[key[q] >> 11]++] = who[q]; }
+    const a = this.buf.array, cells = this.cells, small = this.small, k0 = LARGE.k, flat = this.flat;
     for (let w = 0; w < live; w++) {
-      const i = order[w] % 8192, j = i * STRIDE, k = w * OUT, t = p[j + N.age] / p[j + N.life], cl = this.cells[p[j + N.sheet]];
-      const g = p[j + N.ease] === 1 ? t : 1 - Math.pow(1 - t, p[j + N.ease]), s0 = p[j + N.s0] + (p[j + N.s1] - p[j + N.s0]) * g, sz = s0 * (this.small[p[j + N.sheet]] ? large(s0) : 1 + (large(s0) - 1) * 0.3);
-      a[k] = p[j]; a[k + 1] = p[j + 1]; a[k + 2] = p[j + 2]; a[k + 3] = sz;
-      a[k + 4] = p[j + N.r0] + (p[j + N.r1] - p[j + N.r0]) * t; a[k + 5] = p[j + N.g0] + (p[j + N.g1] - p[j + N.g0]) * t; a[k + 6] = p[j + N.b0] + (p[j + N.b1] - p[j + N.b0]) * t; a[k + 7] = p[j + N.a];
+      const j = order[w] * STRIDE, k = w * OUT, age = p[j + N.age], t = age / p[j + N.life], sh = p[j + N.sheet], cl = cells[sh], X = p[j], Y = p[j + 1], Z = p[j + 2], b0 = p[j + N.s0], ease = p[j + N.ease];
+      const g = ease === 1 ? t : ease === 2 ? 1 - (1 - t) * (1 - t) : 1 - Math.pow(1 - t, ease), s0 = b0 + (p[j + N.s1] - b0) * g, more = k0 / (1 + s0 * s0 / 484), sz = s0 * (1 + (small[sh] ? more : more * 0.3)); // (more: large())
+      const r0 = p[j + N.r0], g0 = p[j + N.g0], c0 = p[j + N.b0]; let al = p[j + N.a], high = sz;
       // a trail that hangs right before the eye would cover half the battle: a card goes clear from two fifths of the way to the ground on
-      const far = this.flat ? 1 : Math.max(0, (-(e[2] * p[j] + e[6] * p[j + 1] + e[10] * p[j + 2] + e[14]) / reach - 0.15) * 4);
-      if (far < 1) { a[k + 7] *= far * far * (3 - 2 * far); if (!far) a[k + 3] = 0; }
-      let rot = p[j + N.rot], asp = p[j + N.asp] * cl.asp; const lies = p[j + N.dir] === 3;
-      if (p[j + N.dir]) { // turned to where it points as the camera sees it, and foreshortened
-        // (what flies toward the eye or away from it also slides out from or in to the middle of the picture: k)
-        const v = j + (lies ? N.lx : N.vx), x = p[v], y = p[v + 1], z = p[v + 2], L = Math.hypot(x, y, z) || 1, X = p[j], Y = p[j + 1], Z = p[j + 2], k = (e[2] * x + e[6] * y + e[10] * z) / Math.max(5, -(e[2] * X + e[6] * Y + e[10] * Z + e[14]));
-        const sx = e[0] * x + e[4] * y + e[8] * z + (e[0] * X + e[4] * Y + e[8] * Z + e[12]) * k, sy = e[1] * x + e[5] * y + e[9] * z + (e[1] * X + e[5] * Y + e[9] * Z + e[13]) * k;
+      const eye = -(e2 * X + e6 * Y + e10 * Z + e14), far = flat ? 1 : Math.max(0, (eye / reach - 0.15) * 4);
+      if (far < 1) { al *= far * far * (3 - 2 * far); if (!far) high = 0; }
+      const dir = p[j + N.dir], lies = dir === 3; let rot = p[j + N.rot], asp = p[j + N.asp] * cl.asp;
+      if (dir) { // turned to where it points as the camera sees it, and foreshortened
+        // (what flies toward the eye or away from it also slides out from or in to the middle of the picture: m)
+        const v = j + (lies ? N.lx : N.vx), x = p[v], y = p[v + 1], z = p[v + 2], L = Math.sqrt(x * x + y * y + z * z) || 1, m = (e2 * x + e6 * y + e10 * z) / Math.max(5, eye);
+        const sx = e0 * x + e4 * y + e8 * z + (e0 * X + e4 * Y + e8 * Z + e12) * m, sy = e1 * x + e5 * y + e9 * z + (e1 * X + e5 * Y + e9 * Z + e13) * m;
         // (2.5: more than anything inside the picture needs. Without it a piece of a trail beside the camera, outside the picture, came out
         // a hundred times too long and lay across the whole screen as a flat pale band)
-        rot += Math.atan2(sy, sx); asp *= Math.min(2.5, Math.max(0.35, Math.hypot(sx, sy) / L));
-        if (lies) asp = Math.sign(asp) * Math.max(1, Math.abs(asp) * p[j + N.s0] / sz);
+        rot += Math.atan2(sy, sx); asp *= Math.min(2.5, Math.max(0.35, Math.sqrt(sx * sx + sy * sy) / L));
+        if (lies) asp = Math.sign(asp) * Math.max(1, Math.abs(asp) * b0 / sz);
       }
-      const h = p[j + N.hold], q = t <= h ? 0 : (t - h) / (1 - h); if (p[j + N.fade]) a[k + 7] *= 1 - p[j + N.fade] * q * (2 - q);
+      const h = p[j + N.hold], q = t <= h ? 0 : (t - h) / (1 - h), fade = p[j + N.fade]; if (fade) al *= 1 - fade * q * (2 - q);
       // right before the eye a puff would fill the whole picture (the smoke of a shell whose arc passes the camera): it thins out there
-      const eye = -(e[2] * p[j] + e[6] * p[j + 1] + e[10] * p[j + 2] + e[14]), clear = Math.max(55, sz * 0.9); if (eye < clear) a[k + 7] *= Math.max(0, (eye / clear - 0.3) / 0.7);
-      a[k + 8] = rot; a[k + 9] = asp; a[k + 10] = p[j + N.h0] + (p[j + N.h1] - p[j + N.h0]) * t; a[k + 11] = p[j + N.cut0] + (p[j + N.cut1] - p[j + N.cut0]) * q;
-      const fps = p[j + N.fps]; let fr = fps < 0 ? p[j + N.f0] + (cl.n - 1 - p[j + N.f0]) * (1 - Math.pow(1 - t, 1.6)) : fps > 0 ? (p[j + N.f0] + p[j + N.age] * fps) % cl.n : p[j + N.f0] % cl.n;
-      const f0 = Math.floor(fr), f1 = fps < 0 ? Math.min(cl.n - 1, f0 + 1) : fps > 0 ? (f0 + 1) % cl.n : f0;
+      const clear = Math.max(55, sz * 0.9); if (eye < clear) al *= Math.max(0, (eye / clear - 0.3) / 0.7);
+      const cut0 = p[j + N.cut0], h0 = p[j + N.h0]; a[k] = X; a[k + 1] = Y; a[k + 2] = Z; a[k + 3] = high; a[k + 4] = r0 + (p[j + N.r1] - r0) * t; a[k + 5] = g0 + (p[j + N.g1] - g0) * t; a[k + 6] = c0 + (p[j + N.b1] - c0) * t; a[k + 7] = al;
+      a[k + 8] = rot; a[k + 9] = asp; a[k + 10] = h0 + (p[j + N.h1] - h0) * t; a[k + 11] = cut0 + (p[j + N.cut1] - cut0) * q;
+      const fps = p[j + N.fps], first = p[j + N.f0], n = cl.n; let f0 = 0, f1 = 0, fr = 0; if (n > 1) { fr = fps < 0 ? first + (n - 1 - first) * once(t) : fps > 0 ? (first + age * fps) % n : first % n; f0 = Math.floor(fr); f1 = fps < 0 ? Math.min(n - 1, f0 + 1) : fps > 0 ? (f0 + 1) % n : f0; }
       a[k + 12] = cl.u + (f0 % cl.cols) * cl.du; a[k + 13] = cl.v + Math.floor(f0 / cl.cols) * cl.dv; a[k + 14] = cl.u + (f1 % cl.cols) * cl.du; a[k + 15] = cl.v + Math.floor(f1 / cl.cols) * cl.dv;
       a[k + 16] = cl.w; a[k + 17] = cl.h; a[k + 18] = fr - f0; a[k + 19] = (p[j + N.ramp] + 0.5) / ROWS.length;
       a[k + 20] = p[j + N.ax]; a[k + 21] = p[j + N.ay]; a[k + 22] = p[j + N.pull] * sz; a[k + 23] = p[j + N.shade];

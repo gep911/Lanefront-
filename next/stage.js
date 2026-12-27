@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu';
 import { pass, mrt, output, normalView, vec3, vec4, float, mix, dot, smoothstep, length, screenUV, Fn } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { createAgain } from './again.js';
 import { AIR } from './air.js';
 import { LOOK, ON, createFinish } from './finish.js';
 import { behind, markBattle } from './frame.js';
@@ -144,12 +145,13 @@ function battleLight(renderer, scene, camera) {
   // (finish.js does the tone mapping and writes sRGB itself: three.js hands its numbers on as they are)
   renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.shadowMap.enabled = false; renderer.setClearColor(0x000000, 0);
   AIR.on.value = 1;
-  const sky = createSky(), shadow = createShadow(renderer, scene), finish = createFinish(renderer, scene, camera, shadow, showPools), ground = { low: -14, high: 40, tall: 210 }; // (ground: between which heights what is in view lies, and how high what throws shadows into it stands)
+  const again = createAgain(renderer), put = again ? again.draw : (...a) => renderer.renderObject(...a);
+  const sky = createSky(), shadow = createShadow(renderer, scene, put), finish = createFinish(renderer, scene, camera, shadow, showPools, put), ground = { low: -14, high: 40, tall: 210 }; // (ground: between which heights what is in view lies, and how high what throws shadows into it stands)
   let first = true, left = 1, bare = 0; // (bare: the lowest level has no thin mist in the air to soften the colours and the shadows; the grade does it there)
   finish.prepare(LEVELS);
   return {
     st: {
-      sky, finish, shadow, LOOK, ON, SUN, ground, solid: o => new LitMaterial(o), behind, LAMP, // (solid, behind, LAMP: for effects that bring materials of their own, fireball.js)
+      sky, finish, shadow, again, LOOK, ON, SUN, ground, solid: o => new LitMaterial(o), behind, LAMP, // (solid, behind, LAMP: for effects that bring materials of their own, fireball.js)
       // the battle's clock, how much of it this frame brings, which side looks on, the match's own weather; far: how far the camera is
       // from what it looks at
       time(t, dt, turn, seed, far) {
@@ -181,7 +183,8 @@ function battleLight(renderer, scene, camera) {
     render(l, n) {
       camera.updateMatrixWorld(); finish.look(); const now = first || l.every <= 1 || n % l.every === 1; first = false;
       if (now) { const e = camera.matrixWorld.elements, t = Math.tan(camera.fov * Math.PI / 360); shadow.fit(camera.position, X3.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect), Y3.set(e[4], e[5], e[6]).multiplyScalar(t), Z3.set(-e[8], -e[9], -e[10]), SUN.dir.value, ground.low, ground.high, ground.tall, 5200); }
-      sortPools(camera, SUN.dir.value, ground.low); finish.render(l, now);
+      sortPools(camera, SUN.dir.value, ground.low);
+      scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; try { finish.render(l, now); } finally { scene.matrixWorldAutoUpdate = true; } // (where everything stands: once for all the passes)
       for (const t = performance.now(); left && performance.now() - t < 6;) left = finish.ahead();
     }
   };

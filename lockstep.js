@@ -217,7 +217,7 @@ function snapshot(s) {
 }
 function restore(nodes) {
   const TA = { Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array };
-  const objs = nodes.map(n => n.a ? [] : n.ta ? new TA[n.ta](unb64(n.b)) : n.s ? new Set() : n.m ? new Map() : S.blankRecord(n.o.kind)); // (units and buildings of one shape each, as the battle makes them: sim.js records)
+  const objs = nodes.map(n => n.a ? [] : n.ta ? new TA[n.ta](unb64(n.b)) : n.s ? new Set() : n.m ? new Map() : S.blankRecord(n.o.kind || ('retarget' in n.o ? 'weapon' : ''))); // (units, buildings and what their weapons remember of one shape each, as the battle makes them: sim.js records)
   const dec = v => v && typeof v === 'object' ? ('$r' in v ? objs[v.$r] : '$s' in v ? NAMED[v.$s] : '$n' in v ? Number(v.$n) : v) : v;
   nodes.forEach((n, i) => {
     const o = objs[i];
