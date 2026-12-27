@@ -183,7 +183,7 @@ export function createPhys(o = {}) {
       const mc = m * (2 * h) / (2 * h + 4 / 3 * r), ms = m - mc, Iy = mc * r * r / 2 + ms * 0.4 * r * r, Ix = mc * (r * r / 4 + h * h / 3) + ms * (0.4 * r * r + h * h + 0.75 * h * r), Iu = Math.max(Iy, Ix * (d.fat != null ? d.fat : 0.35));
       K[k + 1] = 1 / Ix; K[k + 2] = 0; K[k + 3] = 0; K[k + 4] = 1 / Iu; K[k + 5] = 0; K[k + 6] = 1 / Ix; K[k + 7] = h + r; K[k + 8] = r; K[k + 9] = h;
     } else {
-      const hu = b.hull = d.hull || hullOf(d.pts); if (!hu) { ST[id] = FREE; B[id] = null; freeB.push(id); b.id = 0; return null; }
+      const hu = b.hull = d.hull || (d.pts ? hullOf(d.pts) : null); if (!hu) { ST[id] = FREE; B[id] = null; freeB.push(id); b.id = 0; return null; }
       if (!(m > 0)) m = hu.vol * (mt.den || 1);
       const I = hu.I, t = (I[0] + I[3] + I[5]) / 3 * 0.12; inv6(_i6, I[0] + t, I[1], I[2], I[3] + t, I[4], I[5] + t); // (a plank spins about its length a little slower than it would)
       for (let i = 0; i < 6; i++) K[k + 1 + i] = _i6[i] / m; K[k + 7] = hu.rad; K[k + 8] = 0; K[k + 9] = 0;

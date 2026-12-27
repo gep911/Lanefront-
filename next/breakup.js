@@ -102,6 +102,7 @@ export function createBreakup(ctx) {
   let boxed = 0;
   function near(x, z, r) {
     ctx.standing(x, z, r + 34, (id, pool, bx, bz, yaw, bs, top) => {
+      if (!(top > 1)) return; // (a building site that has only just begun has no height yet: a box without a body)
       const e = fixed.get(id); if ((e && e.pool === pool && top - e.top < 4) || (!pool.boxes && pool.kit && pool.kit.job && boxed++)) return; if (e) gone(id); // (its boxes come with its pieces; before that, one kind a picture is worked out here)
       const c = Math.cos(yaw), s = Math.sin(yaw), y0 = ctx.base(bx, bz); fixed.set(id, { pool, top, l: boxesOf(pool).map(b => { const h = Math.min(b.h * bs, top) / 2, hx = b.hx * bs * 0.97, hz = b.hz * bs * 0.97, x = bx + (b.x * c + b.z * s) * bs, z = bz + (b.z * c - b.x * s) * bs; return P.fixed({ half: [hx, h, hz], p: [x, y0 + h, z], yaw, cat: WALLS, data: { x, z, c, s, hx, hz, top: y0 + h * 2 } }); }).filter(Boolean) });
     });
