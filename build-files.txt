@@ -55,6 +55,7 @@ next/front.js
 next/fx.js
 next/gait.js
 next/gear.js
+next/giants.js
 next/grime.js
 next/gunlay.js
 next/hearth.js

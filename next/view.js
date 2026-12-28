@@ -671,7 +671,7 @@ export async function createView(host, overlay, S, opt = {}) {
       if (stepped) impact.foresee(r, u); // (a blow, a spell or a heavy beam that is coming: he winds up for it)
       const plain = unitScale(d), more = larger(d); // (its true size, and how much larger than life it is drawn)
       r.vs = foe && r.fr && r.fr.k > 0.3 && fd < 34 + (u.r || 5) ? foe.id : -1;
-      if (!u.fly && !d.sea) crowd.add(r, (d.r || 5) * more * (ROOM[d.cls] || 0.8) * (1 + 0.42 * apart) * (1 + (r.fr ? r.fr.k : 0) * (0.24 * off + 0.3 * apart)), moved);
+      if (!u.fly && !d.sea) crowd.add(r, Math.max((d.r || 5) * (1 + 0.42 * apart), (r.skin && r.skin.room) || 0) * more * (ROOM[d.cls] || 0.8) * (1 + (r.fr ? r.fr.k : 0) * (0.24 * off + 0.3 * apart)), moved);
       knockStep(r, udt);
       let y; const J = r.born ? life.born(r, u, r.alt || airOf(u)) : null; if (J) { ux += J.x; uy += J.y; } // on its way out of the building that made it, or cheering (lively.js)
       const q0 = u.fly ? r.sky : null; if (q0) q0.flag = aloft.cut ? q0.lead : q0.flag + (q0.lead - q0.flag) * Math.min(1, dt * 1.3);

@@ -18,6 +18,7 @@ import { bytes, fetchPack, pictureOf, slices } from './unpack.js';
 import { fireLight } from './rig.js';
 import { plantGaits } from './gait.js';
 import { bowRoom, strungBows } from './bowhand.js';
+import { broaden, GIANTS } from './giants.js';
 import { MAN, PARTS, jointsIn, kindOf, leanOf, packBones, stiffSoles } from './parts.js';
 import { posed } from './pose.js';
 import { warmFeet } from './steps.js';
@@ -53,6 +54,7 @@ export async function loadSkins(url, age = 1, race = null) {
     // the walks made again: feet that stay where they are put, longer steps (it may add rows)
     const feet = race ? null : await plantGaits(P, new Uint16Array(bytes(P.anim).buffer), P.seats ? new Int16Array(bytes(P.seats).buffer) : null, slices());
     if (feet) { feet.u16 = bowRoom(P, feet.u16); strungBows(P, feet.u16); } // the archers' strings in their right hands
+    const own = race ? base.own : await broaden(P, feet, age, slices()); // the giants' own rows, for shoulders and hips as broad as they are
     const nB = race ? base.nb : P.nb || P.bones.length, W = nB * 3; // the widest rig's bones, 3 texels each
     // rows: one column, or (page) wrapped into columns of `page` rows side by side: row r at (r % page), column r / page
     const page = (race ? base : P).page || 0, cols = page ? Math.ceil(P.rows / page) : 1;
@@ -67,19 +69,20 @@ export async function loadSkins(url, age = 1, race = null) {
     await toCard(atlas, img.width * img.height * 4 * 4 / 3 / 1e6);
     const breath = slices();
     const rig = race ? base : P;
-    Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W, age, team: race && RACE_PACKS[race].team, fire: race && RACE_PACKS[race].fire, glass: raceGlass(race, age), scrap: race === 'orc' && age > 2, crystal: race === 'elf' && age > 2, forge: race === 'dwf' && age === 5 }), clips: rig.clips, fps: rig.fps, skels: rig.skels, page, rows: rig.rows, anim, animTex, nb: nB, // (anim, nb: mouths.js follows a muzzle through the clips)
+    Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W, age, team: race && RACE_PACKS[race].team, fire: race && RACE_PACKS[race].fire, glass: raceGlass(race, age), scrap: race === 'orc' && age > 2, crystal: race === 'elf' && age > 2, forge: race === 'dwf' && age === 5 }), clips: rig.clips, fps: rig.fps, skels: rig.skels, page, rows: rig.rows, anim, animTex, nb: nB, own, // (anim, nb: mouths.js follows a muzzle through the clips)
       seats: race ? base.seats : feet.seats, riderSeat: P.riderSeat || (race && base.riderSeat) || [0, 0.6, 0] });
     for (const [k, d] of Object.entries(P.models)) {
+      const mine = own && own[k] ? Object.create(pk, { clips: { value: own[k] } }) : pk; // (a giant's pack: this one, with his own clips under the same names)
       const geoOf = (b64, tris) => {
-        const g = decode(bytes(b64), d.posQ || P.posQ, kindOf(d.style), pk);
+        const g = decode(bytes(b64), d.posQ || P.posQ, kindOf(d.style), mine);
         // where each vertex is when he stands at rest, and the model's hunch (d.build[2], see buildOf in the bake), by which the material bends the body
         // (WebGPU has no vertex format of one byte alone in three.js 0.187, and one attribute it cannot lay out stops the whole frame: GEP 2026-12-21)
-        g.setAttribute('rest', atRest(g, d, pk, Math.round(Math.min(1, ((d.build && d.build[2]) || 0) / 0.5) * 255) / 255, d.beast || k.startsWith('mnt_')));
+        g.setAttribute('rest', atRest(g, d, mine, Math.round(Math.min(1, ((d.build && d.build[2]) || 0) / 0.5) * 255) / 255, d.beast || k.startsWith('mnt_')));
         { const mi = g.attributes.misc.array, no = RACE_NO[k.slice(0, 3)] || 0; for (let i = 2; i < mi.length; i += 4) mi[i] = (mi[i] > 127 ? 128 : 0) + no; } // (misc.z: 128 where the page holds his side's cloth, and which people he is of; gear.js: + 4 x what a piece of his gear is made of)
         g.userData.attrs = ['position', 'normal', 'uv', 'bi', 'bw', 'misc', 'rest']; g.userData.tris = tris; g.userData.top = d.h * 7.2 * ((d.build && d.build[0]) || 1); return g;
       };
-      const mdl = { key: k, pool: id + ':' + k, pk, geo: geoOf(d.b64, d.tris), style: d.style, dwarf: d.dwarf, h: d.h, riderSeat: d.riderSeat || null, vents: d.vents || null, race: k.slice(0, 3), mountKey: d.mount || null, beast: !!d.beast, fly: !!d.fly, scale: d.scale || 1, build: d.build || null,
-        kind: kindOf(d.style), lean: leanOf(d.build) }; // (kind: its skeleton's parts, parts.js)
+      const mdl = { key: k, pool: id + ':' + k, pk: mine, geo: geoOf(d.b64, d.tris), style: d.style, dwarf: d.dwarf, h: d.h, riderSeat: d.riderSeat || null, vents: d.vents || null, race: k.slice(0, 3), mountKey: d.mount || null, beast: !!d.beast, fly: !!d.fly, scale: d.scale || 1, build: d.build || null,
+        kind: kindOf(d.style), lean: leanOf(d.build), room: (mine !== pk && GIANTS[age][k].room) || 0 }; // (kind: its skeleton's parts, parts.js; room: how far to either side a giant's arms reach, where that is past the circle the rules give him, for crowd.js)
       // far: the same soldier with about a quarter of the triangles, drawn when small on screen or on low graphics
       mdl.far = d.far ? { ...mdl, key: k + '~far', pool: id + ':' + k + '~far', geo: geoOf(d.far.b64, d.far.tris) } : mdl;
       pk.models.set(k, mdl); await breath();
