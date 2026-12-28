@@ -777,6 +777,29 @@ function actOf(o) {
   if ((d.shield || d.ward) && o.shMax && o.sh < o.shMax - 0.5) return { f: Math.max(0, o.sh) / o.shMax, c: ACT_COL.veil }; // recharging
   return null;
 }
+// Why a building's finished unit waits (GEP 2026-12-28: "there is enough manpower and army slots, those 2 buildings are not spawning
+// units"): its own few are all alive, or the army is at its cap. '' when it does not wait. Counted a few times a second, not every frame.
+const HOLD = { g: null, t: -1e9, by: new Map() };
+function holdOf(o) {
+  const d = o.def; if (!d.unit || d.fishing || o.cons != null || !(o.prog >= 1)) return '';
+  const now = performance.now(); if (HOLD.g !== g || now - HOLD.t > 250) { HOLD.g = g; HOLD.t = now; HOLD.by.clear(); }
+  let t = HOLD.by.get(o.id);
+  if (t == null) {
+    const n = d.keep ? S.keptOf(g, o) : 0, seat = o.by || 0;
+    t = d.keep && n >= S.keepMax(g, o) ? `${n}/${S.keepMax(g, o)} alive` : S.armyOf(g, o.pl, seat) >= S.unitCap(g, o.pl, seat) ? 'Army full' : '';
+    HOLD.by.set(o.id, t);
+  }
+  return t;
+}
+// the same in the building's panel; one that keeps only a few alive always tells how many there are
+function holdNote(b) {
+  const d = b.def; if (!d.unit || d.fishing) return '';
+  const why = holdOf(b), U = S.UNITS[d.unit].name.toLowerCase();
+  if (why === 'Army full') return `<div class="brk hold"><b>Army full.</b> Its next ${esc(U)} is ready and comes out once your army is below ${S.unitCap(g, b.pl, b.by || 0)} units.</div>`;
+  if (!d.keep) return '';
+  const n = S.keptOf(g, b), max = S.keepMax(g, b);
+  return `<div class="brk hold"><b>${n}/${max} alive.</b> ${n >= max ? `That is all this building keeps in the field. The next ${esc(U)} comes when one is lost.` : `It trains until ${max} ${max > 1 ? 'are' : 'is'} in the field.`}</div>`;
+}
 function actBars(k) {
   const bs = cv.width / CW; ctx.font = `800 ${Math.round(8 * k + 5)}px ${F_UI}`; ctx.textAlign = 'center';
   for (const o of g.buildings) {
@@ -788,6 +811,8 @@ function actBars(k) {
     if (a) { // under the health bar's place (the bar shows when hurt)
       const f = Math.max(0, Math.min(1, a.f)); lifeBar(p.x, p.y + 6.3, W2, f, [a.c, '#0d1521'], bs, 2.4);
       if (!a.hold && f > 0.02) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(p.x - W2 / 2 + W2 * f - 1, p.y + 6.3, 1, 2.4); } // a bright tip: it moves
+      const why = a.hold ? holdOf(o) : ''; // full and grey: why it waits, under the bar
+      if (why) { const y = p.y + 11 + 8 * k + 5; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(why, p.x, y); ctx.lineJoin = 'miter'; ctx.fillStyle = '#d5dbe2'; ctx.fillText(why, p.x, y); }
     }
     if (o.up) { // a level or an Age refit under way, above the level's stars: everyone who can see the building sees the work, as with construction
       const u = o.up, f = Math.max(0, Math.min(1, u.p)), y = p.y - 7 - starH(o, k), age = u.k === 'age', W3 = 40 * k;
@@ -1800,7 +1825,7 @@ function bDesc(d, o) { // o: one that stands, its own reach (levels and doctrine
   if (d.info && (d.cat === 'strike' || d.abm || d.ram || d.shield || d.line)) return d.info; // line works: their own text (sim.js LINE_WORKS)
   const U = d.unit && S.UNITS[d.unit];
   if (d.fishing) return `+${d.income} Material/s, as much as ${an(landTwin(d).name)}. ${o && o.boat === 0 ? `Its ${U.name.toLowerCase()} was sunk: no Material until the next one puts out.` : boatRule(U)} At most ${S.MAX_INCOME} Material buildings, on land and sea together.`;
-  if (U && d.special) return `One ${U.name.toLowerCase()} every ${U.cycle}s${d.keep ? `, at most ${d.keep} in the field` : ''}. ${unitLine(U)}. ${U.blurb}`;
+  if (U && d.special) return `One ${U.name.toLowerCase()} every ${U.cycle}s${d.keep ? `, at most ${o ? S.keepMax(g, o) : d.keep} in the field` : ''}. ${unitLine(U)}. ${U.blurb}`;
   if (U && U.carrier) return `One ${U.name.toLowerCase()} afloat, a lost one replaced in ${U.cycle}s. Air wing, your choice: ${Object.keys(U.carrier).map(k => `${U.carrier[k][1]} ${S.UNITS[U.carrier[k][0]].name.toLowerCase()}s`).join(', or ')}. ${U.blurb}`;
   if (U) return `${U.name} every ${U.cycle}s. ${unitLine(U)}. ${U.blurb}`;
   if (d.weapons) { // a fort's other weapons count too: "range 230 to 340", and the one it keeps for aircraft
@@ -1871,6 +1896,7 @@ function renderMenu() {
       h += sellRow(b, 'Cancel construction', `+${S.sellValue(g, b)}`, 'Full refund.');
     } else {
       h += bldHead(b, `${starSpan(b.level)}<b>Level ${b.level}</b><small>of ${S.MAX_LEVEL}${S.levelCap(b) < S.MAX_LEVEL ? `, Age ${b.age} allows ${S.levelCap(b)}` : ''}</small>${ageTag}`, esc(b.war || d.faith && P.faith ? bDesc(d, b).replace(/^Choose one .*?\. (?=[A-Z])/, '') : bDesc(d, b))); // (once chosen, what there was to choose needs no words)
+      h += holdNote(b); // its unit waits: why
       const refit = refitRow(b, mm); h += refit;
       h += ramNote(b) + coverNote(b); // missile defense, the Aegis veil, counter-artillery: what its ring takes in
       h += docNote(b); // strikes, veils and missile defense: what the defense school's doctrines add
@@ -4449,7 +4475,7 @@ window.LF = { game: () => g, setGame: v => { g = v; }, view3d: V3, newMatch, run
   bar: { slotsOf, barTabs, barFit, BAR }, // fixed build bar slots (bar-slots.js)
   openTitle: () => { $('screen').hidden = false; $('resumeB').hidden = !started; }, closeTitle: () => { $('screen').hidden = true; } };
 LF.needs = () => { const r = cv.getBoundingClientRect(), f = r.width / CW; return NEED.at.map(m => ({ id: m.id, x: r.left + m.x * f, y: r.top + m.y * f, r: m.r * f })); }; // the "!" drawn last, with where they stand (needs.js)
-LF.bars = { actOf, barH, starsOf, starR, starH }; // the checks of the bars and stars over buildings (activity-bars.js, stars.js)
+LF.bars = { actOf, holdOf, barH, starsOf, starR, starH }; // the checks of the bars and stars over buildings (activity-bars.js, stars.js)
 LF.faults = FAULTS; // what the frame loop caught (soak.js)
 LF.topBar = { draw: hud, now: () => ({ rows: TOP.rows, h: [...TOP.h], top: topBottom() }) }; // the top bar's check (top-bar.js)
 LF.minimap = mmProbe; // the minimap's check

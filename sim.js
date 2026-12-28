@@ -3426,6 +3426,7 @@ function specOf(d, L) {
   if (a.ward) o.ward = { amt: a.ward.amt * k, dur: a.ward.dur, cd: a.ward.cd, r: a.ward.r * (1 + 0.02 * l) };
   return o;
 }
+function keepMax(s, b) { return b.def.keep + (b.def.special ? warHero(s, b.pl).keep || 0 : 0); } // how many at most (a war doctrine adds one)
 function keptOf(s, b) { let n = 0; for (const u of s.units) if (u.alive && u.from === b.id && u.key === b.def.unit) n++; return n; }
 // Fire rate with a drummer's beat on top of doctrines and perks.
 function rofOf(u, s) { return (u.rof || 1) * (u.bf ? 1 + u.bf.rof : 1) * (u.homeRof || 1) * (s && u.auraT > s.t && u.aura.rof ? 1 + u.aura.rof : 1) * (u.stand && u.hp < u.maxHp * u.stand ? 1.3 : 1) * (u.wF || 1) * (s && u.supT > s.t ? 1 - u.supK : 1); } // wF: a war doctrine; supK: pinned under an enemy's; homeRof: Elves fighting for their home; s: the battle (a commander's aura counts; without it, only the rest)
@@ -6116,7 +6117,7 @@ function step(s, dt) {
         if (b.prog >= 1) {
           const by = b.by || 0, si = seatIx(b.pl, by); // its units are the builder's: only their own cap holds it back
           if ((living || (living = livingBySeat(s)))[si] >= unitCap(s, b.pl, by)) { b.prog = 1; continue; }
-          if (d.keep && keptOf(s, b) >= d.keep + (d.special ? warHero(s, b.pl).keep || 0 : 0)) { b.prog = 1; continue; } // (and support ships and carriers: a few afloat per sea building) // healers and banner bearers: a few alive per building, a loss is replaced
+          if (d.keep && keptOf(s, b) >= keepMax(s, b)) { b.prog = 1; continue; } // (and support ships and carriers: a few afloat per sea building) // healers and banner bearers: a few alive per building, a loss is replaced
           // upgraded spawners send bigger squads: the fractional part carries over to the next cycle
           b.prog -= 1; b.extra += d.cat === 'intel' ? d.count || 1 : squadOf(b);
           const n = Math.floor(b.extra + 1e-9); b.extra -= n;
@@ -7693,7 +7694,7 @@ const api = { blankRecord, MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PER
   // loadouts: per spawner, as is or one of two paid kits
   KITS, kitOf, kitsOf, setKit, setShells,
   // specialists: healers, banner bearers and battle mages
-  specOf, specLines, keptOf, rofOf, LIVING };
+  specOf, specLines, keptOf, keepMax, rofOf, LIVING };
 // maps: the battlefield's size is per match (useMap), so these are read live, not copied at load
 for (const [k, f] of Object.entries({ W: () => W, H: () => H, TOP: () => TOP, BOT: () => BOT, MID: () => MID, BASE_DY: () => BASE_DY, HAS_SEA: () => HAS_SEA,
   LAND_X: () => LAND_X, HQ_X: () => HQ_X, BASE_W: () => BASE_W, GRID_X0: () => GRID_X0, BUILD_X: () => BUILD_X, FRONT_X: () => FRONT_X, HOME_FROM: () => FRONT_X })) Object.defineProperty(api, k, { get: f, enumerable: true });
