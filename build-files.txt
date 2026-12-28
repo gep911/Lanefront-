@@ -2,6 +2,8 @@ index.html
 terrain.js
 races.js
 sim.js
+agent-plans.js
+agents.js
 guide.js
 lockstep.js
 fx.js
@@ -81,6 +83,7 @@ next/pose.js
 next/race-packs.js
 next/ragdoll.js
 next/rain.js
+next/ramp.js
 next/relics.js
 next/ridges.js
 next/rig.js

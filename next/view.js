@@ -731,7 +731,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (pl.sm && pl.sm.d.smoke && fxDt > 0) funnels(r, u, d, pl, wx, y, wz, us, fxDt);
       }
       if (cam.dist < 430) inLens(wx, y + 5, wz, d.r || 5);
-      if ((d.commander || u.cls === 'arm' || u.cls === 'cav') && !u.fly && !d.sea && !J) standards.put(r, d, wx, y, wz, us, c);
+      if ((d.commander || u.cls === 'arm' || u.cls === 'cav') && !u.fly && !d.sea && !J) standards.put(r, d, wx, y, wz, us, c, udt);
       if (u.home && !u.fly && (u.shotT > g.t || u.hurtT > g.t - 2)) rings.put(r.hm || (r.hm = { o: u, gh: null }), wx, wz, discR(d) * plain * (1.24 + 0.06 * Math.sin(clock * 5 + u.id)), HOME_GLOW, 1, 0.5, 0); // fighting for its home: a warm ring, pulsing
       if (u.rootT > g.t && !u.fly) pools.still.get('fx:roots', rootsGeometry).put(wx, y, wz, clock * 0.2 + u.id, Math.max(0.8, (d.r || 5) / 5) * plain, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1e5); // held by Elf roots
       front.warm(wx, wz, u.fly ? 0 : hurt || r.act > 0.05 || (!moved && u.aim && u.aim.alive) ? 1 : 0.04, fxDt, u.side, d.r, u.aim && u.aim.alive ? u.aim : null); // (where the fight is: the clouds open over it)

@@ -391,11 +391,13 @@ export function rigMaterial(o = {}) {
   // (view.js ownTurns; a wreck's turret tumbles by less than half a turn either way besides): worn paint, bare steel, mud, dust and soot of its own (grime.js)
   if (o.unit && o.map) {
     const num = iE.z.div(Math.PI * 2).add(0.5).floor(), flies = mod(floor(num.sub(step(1279.5, num).mul(1280)).div(32)), 5).greaterThan(3.5); // (it flies or swims: view.js ownTurns)
-    const who = varying(vec4(positionGeometry, num.add(select(flies, lensFade(iA.xyz), float(1)).mul(0.9).add(0.05))), 'vHull'), P = who.xyz, code0 = who.w.floor().toVar(), champ = step(1279.5, code0).toVar(), w = code0.sub(champ.mul(1280)).toVar(), n = mod(w, 32), land = mod(floor(w.div(32)), 5), v = i => vec3(...MUD[i]); // (champ: a giant, a hero's machine: view.js ownTurns)
-    m.opacityNode = thinned(m.opacityNode, who.w.fract().sub(0.05).div(0.9));
+    // (WebGPU takes 16 values from the corners to the pixels, front_facing among them, and draws nothing at all with a material that has more. The elves' machines of Ages 4 and 5 had 17, and only their
+    // shadows were seen, 2026-12-28: the place on the model came over twice, on its own and packed with the number. It comes over once now, and the number shares its way with the leaves')
+    const who = varying(vec2(num.add(select(flies, lensFade(iA.xyz), float(1)).mul(0.9).add(0.05)), select(abs(mod(rg.w, 16).sub(8)).lessThan(0.5), float(o.leafMip ? 0.75 : 0.5), float(0))), 'vHull'), P = positionGeometry, code0 = who.x.floor().toVar(), champ = step(1279.5, code0).toVar(), w = code0.sub(champ.mul(1280)).toVar(), n = mod(w, 32), land = mod(floor(w.div(32)), 5), v = i => vec3(...MUD[i]); // (champ: a giant, a hero's machine: view.js ownTurns)
+    m.opacityNode = thinned(m.opacityNode, who.x.fract().sub(0.05).div(0.9)); m.leaf = who.y;
     // From where a battle is watched the fine dirt was noise the size of a pixel, on living and dead alike. It melts away as a pixel covers more of the hull (calm: 0 near .. 1), and broad things stay: mud at the
     // feet, soot, worn edges, calm paint between them
-    const far1 = length(dFdx(P)).toVar(), calm = smoothstep(0.06, 0.2, far1).toVar(); // (place and number travel in one: WebGPU takes 16 values from the corners to the pixels, front_facing among them, and a machine is at that limit)
+    const far1 = length(dFdx(P)).toVar(), calm = smoothstep(0.06, 0.2, far1).toVar(); // (how much of the hull a pixel covers)
     const speck = mx_noise_float(P.mul(1.35).add(n.mul(3.7))).mul(calm.oneMinus()).toVar(), px = dFdx(positionView), py = dFdy(positionView), N = normalViewGeometry;
     // (its edges, where the surface bends away on both sides, are rubbed bare first: how much it bends a px, broken up by the noise)
     // (a sliver of a triangle, over which the surface turns within one pixel, is no edge: such slivers drew rows of white dashes over a giant's plates)

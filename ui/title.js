@@ -11,6 +11,8 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)');
 // ---------- the cards ----------
 const SAY = {
   race: { human: 'Does everything well', orc: 'Fight hand to hand and recover', elf: 'Fast and magical', dwarf: 'Build, trade and shell', random: 'Let fate decide' },
+  agent: { foot: 'Holds the line with soldiers, breaks it with spears', mob: 'Tanks and riders, always on the move', guns: 'A park of guns that shells your base', wings: 'Bombers and helicopters over your army', supply: 'More units, sooner and better fed',
+    depth: 'Walls and guns first, then the counterattack', lead: 'Two heroes and an army around them', arms: 'Every kind of unit, each covering the others' },
   mapsel: { coast: 'A sea along the lane', lane: 'Hills, woods and rock', island: '2 v 2 with an ally' }
 };
 const TRAITS = 4; // how many of a race's traits the chosen card names
@@ -25,20 +27,38 @@ function card(id, v, text, title, n, of) {
   const words = `<b>${esc(text)}</b>${say ? `<small>${esc(say)}</small>` : ''}${traits}`;
   return `<button type="button" role="radio" class="mm-c ${v === 'random' ? 'any' : v}" data-v="${v}" aria-checked="false" tabindex="-1"${title ? ` title="${esc(title)}"` : ''}>${id === 'diff' ? words + pips : `<span class="pic"></span><span class="cap">${words}</span><i class="seal"></i>`}</button>`;
 }
+// Impossible (GEP 2026-12-28): one more card right of Expert, "Impossible - <doctrine>". A click takes the agent it names and opens the
+// list of all nine; each is a value of #diff like the others. The Naval one needs a map with a sea.
+const AGENTS = S.agents ? S.agents.DIFFS : [], mapNow = () => isle ? 'island' : $('mapsel').value, dry = v => S.agents.needsSea(v) && !S.MAPS[mapNow()].sea;
+for (const v of AGENTS) $('diff').add(new Option(S.agents.nameOf(v), v));
+let agent = AGENTS[0]; // the one the card names
+try { const v = localStorage.getItem('lf.agent'); if (AGENTS.includes(v)) agent = v; } catch (e) { /* storage blocked */ }
+const agentsUI = () => `<button type="button" class="mm-c mm-imp" id="mmImp" aria-haspopup="true" aria-expanded="false" title="Harder than Expert: the agents of the doctrine tournament, each a master of one war doctrine"><b></b><span class="mm-pips">${'<i class="f"></i>'.repeat(5)}</span></button>
+  <div class="mm-agents" id="mmAgents" hidden><p>Choose who you fight${S.agents.EDGE ? `. They earn ${Math.round(S.agents.EDGE * 100)}% more Material than you` : ''}</p>${AGENTS.map(v => { const d = S.DOCTRINES[S.agents.doctrineOf(v)]; return `<button type="button" role="radio" data-v="${v}" aria-checked="false" tabindex="-1" style="--c:${d.col}"><i></i><b>${esc(S.agents.styleOf(v))}</b><small>${esc(S.agents.needsSea(v) ? 'Rules the sea. Only on maps with one' : SAY.agent[S.agents.doctrineOf(v)])}</small></button>`; }).join('')}</div>`;
+function roster(on) { if (!AGENTS.length) return; $('mmAgents').hidden = !on; $('mmImp').setAttribute('aria-expanded', on); }
 for (const id of LISTS) {
-  const box = one(`[data-list="${id}"]`), os = names(id);
+  const box = one(`[data-list="${id}"]`), os = id === 'diff' ? names(id).filter(o => !AGENTS.includes(o[0])) : names(id);
   if (id === 'mapsel') os.push(['island', 'Islands', $('isleB').title]);
-  box.innerHTML = os.map(([v, text, title], i) => card(id, v, text, title, i, os.length)).join('');
+  box.innerHTML = os.map(([v, text, title], i) => card(id, v, text, title, i, AGENTS.length ? os.length + 1 : os.length)).join('') + (id === 'diff' && AGENTS.length ? agentsUI() : '');
 }
 const value = id => id === 'mapsel' && isle ? 'island' : $(id).value;
 function choose(id, v) {
   if (id === 'mapsel') { isle = pick = v === 'island'; }
+  if (id === 'diff' && AGENTS.includes(v) && dry(v)) return;
   const el = $(id);
   if (v !== 'island' && el.value !== v) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
   sync();
 }
 // the cards, the sentence over the start button and the button itself, from the lists
 function sync() {
+  if (AGENTS.length) {
+    const v = $('diff').value, lead = S.agents.DIFFS.find(x => S.agents.doctrineOf(x) === 'lead');
+    if (AGENTS.includes(v)) { if (dry(v)) { $('diff').value = lead; $('diff').dispatchEvent(new Event('change', { bubbles: true })); return; } agent = v; try { localStorage.setItem('lf.agent', v); } catch (e) { /* storage blocked */ } }
+    else if (dry(agent)) agent = lead;
+    const c = $('mmImp'), t = S.agents.nameOf(agent); if (c.firstChild.textContent !== t) c.firstChild.textContent = t;
+    c.setAttribute('aria-checked', AGENTS.includes(v));
+    for (const b of all('[data-v]', $('mmAgents'))) b.disabled = dry(b.dataset.v);
+  }
   for (const id of LISTS) for (const b of all('[data-v]', one(`[data-list="${id}"]`))) {
     const on = b.dataset.v === value(id);
     if ((b.getAttribute('aria-checked') === 'true') !== on) b.setAttribute('aria-checked', on);
@@ -58,7 +78,7 @@ for (const id of LISTS) $(id).addEventListener('change', sync);
 const step = () => scr.dataset.step;
 function settings(on) { $('mmSet').hidden = !on; one('[data-mm="set"]').setAttribute('aria-expanded', on); }
 function go(to, from) {
-  scr.dataset.step = to; settings(false); scr.classList.remove('first');
+  scr.dataset.step = to; settings(false); roster(false); scr.classList.remove('first');
   if (to === 'setup') { sync(); (isle ? $('isleB') : $('startB')).focus({ preventScroll: true }); }
   else if (from) $('playB').focus({ preventScroll: true });
   art();
@@ -86,7 +106,9 @@ $('sandB').addEventListener('click', () => { book(); const s = $('scen'); if (s)
 scr.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (b && b.dataset.mm) return ACTS[b.dataset.mm]();
-  if (b && b.dataset.v) return choose(b.parentElement.dataset.list, b.dataset.v);
+  if (b && b.id === 'mmImp') { const on = $('mmAgents').hidden; choose('diff', agent); return roster(on); }
+  if (!e.target.closest('.mm-agents') || (b && b.dataset.v)) roster(false);
+  if (b && b.dataset.v) return choose(b.closest('[data-list]').dataset.list, b.dataset.v);
   if (!$('mmSet').hidden && !e.target.closest('.mm-set')) settings(false);
 });
 // a double click on a card is "this one, go"
@@ -99,7 +121,7 @@ addEventListener('keydown', e => {
   if (scr.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   const at = document.activeElement, inside = at && at !== document.body && scr.contains(at);
   if (e.key === 'Escape') {
-    if (!$('mmSet').hidden) settings(false); else if (step() === 'setup') go('title', true); else if (!$('resumeB').hidden) return;
+    if (AGENTS.length && !$('mmAgents').hidden) { roster(false); $('mmImp').focus({ preventScroll: true }); } else if (!$('mmSet').hidden) settings(false); else if (step() === 'setup') go('title', true); else if (!$('resumeB').hidden) return;
     e.stopPropagation(); e.preventDefault(); return;
   }
   if (e.key === 'Enter' && !inside && at === document.body) {
@@ -108,10 +130,10 @@ addEventListener('keydown', e => {
   const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!way) return;
   if (inside && at.matches('input,select')) return;
   const box = inside && at.closest('[role=radiogroup]');
-  const set = box ? all('[data-v]', box) : step() === 'title' ? all('.mm-nav button').filter(b => !b.hidden) : null;
+  const set = box ? all('[data-v]', box).filter(b => !b.disabled) : step() === 'title' ? all('.mm-nav button').filter(b => !b.hidden) : null;
   if (!set) return;
-  const i = set.indexOf(at), to = set[i < 0 ? (way > 0 ? 0 : set.length - 1) : (i + way + set.length) % set.length];
-  e.preventDefault(); if (box) choose(box.dataset.list, to.dataset.v); to.focus({ preventScroll: true });
+  const i = at.id === 'mmImp' ? set.findIndex(b => b.dataset.v === agent) : set.indexOf(at), to = set[i < 0 ? (way > 0 ? 0 : set.length - 1) : (i + way + set.length) % set.length];
+  e.preventDefault(); if (box) { choose(box.dataset.list, to.dataset.v); if (box.dataset.list === 'diff') roster(AGENTS.includes(to.dataset.v)); } to.focus({ preventScroll: true });
 }, true);
 
 // every opening starts at the title; over a running match it is the same menu with Resume on top and the battle behind it

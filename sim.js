@@ -195,9 +195,9 @@ const UNITS = {
   airship: { name: 'War airship', age: 2, cls: 'air', fly: true, hover: true, sortie: 2, hp: 380, armor: 2, speed: 45, r: 16, cost: 260, cycle: 18, look: 'airship',
     weapons: [{ name: 'Fire bombs', type: 'blast', dmg: 110, pen: 14, range: 40, cd: 13.5, splash: 30, proj: 'bomb', burn: true }],
     blurb: 'A hydrogen dirigible that passes over packed ranks, guns and buildings, leaves two big fire bombs behind it and turns for home to rearm. Nothing on the ground reaches it but balloon guns; gun skiffs hunt it.' },
-  skiff: { name: 'Gun skiff', age: 2, cls: 'air', fly: true, hover: true, patrol: true, hp: 200, armor: 2, speed: 55, r: 11, cost: 180, cycle: 14, look: 'skiff',
+  skiff: { name: 'Gun skiff', age: 2, cls: 'air', fly: true, hover: true, patrol: true, hp: 200, armor: 2, speed: 110, r: 11, cost: 180, cycle: 14, look: 'skiff',
     weapons: [{ name: 'Swivel guns', type: 'aa', dmg: 14, pen: 10, range: 110, cd: 1, proj: 'bullet', air: true, airOnly: true }],
-    blurb: 'A small, fast powered airship with swivel guns. Patrols the lane, short of the enemy base, and hunts balloons and war airships. Cannot fire at the ground.' },
+    blurb: 'A small, fast powered airship with swivel guns. Hunts balloons and war airships over its own half of the map: its fuel takes it no further than the middle. Cannot fire at the ground.' },
   // ---- anti-air escort (GEP 2026-12-18: "a ground anti-air unit that will try to avoid the front line, but will stay close enough
   // to protect it from air attacks"). One in every Age from here on: it keeps behind its own line (escortSpot), never fights on
   // the ground, and its guns fire on the move.
@@ -217,7 +217,7 @@ const UNITS = {
     weapons: [{ name: '75 mm gun', type: 'pen', dmg: 150, pen: 85, range: 170, cd: 3.5, proj: 'shell' },
               { name: 'Coaxial MG', type: 'pierce', dmg: 5, pen: 8, range: 120, cd: 0.25, proj: 'bullet' }], blurb: '60 mm of steel. No pre-gunpowder weapon can penetrate it.' },
   fighter: { name: 'Fighter', age: 3, cls: 'air', fly: true, patrol: true, hp: 260, armor: 6, speed: 270, r: 9, cost: 260, cycle: 14, look: 'fighter',
-    weapons: [{ name: 'Wing guns', type: 'aa', dmg: 10, pen: 12, range: 130, cd: 0.15, proj: 'bullet', air: true, airOnly: true }], blurb: 'Hunts aircraft. Holds the sky over the lane, short of the enemy base.' },
+    weapons: [{ name: 'Wing guns', type: 'aa', dmg: 10, pen: 12, range: 130, cd: 0.15, proj: 'bullet', air: true, airOnly: true }], blurb: 'Hunts aircraft. Holds the sky over the lane, short of the enemy base, until its fuel runs low, then flies home to refuel.' },
   bomber: { name: 'Dive bomber', age: 3, cls: 'air', fly: true, sortie: 3, hp: 300, armor: 6, speed: 150, r: 10, cost: 320, cycle: 16, look: 'bomber',
     weapons: [{ name: '250 kg bomb', type: 'blast', dmg: 155, pen: 70, range: 60, cd: 4.2, splash: 30, proj: 'bomb' }], blurb: 'Dives in, leaves three heavy bombs in line behind it as it passes over the armor, then flies home to rearm. Easy prey for fighters and flak.' },
   stratbomber: { name: 'Strategic bomber', age: 3, cls: 'air', fly: true, raid: true, ammo: 3, hp: 380, armor: 3, speed: 70, r: 13, cost: 400, cycle: 140, look: 'heavybomber',
@@ -240,7 +240,7 @@ const UNITS = {
     weapons: [{ name: '120 mm gun', type: 'pen', dmg: 650, pen: 700, range: 260, cd: 4, proj: 'shell' },
               { name: 'Coaxial MG', type: 'pierce', dmg: 10, pen: 12, range: 170, cd: 0.2, proj: 'bullet' }], blurb: 'Composite armor. Immune to everything from earlier Ages.' },
   jet: { name: 'Jet fighter', age: 4, cls: 'air', fly: true, patrol: true, hp: 700, armor: 15, speed: 420, r: 11, cost: 900, cycle: 20, look: 'jet',
-    weapons: [{ name: 'Air-to-air missile', type: 'aa', dmg: 450, pen: 200, range: 350, cd: 5, proj: 'rocket', air: true, airOnly: true }], blurb: 'Clears the sky at long range.' },
+    weapons: [{ name: 'Air-to-air missile', type: 'aa', dmg: 450, pen: 200, range: 350, cd: 5, proj: 'rocket', air: true, airOnly: true }], blurb: 'Clears the sky at long range, then flies home to refuel.' },
   strikejet: { name: 'Strike jet', age: 4, cls: 'air', fly: true, sortie: 4, hp: 800, armor: 10, speed: 240, r: 11, cost: 1100, cycle: 22, look: 'strikejet',
     weapons: [{ name: 'Guided cluster bombs', type: 'blast', dmg: 260, pen: 650, range: 70, cd: 3, splash: 48, proj: 'bomb', vsInf: 0.3 }], blurb: 'Ground-attack jet. It drops four cluster bombs in line as it passes over an armor column, then rearms at its airfield. Prey for SAMs and jets.' },
   heli: { name: 'Attack helicopter', age: 4, cls: 'air', fly: true, hp: 1100, armor: 25, speed: 60, r: 12, cost: 1100, cycle: 22, look: 'heli',
@@ -263,7 +263,7 @@ const UNITS = {
     weapons: [{ name: 'Reliquary cannon', type: 'energy', dmg: 1600, pen: 1400, range: 300, cd: 4, proj: 'beam' },
               { name: 'Censer flamer', type: 'energy', dmg: 60, pen: 100, range: 120, cd: 0.3, proj: 'beam', burn: true }], blurb: 'A rolling bone-and-iron shrine.' },
   cherub: { name: 'Cherub interceptor', age: 5, cls: 'air', fly: true, patrol: true, hp: 1600, armor: 60, speed: 450, r: 11, cost: 1800, cycle: 20, look: 'jet',
-    weapons: [{ name: 'Halo lances', type: 'aa', dmg: 900, pen: 400, range: 380, cd: 3, proj: 'beam', air: true, airOnly: true }], blurb: 'Winged interceptor that guards the sky.' },
+    weapons: [{ name: 'Halo lances', type: 'aa', dmg: 900, pen: 400, range: 380, cd: 3, proj: 'beam', air: true, airOnly: true }], blurb: 'Winged interceptor that guards the sky, with the longest time in the air of any fighter.' },
   requiem: { name: 'Requiem bomber', age: 5, cls: 'air', fly: true, sortie: 5, hp: 2800, armor: 70, speed: 300, r: 15, cost: 2600, cycle: 26, look: 'requiem',
     weapons: [{ name: 'Dirge bombs', type: 'blast', dmg: 680, pen: 1400, range: 70, cd: 2.4, splash: 60, proj: 'bomb', vsInf: 0.3, level: true }], blurb: 'Cathedral-winged bomber that leaves five Dirge bombs in line behind it, cracks Ossuary plate and flies home to rearm. Falls to Cherubs and warding spires.' },
   // GEP round 12: a slow walking sarcophagus that shoots at range and smashes whatever reaches it (brawl: the gun holds while the claw has a target)
@@ -1053,6 +1053,12 @@ if (RC) {
 // by 10%"). Last of all, so the races' units (made from the ones above) get it once too.
 const PACE_K = 0.9;
 for (const u of new Set(Object.values(UNITS))) u.speed *= PACE_K;
+// Fighters fly on fuel (GEP 2026-12-28: "after flying for 20 seconds they have to return to base, 20 seconds on age 2, increasing up to
+// 50 seconds on age 5"): the seconds each one of every race has in the air before it turns for home, by its own Age. It fires at what
+// comes before its guns on the way, refuels at its airfield (or on its carrier's deck) for REARM seconds and goes out again (dry).
+// The gun skiff went twice as fast from that day on (his choice: with 20 s of fuel it got nowhere near the middle).
+const FUEL = [0, 0, 20, 30, 40, 50];
+for (const u of new Set(Object.values(UNITS))) if (u.fly && u.patrol) u.fuel = FUEL[u.age];
 // The six sea lines (see NAVAL_UNITS): each stands on the shore, and an Age-up refits it to the next one like any
 // building. Shared by every race. fishing: a Material building, the equal of the land one of its Age (GEP 2026-12-25: "Make sure
 // the sea material gathering building is equal that of the land"): price, draw and income are copied from it below, so the two
@@ -1719,7 +1725,7 @@ function UnitRecord() {
   this.xt = U; this.xe = U; this.goal = U; this.wM = U; this.acc = U; this.fishX = U; this.fishY = U; this.fleeT = U; this.friedT = U; this.k = U;
   this.revived = U; this.rootT = U; this.sh = U; this.shMax = U; this.shT = U; this.stunImm = U; this.stunT = U; this.sub = U; this.det = U;
   this.dome = U; this.domeT = U; this.gone = U; this.noShot = U; this.patK = U; this.pinned = U; this.repT = U; this.screenT = U; this.staked = U;
-  this.stock = U; this.undying = U; this.waitT = U; this.wardCd = U; this.wA = U; this.wing = U; this.risen = U; this.sabK = U; this.sabT = U;
+  this.stock = U; this.fuel = U; this.undying = U; this.waitT = U; this.wardCd = U; this.wA = U; this.wing = U; this.risen = U; this.sabK = U; this.sabT = U;
   this.warHitT = U;
   this.detour = U; this.lookT = U; this.heldT = U; this.turnK = U; this.standT = U; this.aside = U; this.gapT = U; this.hurry = U; // (terrain.js: its way round the others)
   this.carrier = U; this.cx = U; this.cy = U; this.wingK = U; this.readyT = U; this.launchT = U; this.retire = U; this.undone = U;
@@ -2452,12 +2458,13 @@ function faithTick(s, dt) {
 // sees, so the faith puts Material aside (P.faithBank, out of the AI's sight) until the next step is paid for.
 const AI_FAITH_AT = { easy: 0, normal: 120, hard: 90 };
 function aiFaith(s, side, diff) {
+  if (AG()) AG().sync(s, side, diff);
   const P = s.players[side], b = faithBld(s, side, false), bank = P.faithBank || 0;
   const giveBack = () => { if (bank) { P.mat += bank; P.faithBank = 0; } };
   if (!hqOf(s, side)) return;
   let cost = 0, act = null;
   if (!b) {
-    if (diff === 'easy' ? P.age < 2 : s.t < (AI_FAITH_AT[diff] || 120)) return giveBack();
+    if (diff === 'easy' ? P.age < 2 : s.t < numOr(planOf(s, side).faithAt, AI_FAITH_AT[diff] || 120)) return giveBack();
     const key = Object.keys(FAITH_B).find(k => FAITH_B[k].age === P.age), m = P.mat;
     P.mat = 1e12; const err = canBuild(s, side, key); P.mat = m; // anything but the price in the way (no free tile)?
     if (err) return giveBack();
@@ -2469,11 +2476,13 @@ function aiFaith(s, side, diff) {
       if (off.kind === 'pick') act = () => {
         let best = null, bv = -1;
         for (const k of off.list) { const v = aiFaithScore(s, side, FAITHS[k].rite) * (0.7 + 0.6 * s.rand()); if (v > bv) { bv = v; best = k; } }
+        if (off.list.includes(planOf(s, side).faith)) best = planOf(s, side).faith;
         devote(s, side, b, best);
       };
       else act = () => {
         let best = 0, bv = -1;
         off.list.forEach((x, i) => { const v = aiFaithScore(s, side, x) * (0.85 + 0.3 * s.rand()); if (v > bv) { bv = v; best = i; } });
+        { const T = planOf(s, side).tenets; if (T && T[off.age] != null && off.list[T[off.age]]) best = T[off.age]; }
         devote(s, side, b, off.age + ':' + best);
       };
     }
@@ -2947,22 +2956,24 @@ function warAI(s) {
   }
 }
 function aiWar(s, side, diff) {
+  if (AG()) AG().sync(s, side, diff);
   const P = s.players[side], b = warBld(s, side, false), bank = P.warBank || 0;
   const giveBack = () => { if (bank) { P.mat += bank; P.warBank = 0; } };
   if (!hqOf(s, side)) return;
-  if (P.faithBank > 0) return giveBack(); // its temple first
+  { const d = planOf(s, side).doctrine; if (d === 'none' || (d && (DOCTRINES[d].from || 1) > P.age)) return giveBack(); }
+  if (P.faithBank > 0 && !planOf(s, side).warFirst) return giveBack(); // its temple first
   // a command doctrine calls its next hero as soon as the last one has fallen, not once an Age
   if (P.war && P.war.key === 'lead' && s.ai.cmd && s.ai.cmd[side] === P.age && s.units.every(u => !u.alive || u.pl !== side || !u.def.commander) && !HERO_KINDS.some(k => heroTraining(s, side, k)) && s.t - (P.warCmdT || 0) > 45) { s.ai.cmd[side] = 0; P.warCmdT = s.t; }
   let cost = 0, act = null;
   if (!b) {
-    if (diff === 'easy' ? P.age < 3 : s.t < (AI_WAR_AT[diff] || 260)) return giveBack();
+    if (diff === 'easy' ? P.age < 3 : s.t < numOr(planOf(s, side).warAt, AI_WAR_AT[diff] || 260)) return giveBack();
     const key = Object.keys(WAR_B).find(k => WAR_B[k].age === P.age), m = P.mat;
     P.mat = 1e12; const err = canBuild(s, side, key); P.mat = m; // anything but the price in the way?
     if (err) return giveBack();
     cost = WAR_B[key].cost + WAR_COST.pick[P.age]; act = () => build(s, side, key);
   } else {
     const off = b.cons == null && warOffer(s, side, b);
-    if (off) { cost = off.cost; act = () => adoptWar(s, side, b, off.kind === 'pick' ? aiWarPick(s, side, off.list) : off.age + ':' + aiWarPath(s, side, b)); }
+    if (off) { cost = off.cost; act = () => adoptWar(s, side, b, off.kind === 'pick' ? (planOf(s, side).doctrine || aiWarPick(s, side, off.list)) : off.age + ':' + (planOf(s, side).path && planOf(s, side).path[off.age] != null ? planOf(s, side).path[off.age] : aiWarPath(s, side, b))); }
   }
   if (!act) { if (b && b.cons == null) giveBack(); return; }
   if (P.mat + bank < cost) { P.warBank = bank + P.mat; P.mat = 0; return; }
@@ -3113,12 +3124,12 @@ function perkSum(P, key) { return (P.perks || []).reduce((a, k) => a + (PERKS[k]
 // Gun fighters end up circling their target, bombers dive on it, release, pull up and come round again.
 function flyPlane(s, u, t, dt) {
   const bomber = u.weapons[0] && u.weapons[0].proj === 'bomb';
-  const home = homebound(u), past = home && !u.recall && s.t < u.passT; // past: its last bomb is still falling
+  const home = homebound(u) || dry(u), past = home && !u.recall && s.t < u.passT; // past: its last bomb is still falling
   if (bomber && !past) runSpeed(u, dt, home);
   const sp = u.spd * (u.vk || 1) * (u.wS || 1); // wS: a war doctrine
   let tx, ty;
   if (past) { tx = u.x + dcos(u.head) * 60; ty = u.y + dsin(u.head) * 60; } // straight on, clear of the blasts, before it turns for home
-  else if (home && (u.def.sortie || u.recall)) { // out of bombs, or sent home by an EMP: fly back to the airfield, circle it while rearming, then go out again
+  else if (home && (u.def.sortie || u.recall || dry(u))) { // out of bombs or fuel, or sent home by an EMP: fly back to the airfield, circle it while rearming, then go out again
     const hx = homeXOf(u), hy = homeYOf(s, u);
     if (u.rearmAt == null && hyp(hx - u.x, hy - u.y) < 70) { u.rearmAt = s.t + REARM * (u.wA || 1); ev(s, { k: 'rearm', id: u.id, x: u.x, y: u.y }); }
     if (u.rearmAt != null && s.t >= u.rearmAt) rearmed(s, u);
@@ -3170,13 +3181,14 @@ function rearmed(s, u) {
   if (u.ws[0]) u.ws[0].cd = Math.min(u.ws[0].cd, 0);
   const full = u.def.sortie || u.def.ammo;
   if (full) u.ammo = full;
+  if (u.def.fuel) u.fuel = u.def.fuel;
   if (u.def.raid) { const b = s.buildings.find(o => o.alive && o.id === u.wing); if (b) armBomber(s, u, b); }
 }
 // A helicopter (or gunship) sent home by an EMP flies straight back to its pad, hovers there while it rearms, then goes out again.
 // It drops when the pulse hits and climbs back to its height on the way. So does an airship that has dropped its bombs (GEP
-// 2026-12-23): it ties up at its shed, a few of them side by side.
+// 2026-12-23): it ties up at its shed, a few of them side by side. And so does a gun skiff out of fuel.
 function heliHome(s, u, dt) {
-  const ship = u.def.sortie ? 1 : 0, hx = homeXOf(u) + ship * (u.id % 3 - 1) * 24, hy = homeYOf(s, u) + ship * ((u.id >> 2) % 3 - 1) * 30;
+  const ship = u.def.sortie ? 1 : 0, row = ship || u.def.fuel ? 1 : 0, hx = homeXOf(u) + row * (u.id % 3 - 1) * 24, hy = homeYOf(s, u) + row * ((u.id >> 2) % 3 - 1) * 30;
   if (ship && !u.recall && s.t < u.passT) { u.moving = true; u.x += u.runX * u.spd * u.vk * dt; u.y += u.runY * u.spd * u.vk * dt; return; } // (its last bomb is still falling: straight on, clear of the blast)
   const dx = hx - u.x, dy = hy - u.y, d = hyp(dx, dy);
   if (u.rearmAt == null && d < 12) { u.rearmAt = s.t + REARM * (u.wA || 1); ev(s, { k: 'rearm', id: u.id, x: u.x, y: u.y }); }
@@ -3693,6 +3705,7 @@ const STUN_IMM = 6, EMP_FRY = 1.5;
 const EMP_AIR = 0.25;
 // An aircraft already on its way home (sent home, or out of bombs) is left alone: an empty strategic bomber leaving the field
 // must not be handed a fresh load.
+const dry = u => u.fuel != null && u.fuel <= 0; // a fighter out of fuel: on its way home, or refuelling there
 const homebound = e => e.recall || (e.ammo != null && e.ammo <= 0);
 function recallAir(s, e) {
   e.recall = true; e.rearmAt = null; e.friedT = s.t + EMP_FRY; e.lock = null; e.run = null; e.ext = 0;
@@ -4341,7 +4354,7 @@ function spawnUnit(s, pl, key, x, y, lvl, kit) { // pl: the owner (the side, on 
   const u = Object.assign(unitRecord(), { id: s.nextId++, kind: 'unit', side, pl, key, def: d, x: x != null ? x : (side === 0 ? BASE_W : W - BASE_W),
     y: y != null ? y : MID - 135 + s.rand() * 270, r: d.r, age: d.age, cls: d.cls, armor: d.armor, tough: toughOf(m.armor), rangeMult: m.range, lvl: lv, spd: d.speed * m.speed, rof: m.rof, // no y given (sandbox, tests): the middle 270 of the lane, the old 7-row band, so duels stay as close
     fly: !!d.fly, arty: isArty(d), hp, maxHp: hp, alive: true, incoming: 0, weapons: d.weapons, ws: d.weapons.map(() => weaponState(s.rand() * 0.5)),
-    charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 });
+    charged: false, ammo: d.ammo != null ? d.ammo : d.sortie, fuel: d.fuel, cost: d.cost, homeX: x, homeY: y, face: side === 0 ? 1 : -1, moving: true, plane: !!d.fly && d.look !== 'heli' && !d.hover, alt: d.fly ? ALT * 1.15 : 0 });
   // island map: every unit marches on one of the two enemy bases, in turn, so each player's army splits in half (goalHQ)
   if (P && s.players.length > 2) { const foes = teamOf(s, 1 - side), n = P.sent = (P.sent || 0) + 1; u.goal = foes[n % foes.length].id; }
   if (d.commander && s.mode === 'match' && P) fitCommander(s, u);
@@ -4670,7 +4683,7 @@ function ev(s, e) { if (s.events.length < 600) s.events.push(e); }
 function alert(s, side, own, foe, pl, ally) { ev(s, pl == null ? { k: 'alert', side, text: side ? foe : own, own, foe } : { k: 'alert', side, pl, text: side ? foe : own, own, foe, ally }); } // pl: one player's news (on the island map an ally reads `ally`)
 function text(s, x, y, str, color, life, size) { const t = { x, y, str, color, life: life || 1, max: life || 1, size: size || 11 }; s.texts.push(t); return t; }
 function fire(s, u, wi, t) {
-  const w = u.weapons[wi], att = attOf(s, u);
+  const w = u.weapons[wi], att = attOf(s, u); if (s.lab) att.who = AG().kindOf(u);
   u.shotT = s.t + 2; // muzzle flashes give a hidden shooter away
   if (u.ammo != null) u.ammo--;
   if (u.lock && w.proj === 'bomb') u.lock = null; // bombs away: the next pass picks a fresh target
@@ -4714,6 +4727,10 @@ function fire(s, u, wi, t) {
   ev(s, { k: 'fire', id: u.id, wi, x: u.x, y: u.y, a: a0, tx: vg ? end.x : t.x, ty: vg ? end.y : t.y, proj: w.proj, type: w.type, big: w.dmg >= 100 }); // wi: which weapon, so the view fires the right barrel
 }
 function applyHit(s, side, att, w, t, src) {
+  if (!s.lab) return land(s, side, att, w, t, src);
+  const o = s.lab.by; s.lab.by = AG().blame(att, w); land(s, side, att, w, t, src); s.lab.by = o;
+}
+function land(s, side, att, w, t, src) {
   if (!t.alive) return;
   const r = damage(att, w, t);
   const pl = att && att.pl != null ? att.pl : side; // the attacking player
@@ -4764,8 +4781,14 @@ const REGEN_CAP = 0.04;
 function windOf(u) { const w = u.def.secondWind; return w ? w.rate : 0; }
 function siegeMult(s) { return s.mode === 'match' && s.t > OVERTIME && !s.test ? 1 + 0.4 * (s.t - OVERTIME) / 60 : 1; }
 // side: the attacking side; pl: the attacking player (its siege perks and kill count), the side's own on the lane
+// (s.lab, only in a match with an Impossible opponent: who destroyed what, by kind; its plan reads the last minute of it)
 function hurt(s, t, dmg, side, raw, pl) {
   if (!t.alive) return;
+  if (!s.lab) return harm(s, t, dmg, side, raw, pl);
+  const hp = t.hp; harm(s, t, dmg, side, raw, pl);
+  AG().lost(s, t, Math.max(0, Math.min(hp, hp - t.hp)), pl == null ? side : pl);
+}
+function harm(s, t, dmg, side, raw, pl) {
   if (pl == null) pl = side;
   if (t.kind === 'building' && !raw) dmg *= siegeMult(s) * (s.mode === 'match' && pl != null && s.players[pl] ? 1 + perkSum(s.players[pl], 'siege') + s.players[pl].mods.siege : 1);
   if (t.wT && !raw) dmg *= t.wT; // the target's war doctrine: dug in, among comrades, near its own works...
@@ -4815,6 +4838,10 @@ function baseFalls(s, hq) {
   alert(s, hq.side, 'Your base has fallen: your army fights on', 'An enemy base has fallen', pl, 'Your ally\'s base has fallen');
 }
 function explode(s, side, att, w, x, y, airToo) {
+  if (!s.lab) return burst(s, side, att, w, x, y, airToo);
+  const o = s.lab.by; s.lab.by = AG().blame(att, w); burst(s, side, att, w, x, y, airToo); s.lab.by = o;
+}
+function burst(s, side, att, w, x, y, airToo) {
   let share = 1; const pl = att && att.pl != null ? att.pl : side; // the attacking player
   if (w.strike || w.proj === 'bomb') { const left = shieldAbsorb(s, 1 - side, x, y, w.dmg); if (left <= 0) return; if (left < w.dmg) { share = left / w.dmg; w = Object.assign({}, w, { dmg: left }); } }
   if (att && att.blast) w = Object.assign({}, w, { splash: w.splash * (1 + att.blast) }); // a war doctrine's wider blasts
@@ -6223,7 +6250,9 @@ function step(s, dt) {
     if (u.kind !== 'unit') continue;
     if (u.sea) { shipStep(s, u, engaged, chase, foes, dt); continue; } // ships and submarines (the sea, above)
     if (u.crewOf && crewMove(s, u, dt)) continue; // a trench, motte or fighting position's own crew stays in its place
+    if (u.fuel > 0) u.fuel -= dt;
     if (u.plane) { flyPlane(s, u, u.ws[0] && u.ws[0].target, dt); continue; }
+    if (dry(u)) { heliHome(s, u, dt); continue; } // (a gun skiff)
     if (u.def.abil) abilities(s, u, dt);
     // healers and banner bearers follow their line instead of marching on the enemy; at their spot they wait. Anti-air escorts
     // keep to their post behind the line (escortSpot) and fire on the move: only reaching the post stops them.
@@ -6529,7 +6558,7 @@ function aiPickSpawner(s, side, X, only) {
     let sc = (F.ground.length ? counterScore(U, F.ground) : 0) + (F.air.length ? counterScore(U, F.air) : 0) + X.wS * counterScore(U, F.str);
     if (U.fly && !aaW(U)) sc /= 1 + 2 * F.aaV / (F.groundV + F.airV + F.aaV + 1); // the enemy's fighters and flak wait for it
     sc *= Math.sqrt(U.cost / U.cycle * 60 / (d.cost + 30 * (d.draw || 0))) * (1 + (s.rand() * 2 - 1) * L.noise) / (1 + 0.35 * (me.spawn[k] || 0));
-    sc *= warBias(P, U, me); // the kinds its war doctrine is about
+    sc *= planMix(s, side, P, U, me, k, only); // the plan's army, or the kinds its war doctrine is about
     if (me.fill > 0.5) sc *= me.fill > 0.75 ? U.cost / me.avg : Math.sqrt(U.cost / me.avg); // near the unit limit a slot is worth more than a fast spawn
     if (me.fill > 0.85 && U.cost < me.avg * 1.5) continue; // at the limit only better units than it has are worth a new spawner
     if (sc > bs) { bs = sc; best = k; }
@@ -6559,7 +6588,7 @@ function aiPerkVal(s, side, X, k) {
   const P = X.P, me = X.me, tot = Object.values(me.cls).reduce((a, v) => a + v, 0) || 1, sh = c => (me.cls[c] || 0) / tot;
   const defSh = me.def + me.aa > 0 ? Math.min(1, (me.def + me.aa) / (me.army + me.def + me.aa + 1)) : 0;
   const eco = P.age <= 3 ? 87 : P.age === 4 ? 60 : 30; // points per +100% income
-  const cmd = () => { const c = commanderOf(s, side), o = offerOf(s, side).cmd; return c ? c.def.commander : UNITS[o[(side + P.age) % 2]].commander; };
+  const cmd = () => { const c = commanderOf(s, side), o = offerOf(s, side).cmd; return c ? c.def.commander : UNITS[o[planHero(s, side, P)]].commander; };
   switch (k) {
     case 'edge': case 'drill': case 'volley': return 12;
     case 'medics': return 11;
@@ -6595,6 +6624,7 @@ function aiBuyPerk(s, side, X, free) {
   const { P, L } = X;
   const left = Math.min(perkSlots(s, side), (L.perks || PERKS_PER_AGE) * P.age - perksTotal(P)); // a slot it could not use waits too
   if (left <= 0 || humanOn(s, side)) return 0;
+  { const r = planPerk(s, side, P, free); if (r !== undefined) return r; }
   const vs = [];
   for (const k of PERK_KEYS) {
     const e = canBuyPerk(s, side, k);
@@ -6668,14 +6698,15 @@ function aiTrade(s, side, X, want) {
 // (else the one it calls this Age), once that hero is called and while Material is spare (never before an Age-up it saves for).
 // Worth per Material: the hero's own health, damage and fire rate and the aura's damage, protection and fire rate first.
 const AI_HERO_UPS = { easy: 0, normal: 1, hard: 2, expert: 3 };
-const AI_HERO_VAL = { a_dmg: 10, a_dr: 9, a_rof: 9, a_radius: 7, a_regen: 6, a_pen: 6, a_spd: 3, a_guard: 6, a_rally: 7, a_calm: 4, a_dread: 8, a_last: 5, a_exalt: 10,
+const HERO_VAL = { a_dmg: 10, a_dr: 9, a_rof: 9, a_radius: 7, a_regen: 6, a_pen: 6, a_spd: 3, a_guard: 6, a_rally: 7, a_calm: 4, a_dread: 8, a_last: 5, a_exalt: 10,
   c_hp: 10, c_dmg: 10, c_rof: 9, c_pen: 8, c_armor: 8, c_range: 5, c_speed: 3, c_siege: 6, c_thorns: 4, c_leech: 7, c_bulwark: 5, c_stand: 7, c_unstop: 5, c_wide: 5, c_undying: 9, c_terror: 6, c_legend: 12 };
 function aiHeroUp(s, side, X, save) { // save: an Age-up is coming, so only an upgrade under 6% of its price
-  const { P, diff } = X, n = AI_HERO_UPS[diff] || 0, A = s.ai.hup || (s.ai.hup = s.players.map(() => 0));
+  const { P, diff } = X, n = numOr(atAge(X.P, planOf(s, side).heroUps), AI_HERO_UPS[diff] || 0), A = s.ai.hup || (s.ai.hup = s.players.map(() => 0));
   if (!n || humanOn(s, side) || s.ai.cmd[side] !== P.age || A[side] >= P.age * 10 + n) return false;
-  const h = heroOf(s, side), tr = P.train && HERO_KINDS.find(k => P.train[k]), kind = h ? h.def.commander : tr || UNITS[offerOf(s, side).cmd[(side + P.age) % 2]].commander;
+  const h = heroOf(s, side), tr = P.train && HERO_KINDS.find(k => P.train[k]), kind = h ? h.def.commander : tr || UNITS[offerOf(s, side).cmd[planHero(s, side, P)]].commander;
   const mine = k => HERO_UPS[k].hero === kind, open = k => mine(k) && (!canHeroUp(s, side, k) || canHeroUp(s, side, k) === 'Not enough Material');
   const dear = k => P.mat < heroUpPrice(s, side, k) + 150 * AGE_K[P.age], big = k => save && heroUpPrice(s, side, k) > 0.06 * ageUpCost(s, side);
+  const hv = planOf(s, side).heroVal, AI_HERO_VAL = hv ? Object.assign({}, HERO_VAL, hv) : HERO_VAL;
   const val = k => (AI_HERO_VAL[k] || 4) / heroUpPrice(s, side, k);
   let best = null, bv = 0;
   // first this Age's talent for the hero (the one it values most): it waits for the Material, unless it is saving for an Age
@@ -6778,7 +6809,7 @@ function aiAct(s, side, X) {
   if (me.old && aiRefit(s, side, X, null) === 1) return true;
   // HQ commander: one per Age, once the Age's economy and army are going
   if (t > 120 && s.ai.cmd[side] !== P.age && me.inc >= incT && me.prod >= needProd * 0.8) {
-    const k = offerOf(s, side).cmd[(side + P.age) % 2];
+    const k = offerOf(s, side).cmd[planHero(s, side, P)];
     if (commanderOf(s, side)) s.ai.cmd[side] = P.age;
     else if (P.mat >= commanderCost(s, side, k)) { if (!callCommander(s, side, k)) { s.ai.cmd[side] = P.age; return true; } }
     else if (!overrun && P.age === MAX_AGE) return false; // in the last Age there is nothing else to save for
@@ -6791,8 +6822,8 @@ function aiAct(s, side, X) {
     else { const r = aiStrike(s, side, X, stk, want); if (r === 1) { s.ai.stk[side] = P.age; return true; } if (r === -1 && !overrun) return false; }
   }
   // Healers, banner bearers and battle mages (PR 17): one of each once it fields a few spawners
-  for (const [role, need] of [['heal', 3], ['aura', 4], ['mage', 5]]) {
-    if (me.spawners < need || myB.some(b => b.def.special === role)) continue;
+  for (const [role, need, most] of planSpecials(s, side)) {
+    if (me.spawners < need || myB.filter(b => b.def.special === role).length >= most) continue;
     if (want(ofAge('spawner', d => d.special === role)[0]) === 1) return true;
   }
   // Support buildings: armory, drill yard, a defense school once it has defenses, the ships' one once it has two fighting sea
@@ -6947,7 +6978,7 @@ function aiAim(s, side, X) {
   if (humanOn(s, side)) return;
   let veils = null, abms = null; const tm = X.P.side;
   for (const b of X.me.myB) {
-    if (!b.def.strike || b.cons != null) continue; // bomber wings keep their own targeting
+    if (!b.def.strike || b.cons != null || b.planAim) continue; // bomber wings keep their own targeting
     if (!veils) { veils = []; abms = []; for (const [id, o] of s.seen[tm]) if (o.def && o.def.shield) { if (!veilDown(s, tm, id)) veils.push(o); } else if (o.def && o.def.abm) abms.push(o); }
     const st = b.def.strike, t = strikeTarget(s, tm, st.splash), rings = st.kind === 'icbm' ? veils.concat(abms) : veils;
     const under = (x, y) => rings.some(v => hyp(v.x - x, v.y - y) < coverR(v.def));
@@ -6979,7 +7010,7 @@ function aiKits(s, side, X) {
   // paid fees before the last Age reached it later and lost to one that did not. So it pays only in the last Age, near the unit
   // limit (quality is then the only way up) or while it floats Material; before that only at the limit with its next Age paid for.
   const lastAge = P.age >= MAX_AGE, rich = lastAge ? P.mat > 2000 : P.mat > ageUpCost(s, side) + 1000 * AGE_K[P.age];
-  let budget = me.inc >= aiIncT(P, X.L) && (lastAge ? me.fill > 0.6 || rich : me.fill > 0.75 && rich) ? (AI_KITS[X.diff] || 0) * P.income : 0;
+  let budget = me.inc >= aiIncT(P, X.L) && (lastAge ? me.fill > 0.6 || rich : me.fill > 0.75 && rich) ? numOr(atAge(P, planOf(s, side).kits), AI_KITS[X.diff] || 0) * P.income : 0;
   const val = V => (F.ground.length ? counterScore(V, F.ground) : 0) + (F.air.length ? counterScore(V, F.air) : 0) + X.wS * counterScore(V, F.str);
   const want = {}, order = [], bar = 0.15, own = {};
   let top = 0;
@@ -7019,6 +7050,7 @@ function aiShells(s, side, X) {
   }
 }
 function aiHandBack(s, side) { // side: the player
+  if (AG()) AG().close(s, side);
   for (const b of s.buildings) if (b.pl === side && b.aiAim) { b.aim = null; b.aiAim = false; }
   for (const b of s.buildings) if (b.pl === side && b.kitAi) { b.kit = undefined; b.kitAi = false; } // and its loadouts go back to as is
   for (const b of s.buildings) if (b.pl === side && b.shellsAi) { setShells(s, side, b, 'he'); b.shells = undefined; } // (its guns to HE)
@@ -7027,7 +7059,8 @@ function aiThink(s, side, c) { // side: the player it plays (on the lane, the si
   const P = s.players[side], ai = s.ai;
   const hq = hqOf(s, side);
   if (!hq) return;
-  const diff = AI_LEVEL[(c && c.diff) || s.difficulty] ? (c && c.diff) || s.difficulty : 'normal', L = AI_LEVEL[diff], ageAt = (c && AGE_AT[c.diff]) || ai.ageAt;
+  if (AG()) AG().sync(s, side, (c && c.diff) || s.difficulty);
+  const diff = AI_LEVEL[(c && c.diff) || s.difficulty] ? (c && c.diff) || s.difficulty : 'normal', L = planOf(s, side).L || AI_LEVEL[diff], ageAt = planOf(s, side).ageAt || (c && AGE_AT[c.diff]) || ai.ageAt;
   ai.cmd = ai.cmd || s.players.map(() => 0); ai.stk = ai.stk || s.players.map(() => 0);
   const m = aiMem(s, side);
   aiWatch(s, side, m, hq);
@@ -7038,11 +7071,14 @@ function aiThink(s, side, c) { // side: the player it plays (on the lane, the si
   X.wS = 0.3 + 1.4 * m.stall + (X.F.defV > X.F.groundV ? 0.3 : 0);
   aiKits(s, side, X);
   if (diff !== 'easy') { aiAim(s, side, X); aiShells(s, side, X); }
-  for (let n = 0; n < L.acts; n++) {
+  const agent = s.books && s.books[side], kept = agent ? AG().think(s, side, X) : 0; // kept: Material it hides from Expert this turn
+  if (agent) X.me = aiMine(s, side, hq);
+  for (let n = 0; n < (X.skip ? 0 : L.acts); n++) {
     if (n) X.me = aiMine(s, side, hq);
     if (!aiAct(s, side, X)) break;
   }
   aiNavy(s, side, X);
+  if (kept) P.mat += kept;
 }
 
 // ---------- the AI at sea (GEP 2026-12-19: sea buildings and naval units) ----------
@@ -7072,6 +7108,7 @@ function aiNavy(s, side, X) {
     const k = air > (b.wing === 'fighter' ? 300 : 700) ? 'fighter' : ks.includes('heli') && b.id % 2 ? 'heli' : 'bomber';
     if (b.wing !== k) setWing(s, side, b, k, true);
   }
+  if (planOf(s, side).navy) return planNavy(s, side, X, mine, n, keyOf);
   if (mine.length >= (AI_NAVY[diff] || 4)) return;
   // what the enemy has at sea: ships in sight, submarines found, and the sea buildings it has been seen to own
   let war = 0, arty = 0, subs = 0, near = 0;
@@ -7096,6 +7133,82 @@ function aiNavy(s, side, X) {
 // Line works for the AI: a few per Age, picked by what it has seen coming. A crewed post or two, a ward pylon in Age 4; armor and
 // vehicles get a ditch; soldiers and riders get a trap.
 // An AI turn: the AI's own plan (aiThink), then now and then a line work, kept apart so both can change without touching the other.
+// ---------- the Impossible opponents (GEP 2026-12-28: "Add the agents (from a tournament)") ----------
+// Above Expert stand the nine agents of the doctrine tournament, one a war doctrine: difficulty 'imp-guns' is the Artillery agent.
+// Expert runs their base; the agent's plan (s.books[player], agents.js) steers it: planOf() is asked at every choice below and
+// elsewhere in the AI (what to train, tactics, tenets, perks, heroes, strikes, prices), and agents.js think() gives orders of its own
+// at each turn. For a computer without a plan every one of these answers as the AI did before.
+const AG = () => api.agents; // (agents.js joins the module after this file)
+const NO_PLAN = {};
+const planOf = (s, side) => (s.books && s.books[side] && s.books[side].p) || NO_PLAN;
+const atAge = (P, v) => Array.isArray(v) ? v[P.age] : v; // a number, or one per Age
+const numOr = (v, d) => v == null || !Number.isFinite(+v) ? d : +v;
+const planKind = U => aaW(U) && U.fly ? 'fighter' : aaW(U) ? 'aa' : warGroup(U);
+function planHero(s, side, P) { // which of the Age's two heroes it calls
+  const h = atAge(P, planOf(s, side).hero), o = offerOf(s, side).cmd;
+  if (h == null) return (side + P.age) % 2;
+  const i = o.findIndex(k => UNITS[k].commander === h); return i < 0 ? (side + P.age) % 2 : i;
+}
+function planLike(p, key, U) { const L = p.like; if (!L) return 1; const a = L[key], b = U && L[BUILDINGS[key].unit]; return a != null ? a : b != null ? b : 1; }
+// How much the plan wants this unit building now: its mix of the army (shares by kind), its likes, the doctrine's own lean
+function planMix(s, side, P, U, me, key, only) {
+  const p = planOf(s, side);
+  if (p === NO_PLAN) return warBias(P, U, me);
+  const lk = planLike(p, key, U), mx = atAge(P, p.mix);
+  if (only && aaW(U)) return lk;
+  if (!mx) return lk * warBias(P, U, me);
+  const g0 = planKind(U), g = mx[g0] != null ? g0 : warGroup(U), sum = Object.values(mx).reduce((a, v) => a + v, 0) || 1, want = (mx[g] || 0) / sum;
+  if (want <= 0) return 0.01 * lk;
+  let own = 0, all = 0;
+  for (const b of me.myB) { if (b.def.sea) continue; const v = prodOf(b); if (!v) continue; const V = UNITS[b.def.unit]; let h = planKind(V); if (mx[h] == null) h = warGroup(V); all += v; if (h === g) own += v; }
+  const k = (want + 0.03) / ((all ? own / all : 0) + 0.03);
+  return lk * Math.min(12, Math.max(0.04, k * Math.sqrt(k)));
+}
+// The auction's worth of an offer, scaled by the plan: worth: { 'level:foot': 1.5, eco: 0.8, 'build:armory': 2, ... }
+function planWorth(s, side, what) {
+  const p = planOf(s, side), W8 = p.worth;
+  if (!W8 && !p.like) return 1;
+  const w = what.split(' '), key = w[1].replace(':', ''), d = BUILDINGS[key]; if (!d) return 1;
+  const U = d.unit && d.cat === 'spawner' ? UNITS[d.unit] : null, g = U ? warGroup(U) : d.family ? d.family : d.income ? 'eco' : d.supply ? 'supply' : d.cat === 'wall' ? 'wall' : 'def';
+  const a = W8 ? (W8[w[0] + ':' + g] != null ? W8[w[0] + ':' + g] : W8[g] != null ? W8[g] : W8[w[0]] != null ? W8[w[0]] : 1) : 1;
+  return a * (U && w[0] === 'level' ? planLike(p, key, U) : 1);
+}
+function planDoc(s, side, fam, i) { const d = planOf(s, side).docK; return d && d[fam] && d[fam][i] != null ? d[fam][i] : 1; }
+function planPerk(s, side, P, free) { // the plan's perks in order; undefined: none left on its list
+  const L = planOf(s, side).perks; if (!L) return undefined;
+  for (const k of L) { const e = canBuyPerk(s, side, k); if (e && e !== 'Not enough Material') continue; const c = perkPrice(s, side, k); if (free) return c === 0 ? (buyPerk(s, side, k) ? 0 : 1) : 0; if (c > P.mat) return c - P.mat < P.income * 15 ? -1 : 0; return buyPerk(s, side, k) ? 0 : 1; }
+  return undefined;
+}
+function planSpecials(s, side) { // healers, banner bearers, mages: [kind, unit buildings needed first, how many]
+  const p = planOf(s, side), P = s.players[side], m = p.specialists; if (!m) return [['heal', 3, 1], ['aura', 4, 1], ['mage', 5, 1]];
+  return [['heal', 3], ['aura', 4], ['mage', 5]].map(([k, n]) => { const x = atAge(P, m[k]); return [k, m.after && m.after[k] != null ? m.after[k] : n, x == null ? 1 : x]; });
+}
+function planStrike(s, side, X, want, ofAge, incT, overrun) {
+  const { P, m, me, ageAt } = X, t = s.t, myB = me.myB, p = planOf(s, side), n = atAge(P, p.strikes);
+  if (n == null) { // as Expert has it: one an Age, unless one stands
+    const stk = ofAge('strike')[0];
+    if (stk && s.ai.stk[side] !== P.age && (s.ai.cmd[side] === P.age || m.stall > 0.5) && me.inc >= incT) {
+      if (myB.some(b => b.def.cat === 'strike') || (P.age < MAX_AGE && t > ageAt[P.age] + 300)) s.ai.stk[side] = P.age;
+      else { const r = aiStrike(s, side, X, stk, want); if (r === 1) { s.ai.stk[side] = P.age; return 1; } if (r === -1 && !overrun) return -1; }
+    }
+    return 0;
+  }
+  if (myB.filter(b => b.def.cat === 'strike').length >= n || me.inc < incT) return 0;
+  const ks = ofAge('strike'), k = p.strikeKey && ks.includes(p.strikeKey) ? p.strikeKey : ks[0];
+  if (!k) return 0;
+  const r = aiStrike(s, side, X, k, want); if (r === 1) return 1;
+  return r === -1 && !overrun ? -1 : 0;
+}
+function planNavy(s, side, X, mine, n, keyOf) { // navy: { max, k, 1: { war: 2, fish: 1 }, 2: ... } (wanted sea buildings per line, by Age)
+  const { P } = X, nv = planOf(s, side).navy, w = nv[P.age] || nv.all; if (!w || mine.length >= (nv.max || 99)) return;
+  for (const l in w) {
+    const key = BUILDINGS[l] ? l : keyOf(l), have = BUILDINGS[l] ? mine.filter(b => b.key === l).length : n(l);
+    if (!key || have >= w[l] || !offered(P, BUILDINGS[key])) continue;
+    if (l === 'fish' && incomeCount(s, side) >= incomeCap(P)) continue;
+    if (P.mat < BUILDINGS[key].cost * (nv.k || 1.1)) { if (nv.save) return; continue; }
+    if (!canBuild(s, side, key)) { build(s, side, key); return; }
+  }
+}
 function aiTurn(s, side, c) {
   aiThink(s, side, c);
   const P = s.players[side];
@@ -7128,6 +7241,7 @@ function aiLineWork(s, side, seen) {
 // (mergeBest), so a second building of a kind is only worth its new doctrines. Same rules online: plain data, s.rand() only.
 AI_LEVEL.expert = { acts: 16, eco: 11, payback: 240, noise: 0.03, aa: 1.1, def: 1.1, prodK: 1.2, match: 1.0, plan: true };
 AGE_AT.expert = [0, 140, 300, 450, 600]; AI_GAP.expert = 2; AI_FAITH_AT.expert = 90; AI_KITS.expert = 0.35;
+for (const d of DOCTRINE_KEYS) for (const T of [AI_LEVEL, AGE_AT, AI_GAP, AI_FAITH_AT, AI_KITS, AI_WAR_AT, AI_HERO_UPS, AI_NAVY]) T['imp-' + d] = T.expert; // the Impossible opponents: what their plan leaves open, they do as Expert
 const AI_PAYBACK = 900; // seconds: dearer than this for what it adds, a purchase is not worth making
 // Army power per unit of a bonus (fights go by the square law, so damage and health each count half), and the bonuses that also
 // reach the units already in the field (the rest come with new units).
@@ -7300,21 +7414,17 @@ function aiPlan(s, side, X, want) {
   if (me.old && aiRefit(s, side, X, b => b.def.income || b.def.special || b.def.cat === 'strike' || (tight && b.def.supply) || (hit && (b.def.cat === 'defense' || b.wall || b.def.line))) === 1) return true;
   // HQ commander and a strategic strike building once per Age, healers, banner bearers and mages, walls and mines: as Hard
   if (t > 120 && s.ai.cmd[side] !== P.age && me.inc >= incT) {
-    const k = offerOf(s, side).cmd[(side + P.age) % 2];
+    const k = offerOf(s, side).cmd[planHero(s, side, P)];
     if (commanderOf(s, side)) s.ai.cmd[side] = P.age;
     else if (P.mat >= commanderCost(s, side, k)) { if (!callCommander(s, side, k)) { s.ai.cmd[side] = P.age; return true; } }
     else if (!overrun && P.age === MAX_AGE && P.mat + P.income * 20 >= commanderCost(s, side, k)) return false;
   }
-  const stk = ofAge('strike')[0];
-  if (stk && s.ai.stk[side] !== P.age && (s.ai.cmd[side] === P.age || m.stall > 0.5) && me.inc >= incT) {
-    if (myB.some(b => b.def.cat === 'strike') || (P.age < MAX_AGE && t > ageAt[P.age] + 300)) s.ai.stk[side] = P.age;
-    else { const r = aiStrike(s, side, X, stk, want); if (r === 1) { s.ai.stk[side] = P.age; return true; } if (r === -1 && !overrun) return false; }
-  }
-  for (const [role, need] of [['heal', 3], ['aura', 4], ['mage', 5]]) {
-    if (me.spawners < need || myB.some(b => b.def.special === role)) continue;
+  { const r = planStrike(s, side, X, want, ofAge, incT, overrun); if (r === 1) return true; if (r === -1) return false; }
+  for (const [role, need, most] of planSpecials(s, side)) {
+    if (me.spawners < need || myB.filter(b => b.def.special === role).length >= most) continue;
     if (want(ofAge('spawner', d => d.special === role)[0]) === 1) return true;
   }
-  if (t > 60 && (t - m.nearT < 120 || F.groundV > 600) && myB.filter(b => b.wall).length < WALLS && want(ofAge('wall')[0]) === 1) return true;
+  if (t > 60 && (t - m.nearT < 120 || F.groundV > 600) && myB.filter(b => b.wall).length < (L.walls == null ? WALLS : L.walls) && want(ofAge('wall')[0]) === 1) return true;
   if (t - m.nearT < 60 && F.groundV > 0 && s.mines.filter(o => o.alive && o.pl === side).length < MAX_MINES && P.mat > 600 && want(ofAge('mine')[0]) === 1) return true;
   if (aiHeroUp(s, side, X, P.age < MAX_AGE && !P.research && t > ageAt[P.age] - 60 && P.mat < ageUpCost(s, side))) return true; // hero upgrades (only cheap ones when the next Age is near)
   // the auction
@@ -7334,7 +7444,7 @@ function aiOffers(s, side, X, want) {
   const { P, m, me } = X, myB = me.myB;
   const ofAge = (cat, f) => Object.keys(BUILDINGS).filter(k => BUILDINGS[k].cat === cat && BUILDINGS[k].age === P.age && !BUILDINGS[k].sea && raceOk(P, BUILDINGS[k]) && (!f || f(BUILDINGS[k]))); // (the sea: aiNavy)
   const mx = aiMix(s, side, X), C = [], k0 = 1 + perkSum(P, 'income') + P.mods.income;
-  const add = (gain, cost, go, what) => { if (gain > 0 && cost > 0) C.push({ r: gain / cost, cost, go, what }); };
+  const add = (gain, cost, go, what) => { gain *= planWorth(s, side, what); if (gain > 0 && cost > 0) C.push({ r: gain / cost, cost, go, what }); };
   const supCost = draw => (draw || 0) * mx.perSup;
   const short = draw => P.demand + me.drawPend + (draw || 0) > P.supply + me.supPend + 1;
   const free = roomFor(s, side, 3); // room for more buildings (only how much below three matters)
@@ -7384,7 +7494,7 @@ function aiOffers(s, side, X, want) {
       if (held) for (const i of specsOf(b)) {
         if (held.includes(i)) continue;
         const nm = aiCopyMods(fx(b)); addFx(nm, sp.specs[i].fx, 1);
-        add(aiModsGain(X, mx, aiFamDelta(list, b, nm, fx)), sc, () => !specialize(s, side, b, i), 'doctrine ' + b.key + ': ' + sp.specs[i].tag + ' ' + specName(b, i));
+        add(aiModsGain(X, mx, aiFamDelta(list, b, nm, fx)) * planDoc(s, side, fam, i), sc, () => !specialize(s, side, b, i), 'doctrine ' + b.key + ': ' + sp.specs[i].tag + ' ' + specName(b, i));
       }
     }
     const key = ofAge('support', d => d.family === fam)[0];
@@ -7707,6 +7817,7 @@ Object.assign(api, { plasmaPos, strikeTarget }); // the Vesper plasma cannon: th
 Object.assign(api, { canHit, lineBlock, eyeOf, bodyOf, arcOf, needsLine, LOS_GIVEUP, NOSHOT_T }); // line of sight
 Object.assign(api, { shellLob, LOB_DEG, projSpeed }); // how artillery shells are drawn (view only)
 Object.assign(api, { shellOf, ramRules, RAM_TRY, RAM_MAX, RAM_NEAR, RAM_BURST }); // counter-artillery
+Object.assign(api, { aiParts: { aiMine, aiPickSpawner, aiPickDef, aiSaving, prodOf, unitCap } }); // for agents.js
 Object.assign(api, { aiOffersFor }); // Expert's auction, for tools/expert-check.js
 Object.assign(api, { testClear, testWall, testMat, testAge, testOn, TEST_MAT }); // the test room's buttons
 Object.assign(api, { famHeld, MAX_MINES }); // one of each support building (GEP 2026-12-21); the mine limit, for the build bar counts
@@ -7718,3 +7829,5 @@ Object.assign(api, { RACES, RACE_KEYS, raceOf, raceOk, offered, offerOf, priceOf
 })(typeof window !== 'undefined' ? window : globalThis);
 // the Temple line's exports join the module here, below its body (see LanefrontFaith in the faith section)
 (function (root) { const S = typeof module !== 'undefined' && module.exports && module.exports.createGame ? module.exports : root.Sim, F = root.LanefrontFaith; if (S && F) { Object.assign(S, F); delete root.LanefrontFaith; } })(typeof window !== 'undefined' ? window : globalThis);
+// the Impossible opponents join the module (agents.js; in the browser its own script does this)
+if (typeof module !== 'undefined' && module.exports && module.exports.createGame) module.exports.agents = require('./agents.js')(module.exports);

@@ -24,7 +24,9 @@ const PING_EVERY = 2000, DROP_AFTER = 9000, HOST_LOST_AFTER = 12000, BUSY_LIMIT 
 // falling further and further behind (GEP 2026-12-17: a friend lagged a lot while the host ran smoothly). A guest that is behind
 // catches up within CATCH_MS of simulation a frame, so its picture keeps moving meanwhile.
 const ACK_EVERY = 100, LEAD = 36, ACK_STALE = 3000, CATCH_MS = 24;
-const TEAM = ['Blue team', 'Red team'], DIFFS = ['easy', 'normal', 'hard', 'expert'], DIFF_NAME = { easy: 'Easy', normal: 'Normal', hard: 'Hard', expert: 'Expert' };
+const TEAM = ['Blue team', 'Red team'], AG = S.agents, IMPS = AG ? AG.DIFFS : [], DIFFS = ['easy', 'normal', 'hard', 'expert', ...IMPS],
+  DIFF_NAME = Object.assign({ easy: 'Easy', normal: 'Normal', hard: 'Hard', expert: 'Expert' }, Object.fromEntries(IMPS.map(d => [d, AG.nameOf(d)]))); // Impossible: an agent of the doctrine tournament (agents.js)
+const dry = (d, map) => !!AG && AG.needsSea(d) && !(S.MAPS[map] || {}).sea; // the Naval one on a map without a sea
 // races (GEP 2026-12-18): every seat picks one; a player's base plays its first commander's race. Random is drawn by the match.
 const RACE_LIST = ['human', 'orc', 'elf', 'dwarf', 'random'], RACE_NAME = { human: 'Humanity', orc: 'Orcs', elf: 'Elves', dwarf: 'Dwarves', random: 'Random' };
 const okRace = v => RACE_LIST.includes(v) ? v : null;
@@ -225,7 +227,10 @@ const teamSize = t => N.seats.filter(x => x.team === t).length;
 // plays on the island, sim.js mapFor). Back to one a side, the host's pick holds again.
 function playMap() { try { return S.mapFor(N.map || 'lane', N.seats.map(x => ({ side: x.team }))); } catch (e) { return N.map || 'lane'; } }
 function lobbyMsg() { return { k: 'lobby', code: N.code, playing: N.playing, map: N.playing && N.cfg ? N.cfg.map : playMap(), seats: N.seats.map(x => ({ team: x.team, ai: x.ai, diff: x.diff, race: x.race || 'human', name: x.name, pid: x.pid, on: x.on, host: x.pid === N.pid })) }; }
-function pushLobby() { bcast(lobbyMsg()); render(); }
+function pushLobby() {
+  const map = playMap(); for (const x of N.seats) if (x.ai && dry(x.diff, map)) x.diff = 'imp-lead'; // (as the match itself would do)
+  bcast(lobbyMsg()); render();
+}
 async function host(local) {
   N.local = !!local; N.map = N.map || 'lane'; N.seats = [{ team: 0, ai: false, diff: 'normal', race: myRace(), name: N.name || 'Player', pid: N.pid, on: true }];
   if (local) { Object.assign(N, { on: true, host: true, code: '' }); status(''); render(); return; }
@@ -313,12 +318,13 @@ function hostEdit(f, i, v) {
   else if (f === 'map' && (v === 'lane' || v === 'island' || v === 'coast')) N.map = v; // the island map: two bases a side (2v2), where a team of two always plays (playMap); the coast: the lane with a sea
   pushLobby();
 }
+const aiName = (d, n) => IMPS.includes(d) ? (n > 1 ? `${AG.styleOf(d)} ${n}` : `${AG.styleOf(d)} AI`) : `AI ${n} (${DIFF_NAME[d]})`; // (a name holds 16 letters)
 function startMatch() {
   N.seats = N.seats.filter(x => x.ai || x.on);
   if (!teamSize(0) || !teamSize(1)) { status('Each team needs at least one player or AI.'); render(); return; }
   // AIs get names by team and number; humans keep theirs
   const list = [0, 1].flatMap(t => N.seats.filter(x => x.team === t)), nAI = [0, 0];
-  N.cfg = { seed: (Math.random() * 2147483647) | 0, map: playMap(), cmdrs: list.map(x => ({ side: x.team, name: x.ai ? `AI ${++nAI[x.team]} (${DIFF_NAME[x.diff]})` : x.name, ai: x.ai, diff: x.diff, race: x.race || 'human', pid: x.ai ? null : x.pid })) };
+  N.cfg = { seed: (Math.random() * 2147483647) | 0, map: playMap(), cmdrs: list.map(x => ({ side: x.team, name: x.ai ? aiName(x.diff, ++nAI[x.team]) : x.name, ai: x.ai, diff: x.diff, race: x.race || 'human', pid: x.ai ? null : x.pid })) };
   N.seats = list;
   bcast({ k: 'start', cfg: N.cfg, tick: 0 });
   begin(N.cfg, 0, null);
@@ -417,7 +423,7 @@ function render() {
       return `<div class="team t${t}"><div class="th"><b>${TEAM[t]}</b><span class="mono mute">${mine.length}/${MAX_TEAM}</span></div>` +
         mine.map(([x, i]) => `<div class="seat${x.on === false ? ' off' : ''}"><span class="nm">${esc(x.name)}${x.pid === N.pid ? ' <i>(you)</i>' : ''}</span>
           ${!playing && ((x.ai && h) || (!x.ai && x.pid === N.pid)) ? `<select data-race="${i}" aria-label="Race">${RACE_LIST.map(r => `<option value="${r}" ${r === (x.race || 'human') ? 'selected' : ''}>${RACE_NAME[r]}</option>`).join('')}</select>` : `<span class="tag">${RACE_NAME[x.race || 'human']}</span>`}
-          ${x.ai ? (h && !playing ? `<select data-diff="${i}" aria-label="AI difficulty">${DIFFS.map(d => `<option value="${d}" ${d === x.diff ? 'selected' : ''}>${DIFF_NAME[d]}</option>`).join('')}</select>` : `<span class="tag">AI · ${DIFF_NAME[x.diff]}</span>`)
+          ${x.ai ? (h && !playing ? `<select data-diff="${i}" aria-label="AI difficulty">${DIFFS.map(d => `<option value="${d}" ${d === x.diff ? 'selected' : ''} ${dry(d, playMap()) ? 'disabled' : ''}>${DIFF_NAME[d]}${dry(d, playMap()) ? ' (needs a sea)' : ''}</option>`).join('')}</select>` : `<span class="tag">AI · ${DIFF_NAME[x.diff]}</span>`)
             : `<span class="tag">${x.host && !N.local ? 'Host' : x.on === false ? 'Away' : 'Player'}</span>`}
           ${h && !playing && (x.ai || x.pid !== N.pid) ? `<button class="x" data-swap="${i}" title="Move to the other team">⇄</button><button class="x" data-drop="${i}" title="Remove">✕</button>` : ''}</div>`).join('') +
         (!playing && mine.length < MAX_TEAM ? `<div class="nrow">${h ? `<button data-addai="${t}">+ AI</button>` : ''}${!meHere && !h ? `<button data-team="${t}">Join ${TEAM[t]}</button>` : ''}${!meHere && h ? `<button data-myteam="${t}">Move here</button>` : ''}</div>` : '') + '</div>';

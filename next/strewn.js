@@ -46,7 +46,7 @@ function material() {
 }
 
 const dice = (id, k) => { const v = Math.sin(id * k + 2.1) * 43758.5453; return v - Math.floor(v); };
-export function createStrewn(pools, land) { // land: { ground(x, z): the height there, wet(x, z): there is water }
+export function createStrewn(pools, land) { // (pools.still.standards: the leaders' and riders' colours, standards.js) land: { ground(x, z): the height there, wet(x, z): there is water }
   const all = [];
   const add = (what, c, n, k = 1) => {
     const a = dice(c.id + n, 5.17) * 6.283, l = (2.5 + 4.5 * dice(c.id + n, 3.31)), x = c.x + Math.cos(a) * l, z = c.z + Math.sin(a) * l; if (land.wet(x, z)) return null;
@@ -61,11 +61,11 @@ export function createStrewn(pools, land) { // land: { ground(x, z): the height 
       if (!bow && r < 0.46) add(spear ? SPEAR : wild ? CLEAVER : SWORD, c, 0); if (r > (bow ? 0.8 : 0.74) || r < 0.1) add(wild ? ROUND : KITE, c, 31);
     },
     draw(dt, colours, large) { // (large(d): how much larger than life such a man is drawn now)
-      if (!all.length) return; const flags = pools.still.map && pools.still.map.get('standard'), P = pools.still.get('strewn', () => ({ geo: geometry(), mat: material() }));
+      if (!all.length) return; const P = pools.still.get('strewn', () => ({ geo: geometry(), mat: material() }));
       for (let i = all.length - 1; i >= 0; i--) {
         const q = all[i]; q.t += dt; if (q.t < 0) continue; if (q.t > STAYS + 4) { all.splice(i, 1); continue; }
         const fall = Math.min(1, q.t / 0.17), wob = q.t < 1.2 ? Math.sin((q.t - 0.17) * 46) * 0.1 * Math.exp(-q.t * 4.5) * (fall < 1 ? 0 : 1) : 0, c = colours[q.side] || colours[0], S = q.s * 0.86 * (q.d ? large(q.d) : 1), sink = Math.max(0, q.t - STAYS) * 4.5;
-        if (q.what === BANNER) { if (flags) flags.put(q.x, q.y - (5.4 + sink) * q.k * S + (1 - fall * fall) * 6, q.z, Math.atan2(-AIR.dir.value.y, AIR.dir.value.x) + (q.yaw - 3.14) * 0.12, q.k * S, q.race, q.k > 1 ? 1 : 0, 0.36 + q.a * 0.4 + wob * 0.5, c[0] * 0.26 + 0.02, c[1] * 0.26 + 0.016, c[2] * 0.26 + 0.012, 0, 0, 0, 0, 1e5); continue; }
+        if (q.what === BANNER) { pools.still.standards.stuck(q.race, q.d && q.d.age).put(q.x, q.y - (5.4 + sink) * q.k * S + (1 - fall * fall) * 6, q.z, Math.atan2(-AIR.dir.value.y, AIR.dir.value.x) + (q.yaw - 3.14) * 0.12, q.k * S, q.race, 0, 0.36 + q.a * 0.4 + wob * 0.5, c[0] * 0.26 + 0.02, c[1] * 0.26 + 0.016, c[2] * 0.26 + 0.012, 0, 0, 0, 0, 1e5); continue; }
         P.put(q.x, q.y + (1 - fall * fall) * 11 * S, q.z, q.yaw, S, q.what, q.a + wob, q.b + wob * 0.6 + (1 - fall) * 0.7, c[0] * 0.42 + 0.02, c[1] * 0.42 + 0.016, c[2] * 0.42 + 0.012, q.deep + sink, 0, 0, 0, 1e5);
       }
     },

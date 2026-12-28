@@ -265,7 +265,7 @@ function cut(text, max) {
 }
 
 // Fingerprint of this file and the simulation: players on different versions cannot play together.
-const VERSION = (() => { const src = String(lanefrontLockstep); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return S.FINGERPRINT + '.' + (h >>> 0).toString(36); })();
+const VERSION = (() => { const src = String(lanefrontLockstep); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return S.FINGERPRINT + '.' + (h >>> 0).toString(36) + (S.agents ? '.' + S.agents.FINGERPRINT : ''); })(); // (the Impossible opponents' plans are part of the simulation)
 
 const api = { exec, seatOf, ORDERS, HOST_ONLY, pauseTick, voters, canResume, ASK_S, ASK_AGAIN, PAUSE_S, snapshot, restore, hash, WIRE_MAX, wireSize, cut, VERSION };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lockstep = api;

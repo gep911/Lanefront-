@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build f468088, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build be86261, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -578,7 +578,7 @@ ul.help li::marker{color:var(--brass)}
 .seat .nm i{color:var(--dim);font-style:normal;font-size:13px}
 .seat.off{opacity:.55}
 .seat .x{padding:1px 7px;font-size:12px;letter-spacing:.02em}
-.seat select{font-size:12px;padding:3px 6px}
+.seat select{font-size:12px;padding:3px 6px;min-width:0;flex:0 1 auto}.seat .nm{min-width:26px}.seat [data-diff]{max-width:168px;text-overflow:ellipsis}
 #netchip{font:12px var(--f-mono);letter-spacing:.08em;color:var(--term);border:1px solid var(--line2);padding:3px 8px;background:rgba(0,0,0,.45);white-space:nowrap}
 .stat b.mates{font-size:15px;color:var(--text)}
 .stat b.mates i{font-style:normal;color:var(--amber)}
@@ -712,6 +712,8 @@ ul.help li::marker{color:var(--brass)}
 <script src="terrain.js"></script>
 <script src="races.js"></script>
 <script src="sim.js"></script>
+<script src="agent-plans.js"></script>
+<script src="agents.js"></script>
 <script src="guide.js"></script>
 <script src="lockstep.js"></script>
 <script src="fx.js"></script>
