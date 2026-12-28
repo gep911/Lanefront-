@@ -138,6 +138,7 @@ next/yard-sets.js
 next/yard-town.js
 next/yard.js
 ui/bar.css
+ui/cursor.css
 ui/marks.css
 ui/menus.css
 ui/theme.css

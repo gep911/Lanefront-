@@ -128,7 +128,7 @@ function css() {
 #lfSound .x{padding:0 7px;font-size:12px;letter-spacing:0;line-height:18px}
 #lfSound .rows{padding:8px 12px 4px;display:flex;flex-direction:column;gap:6px}
 #lfSound label{display:grid;grid-template-columns:62px 1fr 40px;align-items:center;gap:8px;font:600 13px var(--f-cond);letter-spacing:.1em;text-transform:uppercase;color:var(--text)}
-#lfSound input[type=range]{width:100%;accent-color:var(--amber);height:22px;margin:0;cursor:pointer}
+#lfSound input[type=range]{width:100%;accent-color:var(--amber);height:22px;margin:0;cursor:var(--cur-press,pointer)}
 #lfSound .v{font:12px var(--f-mono);color:var(--amber);text-align:right}
 #lfSound .acts{display:flex;gap:6px;padding:4px 12px 8px;flex-wrap:wrap}
 #lfSound .acts button{padding:3px 10px;font-size:12px}
@@ -136,7 +136,7 @@ function css() {
 #lfSound .now b{color:var(--text);font-weight:400}
 #lfSound .now a,#lfSound .cred a{color:var(--term)}
 #lfSound details{border-top:1px solid var(--line);font:12px/1.35 var(--f-mono);letter-spacing:.03em;color:var(--dim)}
-#lfSound summary{padding:6px 12px;cursor:pointer;color:var(--text)}
+#lfSound summary{padding:6px 12px;cursor:var(--cur-press,pointer);color:var(--text)}
 #lfSound .cred{max-height:min(46vh,340px);overflow:auto;padding:0 12px 9px;margin:0;list-style:none}
 #lfSound .cred li{padding:3px 0;border-top:1px solid rgba(255,255,255,.04)}
 #lfSound .cred b{color:var(--text);font-weight:400}

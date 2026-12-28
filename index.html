@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build be86261, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build 555220a, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -33,15 +33,16 @@
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--text);font:15px/1.35 var(--f-cond);overflow:hidden;user-select:none;-webkit-user-select:none}
 #stage{position:fixed;inset:0;overflow:hidden;background:#000}
-#cv{position:absolute!important;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
-#stage.placing #cv{cursor:copy}
+#cv{position:absolute!important;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:var(--cur-point,crosshair)}
+#stage.placing #cv{cursor:var(--cur-build,copy)}
+#stage.aiming #cv{cursor:var(--cur-aim,crosshair)}
 h1,h2,h3{margin:0;font-weight:700}
 button,select{font:600 14px var(--f-cond);letter-spacing:.12em;text-transform:uppercase;color:var(--text);background:linear-gradient(180deg,#1b221e,#111613);border:1px solid var(--line2);border-radius:0;
-  clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);padding:6px 12px;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+  clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);padding:6px 12px;cursor:var(--cur-press,pointer);transition:color .15s,border-color .15s,background .15s}
 select{clip-path:none;padding:5px 8px}
 button:hover:not(:disabled){color:var(--amber);border-color:var(--amber);background:linear-gradient(180deg,#25301f,#151c16)}
 button:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
-button:disabled{opacity:.38;cursor:not-allowed}
+button:disabled{opacity:.38;cursor:var(--cur-no,not-allowed)}
 button.on{color:#1b1407;background:linear-gradient(180deg,#e8c06a,#b8914a);border-color:#f2d38a}
 button.primary{background:linear-gradient(180deg,#6e1a16,#3c0b0a);border-color:#b8573e;color:#f6dfa8;text-shadow:0 0 8px rgba(224,176,82,.35)}
 button.primary:hover:not(:disabled){background:linear-gradient(180deg,#8a2219,#4a0e0c);color:#fff2c8}
@@ -111,14 +112,14 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .mi .c{color:var(--amber);font-family:var(--f-mono);font-size:14px;letter-spacing:.02em}
 .mi .n .nn{display:flex;align-items:center;gap:7px}.mi .n .nn svg{width:24px;height:24px;flex:none}
 .mi small{display:block;color:var(--dim);font-size:13.5px;margin-top:2px}
-.mi.on{border-color:var(--amber);box-shadow:inset 3px 0 0 var(--amber);background:linear-gradient(180deg,rgba(60,48,20,.55),rgba(20,16,8,.6));cursor:default}
+.mi.on{border-color:var(--amber);box-shadow:inset 3px 0 0 var(--amber);background:linear-gradient(180deg,rgba(60,48,20,.55),rgba(20,16,8,.6));cursor:var(--cur-point,default)}
 .mi.max{border-style:dashed;opacity:.75}
 .mi.age{border-color:#b9782a;box-shadow:inset 3px 0 0 #ffb04a}
 .mi.age .c{color:#ffb04a}
 .tag.old{color:#ffb04a;border-color:#b9782a}
 .lvs{letter-spacing:1px;white-space:nowrap}.lvs.t0{color:#d98a4a}.lvs.t1{color:#d3dbe5}.lvs.t2{color:#ffd23e}.lvs.t3{color:#7fdcff}
 .mi.max .c{color:var(--ok)}
-.mi.work{cursor:default;border-color:#8a7a3a;box-shadow:inset 3px 0 0 #ffd35c}.mi.work.age{border-color:#b9782a;box-shadow:inset 3px 0 0 #ffb04a} /* a level or Age refit under way */
+.mi.work{cursor:var(--cur-point,default);border-color:#8a7a3a;box-shadow:inset 3px 0 0 #ffd35c}.mi.work.age{border-color:#b9782a;box-shadow:inset 3px 0 0 #ffb04a} /* a level or Age refit under way */
 .mi .wbar{display:block;height:5px;margin:5px 0 1px;background:rgba(0,0,0,.55);border:1px solid #4a4430}.mi .wbar i{display:block;height:100%;background:linear-gradient(90deg,#d9a52e,#ffd35c)}
 .docs{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 .dtag{display:inline-block;padding:0 5px;font:10.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;vertical-align:1px;background:#3a4150;color:#dfe6f2}
@@ -129,7 +130,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .docs .mi{padding:5px 7px}.docs .mi .n{font-size:13.5px}.docs .mi small{font-size:12px}
 /* faith: the temple panel and the codex's religions */
 .faiths{display:flex;flex-direction:column;gap:4px}.mi.fa{border-left:3px solid var(--fc);padding:5px 8px}.mi.fa .n{font-size:14.5px;align-items:center}.mi.fa small{font-size:12.5px}
-.mi.fa.off{opacity:.42;cursor:default}.fsym{width:15px;height:15px;vertical-align:-2px;flex:none}.fgood{color:#bfe0a4!important}.fbad{color:#e6a39b!important}.fname{color:#e6e0c8!important;font-weight:600}
+.mi.fa.off{opacity:.42;cursor:var(--cur-point,default)}.fsym{width:15px;height:15px;vertical-align:-2px;flex:none}.fgood{color:#bfe0a4!important}.fbad{color:#e6a39b!important}.fname{color:#e6e0c8!important;font-weight:600}
 .fhead{border-left:3px solid var(--fc);padding:6px 9px;background:linear-gradient(90deg,rgba(255,255,255,.06),transparent)}.fhead b{font:600 16px var(--f-cond);letter-spacing:.04em;text-transform:uppercase;color:#efe8cf}.fhead small{display:block;color:var(--dim);font-size:13px;margin-top:2px}
 .fcodex{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px}.fcard{border-left:3px solid var(--fc);padding:6px 9px;background:rgba(255,255,255,.03);font-size:13px}.fcard>b{font:600 15px var(--f-cond);text-transform:uppercase;letter-spacing:.04em}
 .fcard small{display:block}.frow{margin-top:5px;border-top:1px dashed var(--line);padding-top:4px}.frow>i{font:10.5px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--brass);font-style:normal;margin-right:4px}.frow span{display:block;margin-top:3px}
@@ -149,7 +150,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .kit b{font:600 13.5px/1.1 var(--f-cond);letter-spacing:.04em;text-transform:uppercase;color:#e6e0c8}
 .kit span{font:12px var(--f-mono);color:var(--amber);letter-spacing:.02em}
 .kit.k0 span{color:var(--ok)}
-.kit.on{border-color:var(--amber);box-shadow:inset 0 -3px 0 var(--amber);background:linear-gradient(180deg,rgba(60,48,20,.6),rgba(20,16,8,.65));cursor:default}
+.kit.on{border-color:var(--amber);box-shadow:inset 0 -3px 0 var(--amber);background:linear-gradient(180deg,rgba(60,48,20,.6),rgba(20,16,8,.65));cursor:var(--cur-point,default)}
 .kit.k1.on{border-color:#a9d4ff;box-shadow:inset 0 -3px 0 #a9d4ff}
 /* The three texts share one grid cell, so the box is as tall as the longest one whichever shows. The panel is pinned to the bottom
    of the screen: a box that grew on hover pushed the buttons up from under the pointer, the old text came back, they dropped, and
@@ -168,7 +169,7 @@ button.danger:hover:not(:disabled){color:#ffc8b8;border-color:#c0484d;background
 .order .mute{font-size:13.5px}
 .order .tag{flex:none;white-space:nowrap}
 .tag.mk{color:#1b1407;background:var(--amber);border-color:#f2d38a}
-.mi.on[data-aim]{cursor:pointer}
+.mi.on[data-aim]{cursor:var(--cur-press,pointer)}
 .order + .row2 + .mute b{color:var(--amber)}
 /* sell lives in its own footer, away from the upgrade button, and needs a second press */
 .sellrow{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:6px;padding-top:8px;border-top:1px solid var(--line)}
@@ -370,7 +371,7 @@ ul.help{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;co
 ul.help li::marker{color:var(--brass)}
 /* the enemy army in sight (ui.js ea*): a pie by armor class and the counters, straight under the timers on the right */
 #foes{position:fixed;right:max(12px,env(safe-area-inset-right));top:260px;z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
-#foes .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:pointer}
+#foes .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
 #foes .hp-head b{font:12px var(--f-mono);color:var(--amber);letter-spacing:.04em}
 #foes .hp-head b.old{color:var(--dim)}
 #foes .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
@@ -387,7 +388,7 @@ ul.help li::marker{color:var(--brass)}
 #foes .er b{font:12px var(--f-mono);color:var(--text);font-weight:400}
 #foes .dim{opacity:.3}
 #foes .ea-st{font:10.5px var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim);border-top:1px solid var(--line);padding-top:5px}
-#foes .cr{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:8px;line-height:1.2;cursor:pointer}
+#foes .cr{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:8px;line-height:1.2;cursor:var(--cur-press,pointer)}
 #foes .cr .ek{font-size:13.5px;color:#e6e0c8}
 #foes .cr b{font:13px var(--f-mono);color:var(--amber);font-weight:400}
 #foes .cr .tb{grid-column:1 / -1;display:block;height:3px;margin-top:2px;background:rgba(0,0,0,.6);border:1px solid #2a332c}
@@ -399,7 +400,7 @@ ul.help li::marker{color:var(--brass)}
 /* Age upgrades (ui.js au*): the kinds of building that can move to my Age, down the left side under the guide;
    above it, in the same dress, the support buildings with something to choose (ui.js su*) */
 :is(#ageups,#supups){position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:264px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
-:is(#ageups,#supups) .hp-head{flex:none;padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:pointer}
+:is(#ageups,#supups) .hp-head{flex:none;padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
 :is(#ageups,#supups) .hp-head b{font:12px var(--f-mono);color:#ffb04a;letter-spacing:.04em}
 :is(#ageups,#supups) .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
 :is(#ageups,#supups).tight .au{display:none}
@@ -423,8 +424,8 @@ ul.help li::marker{color:var(--brass)}
 #supups .hp-head b{color:#ffe14a}
 @media (max-width:900px){#supups .ar{grid-template-columns:18px minmax(0,1fr) 66px}}
 /* panels the player can move (ui.js mv*): by the header, the minimap by the grip in its corner */
-:is(#guide,#supups,#ageups,#testroom,#timers,#foes) :is(.hp-head,.gd-head),#selpanel .mh,#minimap .mm-grip{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
-.mv-on,.mv-on *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
+:is(#guide,#supups,#ageups,#testroom,#timers,#foes) :is(.hp-head,.gd-head),#selpanel .mh,#minimap .mm-grip{cursor:var(--cur-move,grab);touch-action:none;user-select:none;-webkit-user-select:none}
+.mv-on,.mv-on *{cursor:var(--cur-moving,grabbing)!important;user-select:none!important;-webkit-user-select:none!important}
 .mv-on{box-shadow:0 0 0 1px var(--amber),0 10px 26px rgba(0,0,0,.6)}
 #minimap .mm-grip{position:absolute;z-index:1;left:3px;top:3px;width:22px;height:18px;opacity:.55;background:radial-gradient(circle,#e6e0c8 1.2px,transparent 1.6px) 1px 1px/5px 5px,rgba(6,8,7,.72)}
 #minimap:hover .mm-grip,#minimap .mm-grip:hover{opacity:1}
@@ -444,12 +445,12 @@ ul.help li::marker{color:var(--brass)}
 #testroom p{margin:2px 0 0;font-size:11.5px;line-height:1.35;color:#bdbaa4}
 /* timers and stats (ui.js tmRender): a small panel under the top bar, on the right */
 #timers{position:fixed;right:max(12px,env(safe-area-inset-right));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
-#timers .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:pointer}
+#timers .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
 #timers .hp-head .tclk{font:12px var(--f-mono);color:var(--amber);letter-spacing:.04em}
 #timers .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
 #timers .tm{display:flex;flex-direction:column;gap:3px;padding:5px 8px 7px}
 #timers .tr{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:8px;font-size:13px;line-height:1.2}
-#timers .tr.go{cursor:pointer}#timers .tr.go:hover .tk{color:var(--text)}
+#timers .tr.go{cursor:var(--cur-press,pointer)}#timers .tr.go:hover .tk{color:var(--text)}
 #timers .tk{font:600 13.5px var(--f-cond);letter-spacing:.05em;text-transform:uppercase;color:#bdbaa4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #timers .tk small{color:var(--dim);font:11px var(--f-mono)}
 #timers .tr > b{font:13px var(--f-mono);color:var(--amber);letter-spacing:.02em;white-space:nowrap}
@@ -471,9 +472,9 @@ ul.help li::marker{color:var(--brass)}
 /* ---------- minimap (GEP 2026-12-19): bottom right since 2026-12-23, from the build bar to the window's right margin and
    no taller than the bar; ui.js mmLayout sizes it, and barFit moves the bar left when it needs more room. Pings flash its frame and put a caption on it (a click on the caption looks there) ---------- */
 #minimap{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));z-index:4;padding:3px;line-height:0}
-#minimap canvas{display:block;cursor:pointer;touch-action:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.6)}
+#minimap canvas{display:block;cursor:var(--cur-press,pointer);touch-action:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.6)}
 #minimap .mm-cap{position:absolute;left:3px;right:3px;top:3px;padding:2px 7px 3px;line-height:1.2;font:11.5px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  color:#ffd9cf;background:linear-gradient(180deg,rgba(40,10,6,.92),rgba(40,10,6,.78));border-bottom:1px solid #ff6a4a;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .3s}
+  color:#ffd9cf;background:linear-gradient(180deg,rgba(40,10,6,.92),rgba(40,10,6,.78));border-bottom:1px solid #ff6a4a;cursor:var(--cur-press,pointer);opacity:0;pointer-events:none;transition:opacity .3s}
 #minimap .mm-cap.show{opacity:1;pointer-events:auto}
 #minimap .mm-cap.k-champion{color:#ffe9a8;background:linear-gradient(180deg,rgba(36,28,8,.92),rgba(36,28,8,.78));border-color:#ffd35c}
 #minimap .mm-cap.k-info{color:#cfe8ff;background:linear-gradient(180deg,rgba(8,22,36,.92),rgba(8,22,36,.78));border-color:#9cd2ff}
@@ -510,7 +511,7 @@ ul.help li::marker{color:var(--brass)}
 .card.mkc.ok{border-color:#7a6838}
 .mkc.ok .mkp i{color:var(--amber)}
 .mkc.ok:hover .mkp i{color:#fff}
-.card.mkc.own{opacity:1;cursor:default;border-color:#5f8a48;background:linear-gradient(180deg,#26341d,#151d10);box-shadow:inset 3px 0 0 #8fcf6a}
+.card.mkc.own{opacity:1;cursor:var(--cur-point,default);border-color:#5f8a48;background:linear-gradient(180deg,#26341d,#151d10);box-shadow:inset 3px 0 0 #8fcf6a}
 .mkc.own .mkp i{color:#bfe6a0}
 .card.mkc.lock,.card.mkc.full{opacity:.45}
 .card.mkc.poor{opacity:.8}
@@ -593,7 +594,7 @@ ul.help li::marker{color:var(--brass)}
 @media (prefers-reduced-motion:reduce){#banner,.alert{transition:none}}
 </style>
 <!-- the interface's look: the theme (read its head first), then one file for each part of the interface -->
-<link rel="stylesheet" href="ui/theme.css"><link rel="stylesheet" href="ui/bar.css"><link rel="stylesheet" href="ui/menus.css"><link rel="stylesheet" href="ui/marks.css">
+<link rel="stylesheet" href="ui/cursor.css"><link rel="stylesheet" href="ui/theme.css"><link rel="stylesheet" href="ui/bar.css"><link rel="stylesheet" href="ui/menus.css"><link rel="stylesheet" href="ui/marks.css">
 </head>
 <body>
 <div id="stage">

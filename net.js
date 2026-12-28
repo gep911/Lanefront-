@@ -484,6 +484,7 @@ addEventListener('pagehide', () => { if (!N.on || N.local) return; if (N.host) b
 window.Net = {
   order, frame, show, render, leave, backToLobby,
   playing: () => N.playing, isHost: () => N.host, online: () => N.on && !N.local, local: () => N.local, seat: () => N.seat,
+  race: () => (seatsView().find(x => !x.ai && x.pid === N.pid) || {}).race || null, // the race my seat has picked in the room
   info: () => ({ code: N.code, ping: N.ping, desyncs: N.desyncs, snaps: N.snaps, tick: N.tick, host: N.host, local: N.local, players: seatsView().filter(x => !x.ai).length, behind: N.host ? 0 : N.inq.length, waitFor: N.host ? N.waitFor || '' : '' }),
   _N: N // tests
 };

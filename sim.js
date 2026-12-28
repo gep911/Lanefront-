@@ -245,7 +245,7 @@ const UNITS = {
     weapons: [{ name: 'Guided cluster bombs', type: 'blast', dmg: 260, pen: 650, range: 70, cd: 3, splash: 48, proj: 'bomb', vsInf: 0.3 }], blurb: 'Ground-attack jet. It drops four cluster bombs in line as it passes over an armor column, then rearms at its airfield. Prey for SAMs and jets.' },
   heli: { name: 'Attack helicopter', age: 4, cls: 'air', fly: true, hp: 1100, armor: 25, speed: 60, r: 12, cost: 1100, cycle: 22, look: 'heli',
     weapons: [{ name: 'Guided missiles', type: 'pen', dmg: 600, pen: 800, range: 300, cd: 3.5, proj: 'rocket' },
-              { name: 'Chain gun', type: 'pierce', dmg: 20, pen: 30, range: 200, cd: 0.3, proj: 'bullet' }], blurb: 'Tank hunter. Vulnerable to SAMs and jets.' },
+              { name: 'Chain gun', type: 'pierce', dmg: 20, pen: 30, range: 200, cd: 0.3, proj: 'bullet' }], blurb: 'Tank hunter. Flies home to refuel when its fuel runs low. Vulnerable to SAMs and jets.' },
   adtrack: { name: 'Air-defense track', age: 4, cls: 'veh', escort: true, hp: 800, armor: 30, speed: 32, r: 12, cost: 800, cycle: 18, look: 'adtrack',
     weapons: [{ name: 'Short-range SAMs', type: 'aa', dmg: 120, pen: 300, range: 440, cd: 2, proj: 'rocket', air: true, airOnly: true },
               { name: 'Twin 35 mm cannons', type: 'aa', dmg: 8, pen: 45, range: 260, cd: 0.25, proj: 'bullet', air: true, airOnly: true }],
@@ -272,7 +272,7 @@ const UNITS = {
               { name: 'Penitent claw', type: 'pen', dmg: 2000, pen: 1500, range: 20, cd: 2.4, melee: true, cleave: 18 }],
     blurb: 'An entombed hero walks again inside a sarcophagus of iron and gold. Its ember cannon burns infantry at range; anything that closes in is torn apart by its claw. Slow, and its plate only yields to lances, Ossuary guns and gunships.' },
   seraph: { name: 'Seraph gunship', age: 5, cls: 'air', fly: true, hp: 3000, armor: 120, speed: 55, r: 14, cost: 2600, cycle: 24, look: 'heli',
-    weapons: [{ name: 'Judgement lances', type: 'energy', dmg: 1400, pen: 1400, range: 320, cd: 3.5, proj: 'beam' }], blurb: 'Heavy gunship that hunts armor.' },
+    weapons: [{ name: 'Judgement lances', type: 'energy', dmg: 1400, pen: 1400, range: 320, cd: 3.5, proj: 'beam' }], blurb: 'Heavy gunship that hunts armor, then flies home to refuel.' },
   hosanna: { name: 'Hosanna carriage', age: 5, cls: 'veh', escort: true, hp: 1900, armor: 150, speed: 26, r: 14, cost: 1800, cycle: 20, look: 'hosanna',
     weapons: [{ name: 'Hosanna lances', type: 'aa', dmg: 380, pen: 500, range: 440, cd: 3, proj: 'beam', air: true, airOnly: true },
               { name: 'Censer flak', type: 'aa', dmg: 25, pen: 150, range: 280, cd: 0.35, proj: 'flak', air: true, airOnly: true }],
@@ -1059,6 +1059,10 @@ for (const u of new Set(Object.values(UNITS))) u.speed *= PACE_K;
 // The gun skiff went twice as fast from that day on (his choice: with 20 s of fuel it got nowhere near the middle).
 const FUEL = [0, 0, 20, 30, 40, 50];
 for (const u of new Set(Object.values(UNITS))) if (u.fly && u.patrol) u.fuel = FUEL[u.age];
+// Helicopters and gunships too (GEP the same day: "the same rule as fighters, at age 5 they return after 60 seconds",
+// then "Double their fuel": at 40 and 60 s the slow Age 4 ones spent most of it on the way to the front).
+const HELI_FUEL = [0, 0, 40, 60, 80, 120];
+for (const u of new Set(Object.values(UNITS))) if (u.fly && u.look === 'heli') u.fuel = HELI_FUEL[u.age];
 // The six sea lines (see NAVAL_UNITS): each stands on the shore, and an Age-up refits it to the next one like any
 // building. Shared by every race. fishing: a Material building, the equal of the land one of its Age (GEP 2026-12-25: "Make sure
 // the sea material gathering building is equal that of the land"): price, draw and income are copied from it below, so the two
@@ -3186,7 +3190,7 @@ function rearmed(s, u) {
 }
 // A helicopter (or gunship) sent home by an EMP flies straight back to its pad, hovers there while it rearms, then goes out again.
 // It drops when the pulse hits and climbs back to its height on the way. So does an airship that has dropped its bombs (GEP
-// 2026-12-23): it ties up at its shed, a few of them side by side. And so does a gun skiff out of fuel.
+// 2026-12-23): it ties up at its shed, a few of them side by side. And so do a gun skiff and a helicopter out of fuel.
 function heliHome(s, u, dt) {
   const ship = u.def.sortie ? 1 : 0, row = ship || u.def.fuel ? 1 : 0, hx = homeXOf(u) + row * (u.id % 3 - 1) * 24, hy = homeYOf(s, u) + row * ((u.id >> 2) % 3 - 1) * 30;
   if (ship && !u.recall && s.t < u.passT) { u.moving = true; u.x += u.runX * u.spd * u.vk * dt; u.y += u.runY * u.spd * u.vk * dt; return; } // (its last bomb is still falling: straight on, clear of the blast)
@@ -3705,7 +3709,7 @@ const STUN_IMM = 6, EMP_FRY = 1.5;
 const EMP_AIR = 0.25;
 // An aircraft already on its way home (sent home, or out of bombs) is left alone: an empty strategic bomber leaving the field
 // must not be handed a fresh load.
-const dry = u => u.fuel != null && u.fuel <= 0; // a fighter out of fuel: on its way home, or refuelling there
+const dry = u => u.fuel != null && u.fuel <= 0; // a fighter, helicopter or gunship out of fuel: on its way home, or refuelling there
 const homebound = e => e.recall || (e.ammo != null && e.ammo <= 0);
 function recallAir(s, e) {
   e.recall = true; e.rearmAt = null; e.friedT = s.t + EMP_FRY; e.lock = null; e.run = null; e.ext = 0;
@@ -6252,7 +6256,7 @@ function step(s, dt) {
     if (u.crewOf && crewMove(s, u, dt)) continue; // a trench, motte or fighting position's own crew stays in its place
     if (u.fuel > 0) u.fuel -= dt;
     if (u.plane) { flyPlane(s, u, u.ws[0] && u.ws[0].target, dt); continue; }
-    if (dry(u)) { heliHome(s, u, dt); continue; } // (a gun skiff)
+    if (dry(u)) { heliHome(s, u, dt); continue; } // (a gun skiff, a helicopter)
     if (u.def.abil) abilities(s, u, dt);
     // healers and banner bearers follow their line instead of marching on the enemy; at their spot they wait. Anti-air escorts
     // keep to their post behind the line (escortSpot) and fire on the move: only reaching the post stops them.

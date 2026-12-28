@@ -97,6 +97,14 @@ function startBanner() {
   banner(m ? m.name : `Age 1 · ${eraOf(1, P)}`, 'Perks are for sale at your HQ · P', note, 7000);
 }
 function raceSel(id, def) { const e = $(id); return e && e.value || def; }
+// The mouse pointer is my race's own (GEP 2026-12-28; pictures and rules: ui/cursor.css, made by tools/ui-art/cursors.js): on the title
+// screen the race picked there, in an online room my seat's, in a battle the one I play. Random stays Humanity's until a match draws it.
+function cursorRace() {
+  const P = g && started && !scenario && g.players && g.players[MEP], open = id => !$(id).hidden;
+  let r = NET() && P ? P.race : open('online') && window.Net && Net.race() || (open('screen') || !P ? raceSel('race', 'human') : P.race);
+  if (!S.RACES[r]) r = 'human';
+  const d = document.documentElement.dataset; if (d.cursor !== r) d.cursor = r;
+}
 function mapSel() { const e = $('mapsel'); return e && e.value || 'coast'; } // the 1v1 map: the coast (with a sea) or inland
 // The four races: a player's Age names and what its race offers (races.js through sim.js).
 const eraOf = (a, P) => { const R = S.RACES && S.RACES[(P || (g && g.players[MEP]) || {}).race]; return (R && R.eras && R.eras[a]) || S.AGES[a]; };
@@ -2468,7 +2476,7 @@ function weaponTable(ws) {
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? `patrols the sky ${U.hover ? 'over its own half of the map' : 'over the lane, short of the enemy base'}; fuel for ${U.fuel}s, then flies home to refuel` : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm${S.HAS_SEA ? '; goes for enemy ships too' : ''}` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : 'flies'),
+  const notes = [U.fly && (U.patrol ? `patrols the sky ${U.hover ? 'over its own half of the map' : 'over the lane, short of the enemy base'}; fuel for ${U.fuel}s, then flies home to refuel` : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm${S.HAS_SEA ? '; goes for enemy ships too' : ''}` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : U.fuel ? `flies; fuel for ${U.fuel}s, then flies home to refuel` : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(d.fishing ? `One boat, replaced in ${U.cycle}s when sunk` : n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -2935,7 +2943,7 @@ $('diff').onchange = () => { if (g && g.mode === 'match') g.difficulty = $('diff
 for (const id of ['race', 'airace', 'mapsel']) {
   const el = $(id); if (!el) continue;
   try { const v = localStorage.getItem('lf.' + id); if (v && [...el.options].some(o => o.value === v)) el.value = v; } catch (e) { /* storage blocked */ }
-  el.onchange = () => { if (id === 'race') testRace = null; try { localStorage.setItem('lf.' + id, el.value); } catch (e) { /* storage blocked */ } };
+  el.onchange = () => { if (id === 'race') { testRace = null; cursorRace(); } try { localStorage.setItem('lf.' + id, el.value); } catch (e) { /* storage blocked */ } };
 }
 
 const ptrs = new Map(); let drag = null, pinch = null;
@@ -4417,6 +4425,7 @@ function frame(ts) {
     const simDt = guard('battle', simFrame, dt) || 0;
     guard('effects', eventFrame, simDt);
     lastDt = dt; lastFx = simDt; lastRaw = raw;
+    cursorRace();
     guard('picture', drawFrame, dt, simDt);
     uiT -= raw; // real time: the countdowns keep up when frames are slow
     if (uiT <= 0) { uiT = 0.25; guard('panels', panelFrame); }

@@ -41,7 +41,7 @@
 .mm-line{margin:calc(var(--u)*6) 0 calc(var(--u)*28) calc(var(--u)*5)!important;font-size:max(15px,calc(var(--u)*21))!important;line-height:1.3;font-weight:500;color:var(--pap)!important;text-shadow:0 1px 3px rgba(0,0,0,.9)}
 .mm-nav{display:grid;gap:calc(var(--u)*10);width:max(330px,calc(var(--u)*452))}
 #screen .mm-b{position:relative;display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto auto;align-content:center;align-items:center;column-gap:calc(var(--u)*15);width:100%;height:max(46px,calc(var(--u)*72));padding:0 calc(var(--u)*22) 0 calc(var(--u)*17);
-  color:var(--auh);background:none;border:0 solid transparent;clip-path:none;border-image:var(--mm-plate) 60 fill/calc(var(--u)*28)/calc(var(--u)*3) stretch;text-align:left;text-transform:none;letter-spacing:.02em;text-shadow:0 1px 0 rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.5);cursor:pointer}
+  color:var(--auh);background:none;border:0 solid transparent;clip-path:none;border-image:var(--mm-plate) 60 fill/calc(var(--u)*28)/calc(var(--u)*3) stretch;text-align:left;text-transform:none;letter-spacing:.02em;text-shadow:0 1px 0 rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.5);cursor:var(--cur-press,pointer)}
 #screen .mm-b[hidden]{display:none}
 #screen .mm-b b{grid-column:2;font:700 max(16px,calc(var(--u)*24))/1.1 var(--f-head,"Cinzel",Georgia,serif);letter-spacing:.035em}
 #screen .mm-b small{grid-column:2;margin-top:calc(var(--u)*2);font:600 max(13px,calc(var(--u)*15.5))/1.15 var(--f-ui,"Barlow Condensed","Arial Narrow",sans-serif);letter-spacing:.02em;color:var(--sof)}
@@ -98,7 +98,7 @@
 #screen .mm-back::before{content:"";width:calc(var(--u)*9);height:calc(var(--u)*9);border:solid var(--au);border-width:0 0 calc(var(--u)*2.4) calc(var(--u)*2.4);transform:rotate(45deg)}
 #screen .mm-back:hover,#screen .mm-back:focus-visible{color:#fff6dc;border-image-source:var(--mm-plate-hot)}
 /* a picture card: the picture, a dark foot with the words, the frame over it all; chosen: a gold frame and a seal */
-#screen .mm-c{position:relative;display:block;min-width:0;padding:0;color:var(--pap);background:none;border:0;clip-path:none;text-align:left;text-transform:none;letter-spacing:.01em;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.7);cursor:pointer;isolation:isolate}
+#screen .mm-c{position:relative;display:block;min-width:0;padding:0;color:var(--pap);background:none;border:0;clip-path:none;text-align:left;text-transform:none;letter-spacing:.01em;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.7);cursor:var(--cur-press,pointer);isolation:isolate}
 .mm-c .pic{position:absolute;inset:calc(var(--u)*6);z-index:-1;background:#10151d center/cover no-repeat;clip-path:polygon(calc(var(--u)*11) 0,calc(100% - var(--u)*11) 0,100% calc(var(--u)*11),100% calc(100% - var(--u)*11),calc(100% - var(--u)*11) 100%,calc(var(--u)*11) 100%,0 calc(100% - var(--u)*11),0 calc(var(--u)*11));filter:brightness(.74) saturate(.82)}
 .mm-c .pic::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(5,7,12,.94) 0,rgba(5,7,12,.70) 22%,rgba(5,7,12,0) 52%)}
 #screen .mm-c::before{content:"";position:absolute;inset:0;border:0 solid transparent;border-image:var(--mm-frame) 96/calc(var(--u)*46)/calc(var(--u)*4) stretch;pointer-events:none}
@@ -167,7 +167,7 @@
 .mm-agents button small{font:500 max(12.5px,calc(var(--u)*15))/1.15 var(--f-ui,"Barlow Condensed","Arial Narrow",sans-serif);color:#b9bfca;text-align:right}
 #screen .mm-agents button:hover:not(:disabled),#screen .mm-agents button:focus-visible{background:rgba(216,173,95,.14);color:#fff6dc}
 #screen .mm-agents button[aria-checked=true]{background:rgba(216,173,95,.24);color:#ffe9b8}
-#screen .mm-agents button:disabled{opacity:.42;cursor:not-allowed}
+#screen .mm-agents button:disabled{opacity:.42;cursor:var(--cur-no,not-allowed)}
 /* who meets whom (arms with a face in them: blue rims are yours, red ones the enemy's), and the one big button */
 .mm-go{display:flex;flex-direction:column;justify-content:flex-end;gap:calc(var(--u)*12)}
 .mm-duel{display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*18);filter:drop-shadow(0 calc(var(--u)*3) calc(var(--u)*4) rgba(0,0,0,.75))}
