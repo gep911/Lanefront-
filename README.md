@@ -28,7 +28,7 @@ It only holds the built game for GitHub Pages: the game's scripts, the 3D view's
 (`assets/next/*.pack`) and music (`assets/music/`), copied by `tools/publish-pages.js` from the game's development repository
 (three.js comes from the jsDelivr CDN). Don't edit them here: the next build replaces them. `build-files.txt` lists what the build wrote.
 
-Current build: Empires Front online build 8e5777d, 2026-12-27.
+Current build: Empires Front online build 1099dec, 2026-12-28.
 
 ## Credits
 

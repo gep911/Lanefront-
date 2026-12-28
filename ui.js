@@ -71,13 +71,13 @@ function newMatch(backdrop, map, test) {
   endAim(false); scenario = null; sel = null; closeMenu(); setPlace(null); started = true;
   $('screen').hidden = true; $('codex').hidden = true;
   // map: 'island' for a 2v2 on the island map (you and an AI ally against two AIs), else the lane
-  // test: a test room, in the Age last picked there; { age, wall, mat, seed, races } starts one that carries those over (trStart)
+  // test: a test room, in the Age and with the race last picked there; { age, wall, mat, seed, races } starts one that carries those over (trStart)
   // races (GEP 2026-12-18): yours and the AI's from the title screen; on the island your AI ally plays your race
   const mine = raceSel('race', 'human'), foe = raceSel('airace', 'random');
   const tr = test && backdrop !== true ? Object.assign({ wall: true, age: testAge }, test) : null;
   matchSeed = tr && tr.seed || (Math.random() * 1e9) | 0;
   g = S.createGame({ mode: 'match', difficulty: $('diff').value, seed: matchSeed, map: backdrop === true ? 'coast' : map || mapSel(),
-    races: backdrop === true ? ['random', 'random'] : tr && tr.races || [mine, foe, mine, foe], test: tr || undefined });
+    races: backdrop === true ? ['random', 'random'] : tr && tr.races || [tr && testRace || mine, foe, mine, foe], test: tr || undefined });
   lastAge = g.players[MEP].age; // (a test room can open in a later Age: nothing to announce)
   lastHud = ['', '']; lastMk = ''; $('perks').hidden = true;
   FX.reset(); if (V3) { View3D.reset(); View3D.home(); }
@@ -161,8 +161,11 @@ const fctx = fogC.getContext('2d');
 
 // ---------- drawing ----------
 function shadow(x, y, rx, a) { ctx.fillStyle = `rgba(0,0,0,${a || 0.28})`; ctx.beginPath(); ctx.ellipse(x, y + 2, rx, rx * 0.45, 0, 0, 7); ctx.fill(); }
+// Has it really lost health? Building up and every bonus to its health leave tiny rounding errors (0.99999999999999 of full), and
+// a plain hp < maxHp then showed a full bar over a building nobody had touched, for good.
+const isHurt = o => o.hp < o.maxHp * (1 - 1e-6);
 function hpBar(o, x, y, w) {
-  if (o.hp >= o.maxHp) return;
+  if (!isHurt(o)) return;
   ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - w / 2, y, w, 3);
   const f = o.hp / o.maxHp;
   ctx.fillStyle = f > 0.5 ? '#7bd65a' : f > 0.25 ? '#f2c23a' : '#f05a3a';
@@ -589,7 +592,7 @@ function barH(o) {
 }
 // A building's level as stars (GEP 2026-12-24: the row of up to ten gold squares was too intrusive): one to three bronze stars, then
 // one to three silver, one to three gold, and a single diamond at level 10. They sit centred over the health bar and are never wider
-// than it. A finished building of level 1 keeps its one bronze star to itself until its bar shows (hurt or selected), so a new base
+// than it. A finished building of level 1 keeps its one bronze star to itself until it is hurt or selected, so a new base
 // stays clean. Each level is drawn once per size and then copied: a late base has hundreds of levelled buildings.
 const STAR_COL = [['#f0a868', '#b5662c'], ['#ffffff', '#a9b4c2'], ['#ffec8a', '#f5b400'], ['#e6fbff', '#58c4f0']]; // bronze, silver, gold, diamond: lit top, foot
 const starsOf = lv => ({ n: (lv - 1) % 3 + 1, tier: Math.min(3, Math.floor((lv - 1) / 3)) }); // level 10 = the fourth tier's first: the diamond
@@ -687,7 +690,7 @@ function manBar(x, y, w, f, col, bs) {
   ctx.fillStyle = 'rgba(4,6,10,.72)'; ctx.fillRect((X - 1) * u, (Y - 1) * u, (W + 2) * u, (H + 2) * u); if (col[2]) { ctx.fillStyle = col[2]; ctx.fillRect(X * u, Y * u, W * u, H * u); } if (!F) return;
   ctx.fillStyle = col[0]; ctx.fillRect(X * u, Y * u, F * u, T * u); ctx.fillStyle = col[1]; ctx.fillRect(X * u, (Y + T) * u, F * u, (H - T) * u);
 }
-const barShows = o => o.hp < o.maxHp || o === sel || marked.has(o) || (o.kind === 'building' && o.level > 1); // its health bar, and with it its stars
+const barShows = o => isHurt(o) || o === sel || marked.has(o) || (o.kind === 'building' && o.level > 1); // its stars, and its health bar if it is hurt
 const starH = (o, k) => !o.hq && barShows(o) ? 2 * starR(k) + 3 : 0; // how far a building's stars reach over its bar, for what is written above them
 function draw3d() {
   if (View3D.covers) View3D.covers(coverRings()); // the rings missile defense, the Aegis veil and counter-artillery guard, while they matter
@@ -700,7 +703,7 @@ function draw3d() {
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
   const bar = (o, wd) => {
     const q = o.kind !== 'building' && View3D.drawn ? View3D.drawn(o) : o, p = View3D.toScreen(q.x, q.y, barH(o)); if (p.behind) return; // (units glide between sim steps)
-    const f = Math.max(0, o.hp / o.maxHp), W2 = wd * k, whole = o.kind === 'building' && o.hp >= o.maxHp && o !== sel && !marked.has(o); // (a whole building shows its stars alone: a row of full bars hid what was hurt)
+    const f = Math.max(0, o.hp / o.maxHp), W2 = wd * k, whole = o.kind === 'building' && !isHurt(o); // (a building shows its health bar only once it has taken damage, selected or not: GEP 2026-12-28; whole, it shows its stars alone)
     if (o.kind !== 'building') { manBar(p.x, p.y, W2, f, MAN_COL[o.side !== ME ? 1 : 0], bs); if (o.shMax) manBar(p.x, p.y + 2.8, W2, Math.max(0, Math.min(1, o.sh / o.shMax)), ['#a6dcec', '#5f94a6'], bs); } // (under it the veil he carries)
     else if (!whole) lifeBar(p.x, p.y, W2, f, o.side !== ME ? BAR_COL.foe : f > 0.5 ? BAR_COL.good : f > 0.25 ? BAR_COL.mid : BAR_COL.low, bs);
     if (o.kind === 'building' && !o.hq) drawStars(o.level || 1, p.x, p.y - 1.5, starR(k) * (JU('starAt', o) || 1), bs);
@@ -782,7 +785,7 @@ function actBars(k) {
     if (!a && !o.up) continue;
     const p = View3D.toScreen(o.x, o.y, barH(o)); if (p.behind) continue;
     const W2 = (o.hq ? 70 : 36) * k;
-    if (a) { // under the health bar's place (the bar shows when hurt, levelled or selected)
+    if (a) { // under the health bar's place (the bar shows when hurt)
       const f = Math.max(0, Math.min(1, a.f)); lifeBar(p.x, p.y + 6.3, W2, f, [a.c, '#0d1521'], bs, 2.4);
       if (!a.hold && f > 0.02) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(p.x - W2 / 2 + W2 * f - 1, p.y + 6.3, 1, 2.4); } // a bright tip: it moves
     }
@@ -826,7 +829,7 @@ function needMarks(k) {
   NEED.tag.clear();
 }
 function needAt(x, y) { const m = V3 && NEED.at.find(m => Math.hypot(m.x - x, m.y - y) < m.r); return (m && g.buildings.find(b => b.id === m.id && b.alive)) || null; } // the building whose "!" is under the pointer
-// Several buildings selected: each one's health bar gets a gold frame and a gold chevron above it, drawn over the 3D view. Marks on
+// Several buildings selected: each one gets a gold chevron above it, and its health bar, if it is hurt, a gold frame, drawn over the 3D view. Marks on
 // the ground (the ring, or brackets round the tile) hide behind tall buildings or land on the one in front; every building's top
 // shows, so it is plain which buildings a group sell would take.
 function selMark(o, k) {
@@ -836,7 +839,7 @@ function selMark(o, k) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   for (const [col, w] of [['rgba(0,0,0,.7)', 4], ['#ffd35c', 1.8]]) {
     ctx.strokeStyle = col; ctx.lineWidth = w;
-    ctx.strokeRect(p.x - W2 / 2 - 2.5, p.y - 2.5, W2 + 5, 8);
+    if (isHurt(o)) ctx.strokeRect(p.x - W2 / 2 - 2.5, p.y - 2.5, W2 + 5, 8); // (a whole building has no bar to frame)
     ctx.beginPath(); ctx.moveTo(p.x - c, y - c - 2); ctx.lineTo(p.x, y - 2); ctx.lineTo(p.x + c, y - c - 2); ctx.stroke();
   }
   ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
@@ -2906,7 +2909,7 @@ $('diff').onchange = () => { if (g && g.mode === 'match') g.difficulty = $('diff
 for (const id of ['race', 'airace', 'mapsel']) {
   const el = $(id); if (!el) continue;
   try { const v = localStorage.getItem('lf.' + id); if (v && [...el.options].some(o => o.value === v)) el.value = v; } catch (e) { /* storage blocked */ }
-  el.onchange = () => { try { localStorage.setItem('lf.' + id, el.value); } catch (e) { /* storage blocked */ } };
+  el.onchange = () => { if (id === 'race') testRace = null; try { localStorage.setItem('lf.' + id, el.value); } catch (e) { /* storage blocked */ } };
 }
 
 const ptrs = new Map(); let drag = null, pinch = null;
@@ -3465,22 +3468,42 @@ setInterval(() => { if (g) eaRender(); }, 500);
 // at once and free, for red too, and my buildings stay as after any Age-up (the Upgrade to Age N menu moves them on). An earlier
 // Age is a new test room on the same ground, with the same races and wall and with my Material and what my buildings cost in
 // hand; it takes my base away, so it asks for a second press when there is one. The room opens again in the Age picked last.
-let testMap = 'coast', testAge = 1, trAsk = null; // trAsk: the earlier Age pressed once, { age, t }
+// GEP 2026-12-28: "Allow the player to choose his race for the test room": four faces, one a race. Another race is a new test
+// room too, by the same rules as an earlier Age: the same map (my half becomes that race's land), Age, wall and red race, with
+// my Material and what my buildings cost.
+// The room keeps my race until I pick another one there or on the title screen; matches keep the title screen's.
+let testMap = 'coast', testAge = 1, testRace = null, trAsk = null; // testRace: null, the title screen's. trAsk: the earlier Age or other race pressed once, { k, t }
 const testNote = coast => coast
-  ? 'It counters what you send with defenses, sea defenses on its shore too, rebuilds at once and follows your Age. A wall that cannot fall stands across the middle, on land and across the sea: your units and ships stop there and attack it. Drop it to send them at the base. K clears your units off the field. Pick the Age to test in the panel on the left.'
-  : 'It counters what you send with defenses, rebuilds at once and follows your Age. A wall that cannot fall stands across the middle: your units stop there and attack it. Drop it to send them at the base. K clears your units off the field. Pick the Age to test in the panel on the left.';
+  ? 'It counters what you send with defenses, sea defenses on its shore too, rebuilds at once and follows your Age. A wall that cannot fall stands across the middle, on land and across the sea: your units and ships stop there and attack it. Drop it to send them at the base. K clears your units off the field. Pick your race and the Age to test in the panel on the left.'
+  : 'It counters what you send with defenses, rebuilds at once and follows your Age. A wall that cannot fall stands across the middle: your units stop there and attack it. Drop it to send them at the base. K clears your units off the field. Pick your race and the Age to test in the panel on the left.';
 const trBox = document.createElement('div'); trBox.id = 'testroom'; trBox.className = 'slate'; trBox.hidden = true; trBox.setAttribute('aria-label', 'Test room'); document.body.appendChild(trBox);
 function testAct(f, a) { act(f, a || [], r => { if (typeof r === 'string') toast(r); trRender(true); }); }
 const trMine = () => g.buildings.filter(b => b.alive && b.pl === MEP && !b.hq);
-const trAsked = a => !!(trAsk && trAsk.age === a && performance.now() - trAsk.t < SELL_ARM);
+const trAsked = k => !!(trAsk && trAsk.k === k && performance.now() - trAsk.t < SELL_ARM);
 function trPick(a) { // an Age button
   const P = g.players[MEP];
   if (a === P.age) { trAsk = null; trRender(true); return; }
   if (a > P.age) { trAsk = null; testAge = a; testAct('testAge', [a]); return; }
-  if (trMine().length && !trAsked(a)) { trAsk = { age: a, t: performance.now() }; trRender(true); return; }
-  trAsk = null; testAge = a;
-  newMatch(false, g.mapKind, { age: a, wall: g.test.wall, mat: P.mat + trMine().reduce((v, b) => v + (b.paid || 0), 0), seed: matchSeed, races: g.players.map(Q => Q.race) });
+  if (trConfirm(a)) { testAge = a; trAgain({ age: a }); }
+}
+function trRace(k) { // a race button
+  if (k === g.players[MEP].race) { trAsk = null; trRender(true); return; }
+  if (trConfirm(k)) { testRace = k; trAgain({ race: k }); }
+}
+function trConfirm(k) { // starting over takes my base away: a second press when there is one
+  if (trMine().length && !trAsked(k)) { trAsk = { k, t: performance.now() }; trRender(true); return false; }
+  trAsk = null; return true;
+}
+function trAgain(o) { // a new test room from the same seed, with everything but o as it is now
+  const P = g.players[MEP];
+  newMatch(false, g.mapKind, { age: o.age || P.age, wall: g.test.wall, mat: P.mat + trMine().reduce((v, b) => v + (b.paid || 0), 0), seed: matchSeed, races: g.players.map(Q => Q.id === MEP && o.race || Q.race) });
   setPaused(false); trRender(true);
+}
+function trRaces() {
+  const P = g.players[MEP], base = trMine().length > 0, name = k => S.RACES[k].name, ks = Object.keys(S.RACES), ask = ks.find(k => k !== P.race && trAsked(k));
+  const tip = k => k === P.race ? 'The race you play' : `Start the test room again as ${name(k)}, on the same map and in the same Age.${base ? ' Your buildings go; what they cost comes back as Material' : ''}`;
+  return `<div class="tra trr" role="group" aria-label="Your race"><span aria-live="polite">${ask ? `<em>Press ${esc(name(ask))} again to start over</em>` : `Race <em>${esc(name(P.race))}</em>`}</span>
+    <div>${ks.map(k => `<button data-trace="${k}" class="${k}${k === P.race ? ' on' : k === ask ? ' ask' : ''}" aria-pressed="${k === P.race}" aria-label="${esc(name(k))}" title="${esc(name(k))}. ${tip(k)}"><i></i></button>`).join('')}</div></div>`;
 }
 function trAges() {
   const P = g.players[MEP], base = trMine().length > 0, ask = [1, 2, 3, 4, 5].find(a => a < P.age && trAsked(a));
@@ -3498,6 +3521,7 @@ function trRender(force) {
   for (const u of g.units) if (u.alive && u.side === ME && !u.crewOf) units++;
   const wall = g.test.wall, R = g.players[1 - MEP] || g.players[1], coast = !!(g.map && g.map.kind === 'coast');
   const h = `<div class="hp-head"><span>Test room</span></div><div class="trb">
+    ${trRaces()}
     ${trAges()}
     <button data-test="testClear" title="Every unit of yours on the field is gone at once, so the red base can rebuild (K)">Clear my units <small class="mono">${units}</small> <span class="kbd">K</span></button>
     <button data-test="testWall" class="${wall ? 'on' : ''}" title="${wall ? 'Drop the wall across the middle: your units' + (coast ? ' and ships' : '') + ' march on the red base' : 'Raise the wall across the middle' + (coast ? ', on land and across the sea' : '') + ': your units stop there and attack it'}">Middle wall: ${wall ? 'up' : 'down'}</button>
@@ -3511,8 +3535,9 @@ trBox.addEventListener('pointerdown', () => { trPress = true; });
 window.addEventListener('pointerup', () => { trPress = false; });
 window.addEventListener('pointercancel', () => { trPress = false; });
 trBox.addEventListener('click', e => {
-  const m = e.target.closest('[data-map]'); if (m && g && g.test) { testMap = m.dataset.map; testAge = g.players[MEP].age; newMatch(false, testMap, true); setPaused(false); return; } // the other map: a new test room, in the same Age
+  const m = e.target.closest('[data-map]'); if (m && g && g.test) { testMap = m.dataset.map; testAge = g.players[MEP].age; newMatch(false, testMap, { races: g.players.map(Q => Q.race) }); setPaused(false); return; } // the other map: a new test room, in the same Age, with the same races
   const ag = e.target.closest('[data-tage]'); if (ag && g && g.test) { trPick(+ag.dataset.tage); return; }
+  const rc = e.target.closest('[data-trace]'); if (rc && g && g.test) { trRace(rc.dataset.trace); return; }
   const b = e.target.closest('[data-test]'); if (!b || !g || !g.test) return;
   testAct(b.dataset.test, b.dataset.test === 'testMat' ? [10000] : []);
 });

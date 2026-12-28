@@ -348,6 +348,12 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 /* test room */
 #testroom{width:216px}#testroom .trb{gap:5px;padding:4px 0 2px}#testroom button{padding:5px 9px;font:600 var(--t3)/1.2 var(--f-ui);letter-spacing:.01em;text-transform:none}#testroom button small{color:var(--gold)}#testroom button.on small{color:inherit}
 #testroom .tra em{color:var(--gold-hi)}#testroom .tra>span{color:var(--soft);font-size:var(--t3)}#testroom .tra button{font-size:var(--t3)}#testroom .tra button.ask{color:#fff;border-image-source:var(--art-red)}#testroom p{font-size:var(--t5);color:var(--soft)}
+/* the test room's race buttons: the faces of the title screen */
+#testroom .trr>div{grid-template-columns:repeat(4,1fr)}#testroom .trr button{padding:3px;min-width:0}
+#testroom .trr i{display:block;width:100%;height:32px;background:#10151d 50% 12%/cover no-repeat;opacity:.72}#testroom .trr :is(button:hover,.on,.ask) i{opacity:1}
+#testroom .trr .human i{background-image:url(../assets/ui/menu-face-human.webp)}#testroom .trr .orc i{background-image:url(../assets/ui/menu-face-orc.webp)}
+#testroom .trr .elf i{background-image:url(../assets/ui/menu-face-elf.webp)}#testroom .trr .dwarf i{background-image:url(../assets/ui/menu-face-dwarf.webp)}
+@media (max-height:480px){#testroom .trr i{height:22px}#testroom .trb{gap:3px}#testroom .trb>p{display:none}} /* (a phone on its side: every button stays on the screen) */
 
 /* ---------- the open building's panel ---------- */
 #selpanel{width:344px;padding:3px;border-image:var(--art-slim) 32 fill/16px/5px stretch;box-shadow:0 6px 18px rgba(0,2,8,.42)}
