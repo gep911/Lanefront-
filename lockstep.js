@@ -18,7 +18,7 @@ const own = (s, pl, id) => s.buildings.find(b => b.id === id && b.alive && b.pl 
 const owned = (s, pl, v) => { const want = new Set((Array.isArray(v) ? v : [v]).slice(0, 80).map(int)); return s.buildings.filter(b => want.has(b.id) && b.alive && b.pl === pl && !b.hq); };
 // a support building whose doctrine raises sell refunds: sold last, so the bonus still counts for the rest of the selection
 const refunds = b => !!(b.def.family && b.cons == null && (b.picks || []).some(i => { const x = S.SUPPORT[b.def.family].specs[i]; return x && x.fx && x.fx.refund; }));
-const HOST_ONLY = new Set(['ai', 'speed', 'kick']);
+const HOST_ONLY = new Set(['ai', 'speed', 'kick', 'tidy']);
 
 // ---------- pausing a match with friends (GEP 2026-12-23) ----------
 // One player asks for a pause and the other people in the match answer. At least half of them saying yes pauses the game, so in a
@@ -158,7 +158,8 @@ const ORDERS = {
     (a[0] ? q.yes : q.no).push(c.id);
     settleAsk(s); return null;
   },
-  // host only: game speed, and handing a seat to the AI while its player is away (and back)
+  // host only: before a snapshot of a big map (terrain.js, settled), game speed, and handing a seat to the AI while its player is away (and back)
+  tidy: s => { if (s.map && S.Terrain) S.Terrain.tidy(s.map); return null; },
   speed: (s, c, a) => { s.speed = [1, 2, 4].includes(int(a[0])) ? int(a[0]) : 1; },
   ai: (s, c, a) => { const t = s.cmdrs && s.cmdrs[int(a[0])]; if (t) { const back = t.ai && !a[1]; t.ai = !!a[1]; t.away = !!a[1] && !!a[2]; t.next = s.t + 1; if (back) S.aiHandBack(s, t.pl); } }
 };
@@ -267,6 +268,6 @@ function cut(text, max) {
 // Fingerprint of this file and the simulation: players on different versions cannot play together.
 const VERSION = (() => { const src = String(lanefrontLockstep); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return S.FINGERPRINT + '.' + (h >>> 0).toString(36) + (S.agents ? '.' + S.agents.FINGERPRINT : ''); })(); // (the Impossible opponents' plans are part of the simulation)
 
-const api = { exec, seatOf, ORDERS, HOST_ONLY, pauseTick, voters, canResume, ASK_S, ASK_AGAIN, PAUSE_S, snapshot, restore, hash, WIRE_MAX, wireSize, cut, VERSION };
+const api = { exec, seatOf, ORDERS, HOST_ONLY, pauseTick, voters, canResume, ASK_S, ASK_AGAIN, PAUSE_S, snapshot, restore, b64, unb64, hash, WIRE_MAX, wireSize, cut, VERSION };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lockstep = api;
 })(typeof window !== 'undefined' ? window : globalThis);

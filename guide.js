@@ -28,7 +28,7 @@ const aaW = d => !!(d && d.weapons && d.weapons.some(w => w.type === 'aa')); // 
 // in its build bar tab), { open: building id } (open its panel), { tab: category } (show that tab), { market: true } (open the
 // HQ's perk market).
 function tips(S, g, pl, k, mem) {
-  // pl: my player. On the lane that is my side; on the 2v2 island each side has two players, each with its own base and Material
+  // pl: my player. On the lane that is my side; on the island and in the valleys each side has two or three, each with its own base and Material
   const side = g.players[pl] ? g.players[pl].side : pl, own = o => (o.pl != null ? o.pl : o.side) === pl;
   mem = mem || {};
   const was = mem.was || new Set(), out = [];
@@ -75,6 +75,8 @@ function tips(S, g, pl, k, mem) {
     if (u && d.cat === 'spawner' && !u.support && !u.scout) foeProd += u.cost * (d.count || 1) * (1 + 0.25 * ((o.level || 1) - 1)) / u.cycle;
   }
   const seenFoes = g.units.filter(u => u.alive && u.side === foe && (!g.fog || S.visible(g, side, u)));
+  // with several bases a side every army parts evenly between those that stand: at mine comes the enemy team's total by their number
+  const share = g.players.length > 2 ? 1 / Math.max(1, S.teamOf(g, side).filter(Q => S.hqOf(g, Q.id)).length) : 1; foeProd *= share;
 
   // ---- Energy / Manpower: short now, short once the buildings going up are finished, almost used up, or far more than needed ----
   // when a supply building was last added (the surplus tip is for building too many, not for a surplus left by lost spawners)
@@ -128,7 +130,7 @@ function tips(S, g, pl, k, mem) {
     add('army0', 86, 'warn', 'No unit buildings yet',
       `Nothing holds your lane. Build a unit building: ${an(name(spawnKey))} (${num(B[spawnKey].cost)}) is the cheapest. Units march out on their own.`, { build: spawnKey });
   else if (spawners && !atCap && need > 0) {
-    const r = prod / need, foeN = foeProd > P.income * 0.8 ? ` The enemy's unit buildings you have seen make about ${num(foeProd)}/s.` : '';
+    const r = prod / need, foeN = foeProd > P.income * 0.8 ? ` The enemy's unit buildings you have seen ${share < 1 ? 'send your base' : 'make'} about ${num(foeProd)}/s.` : '';
     const what = `Your unit buildings train ${num(prod)} Material worth of units a second; aim for about ${num(need)}.${foeN}`;
     const fix = oldSp.length ? ` Upgrade your older unit buildings to Age ${age}, or build new ones.` : ' Build another unit building.';
     if (r < (was.has('army') ? 0.65 : 0.55)) add('army', 80, 'warn', 'Your army is falling behind', what + fix, oldSp.length ? { open: oldSp[0].id } : { tab: 'spawner' });
@@ -202,7 +204,7 @@ function tips(S, g, pl, k, mem) {
       aaKey ? `Rifles, guns and cannons cannot. Build ${an(name(aaKey))} (Defenses)${fKey ? ` or ${an(name(fKey))} (Units)` : ''}.` : `Nothing in Age ${age} can hit them: advance to Age 2 for anti-air.`,
       aaKey ? { build: aaKey } : { open: hq.id }, 10);
   // enemy artillery outranges every defense: from Age 4 a building shoots its shells down (GEP 2026-12-24)
-  const ramKey = ofAge('defense', d => d.ram)[0], foeArty = seenFoes.filter(u => u.def.weapons[0] && S.shellOf(u.def.weapons[0])).reduce((a, u) => a + u.cost, 0);
+  const ramKey = ofAge('defense', d => d.ram)[0], foeArty = share * seenFoes.filter(u => u.def.weapons[0] && S.shellOf(u.def.weapons[0])).reduce((a, u) => a + u.cost, 0);
   if (ramKey && foeArty > 0.7 * B[ramKey].cost && !mine.some(b => b.def.ram))
     add('arty', 74, 'warn', 'Enemy artillery in range of your base',
       `It fires from farther than your defenses reach. ${An(name(ramKey))} (${num(B[ramKey].cost)}) stops many of its shells in the air.`, { build: ramKey }, 10);
@@ -220,8 +222,7 @@ function tips(S, g, pl, k, mem) {
     'There is no room left on your land up to the build line (in front of it stand walls only). Grow by upgrades now: levels, and older buildings to your Age. Selling a weak building frees its ground.');
 
   // ---- seeing the enemy, and support buildings once the army is going ----
-  const foeHq = g.buildings.find(b => b.hq && b.alive && b.side === foe);
-  const scouted = foeHq && ((!g.fog || S.visible(g, side, foeHq)) || (memo && memo.has(foeHq.id)));
+  const scouted = g.buildings.some(b => b.hq && b.alive && b.side === foe && known(b)); // (with several enemy bases: one of them)
   const scoutKey = cheapest(ofAge('intel', d => d.unit));
   if (t > 120 && !scouted && !mine.some(b => b.def.cat === 'intel') && scoutKey)
     add('scout', 30, 'tip', 'You have not seen the enemy base',

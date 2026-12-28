@@ -99,7 +99,7 @@ function* rim(T, step, go, tower, gate) {
     for (; k < 40 && t < t1 - 52; k++) { let a = Math.min(t1, t + 54 + H(salt, k) * 70); if (keep != null && t <= keep + 26 && a > keep - 26) a = Math.max(a, Math.min(t1, keep + 30)); L.push([a, o]); const p = keep != null && Math.abs(a + 12 - keep) < 46 ? o : (o > most * 0.5 ? H(salt + k, 7) * 0.5 : 0.45 + H(salt + k, 7) * 0.55) * most, d = Math.abs(p - o) * 0.6 + 2; if (a > t1 - 30) { t = t1; break; } t = a + d; o = p; L.push([t, o]); }
     if (t < t1) L.push([t1, o]); return L;
   };
-  const lines = []; for (const [s, sea] of [[-1, N], [1, Z]]) if (!sea) { const g = T.plan.gates.find(x => x.out === s), v = s < 0 ? 21 : 715; lines.push({ s, P: run(c, u1, s + 3, 25, g && g.u).map(([t, o]) => [t, v + s * o]), g }); }
+  const lines = []; for (const [s, sea] of [[-1, N], [1, Z]]) if (!sea) { const g = T.plan.gates.find(x => x.out === s), v = s < 0 ? 21 : 715; lines.push({ s, P: run(c, u1, s + 3, T.shut && T.shut[s < 0 ? 'north' : 'south'] ? 9 : 25, g && g.u).map(([t, o]) => [t, v + s * o]), g }); } // (along the foot of a ridge it keeps closer: the rock begins some 20 px out)
   const up = lines.find(l => l.s < 0), dn = lines.find(l => l.s > 0); if (!q) { const a = up ? up.P[0][1] : 24, z = dn ? dn.P[0][1] : 712, P = run(a, z, 9, 22).map(([t, o]) => [c - o, t]); P[0][0] = P[P.length - 1][0] = c; lines.push({ s: 0, P }); }
   for (const { s, P, g } of lines) {
     for (let k = 0; k + 1 < P.length; k++) {
@@ -628,8 +628,8 @@ const farBush = (T, u, v, s = 1) => { const t = 1.15 + 0.4 * T.H(u, v, 6); T.put
 export function* OUTSIDE(T) {
   const S = T.S, q = T.sea, F = T.field, age = T.age, L = OUTER[age], LX = S.LAND_X || 0, spots = T.plan.spots;
   const row = (a, b, k) => { const l = dist(a, b), n = Math.round(l / 19), out = [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]; for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, w = Math.sin(i * 1.3 + k * 9) * 1.6, u = a[0] + (b[0] - a[0]) * t + out[0] * w, v = a[1] + (b[1] - a[1]) * t + out[1] * w, h = T.H(u, v, 161); if (h < 0.16 || F.way(u, v) < 4) continue; if (h < 0.7 || age === 4) T.put('fhedge', farHedge, 5, u, v, out, 1.06 + h * 0.3, null, UP(90, 'tree')); else if (h < 0.86) T.put(age < 5 ? 'kwall' : 'kblack', age < 5 ? lowWall : curb('black', 'black'), 4, u, v, out, 1.4, null, UP(200, 'stone', { sy: 0.8 })); else farBush(T, u, v, 1.15); } };
-  for (const [s, sea, v0] of [[-1, q && q.north, 21], [1, q && q.south, 715]]) {
-    if (sea) continue; const g = T.plan.gates.find(x => x.out === s); let u = LX + 4 + T.H(s, 1, 150) * 14, i = 0, tents = false;
+  for (const [s, no, v0] of [[-1, (q || T.shut || {}).north, 21], [1, (q || T.shut || {}).south, 715]]) { // (no: the sea or a ridge)
+    if (no) continue; const g = T.plan.gates.find(x => x.out === s); let u = LX + 4 + T.H(s, 1, 150) * 14, i = 0, tents = false;
     for (; u < S.BUILD_X + 24; i++) {
       const w = 70 + T.H(i, s, 151) * 26, m = u + w / 2, v = v0 + s * (90 + (T.H(i, s, 152) - 0.5) * 14), h = T.H(i, s, 153); let r = 99; for (const a of [-28, 0, 28]) for (const b of [-24, 0, 24]) r = Math.min(r, F.way(m + a, v + b));
       if (T.full()) return;

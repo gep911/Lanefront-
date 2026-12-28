@@ -70,14 +70,14 @@ function newMatch(backdrop, map, test) {
   ME = 0; MEP = 0; MYSEAT = 0; MYK = 0; if (V3) View3D.setSide(0);
   endAim(false); scenario = null; sel = null; closeMenu(); setPlace(null); started = true;
   $('screen').hidden = true; $('codex').hidden = true;
-  // map: 'island' for a 2v2 on the island map (you and an AI ally against two AIs), else the lane
+  // map: 'island' for a 2v2 on the island map (you and an AI ally against two AIs), 'valleys' for a 3v3, else the lane
   // test: a test room, in the Age and with the race last picked there; { age, wall, mat, seed, races } starts one that carries those over (trStart)
-  // races (GEP 2026-12-18): yours and the AI's from the title screen; on the island your AI ally plays your race
+  // races (GEP 2026-12-18): yours and the AI's from the title screen; in a team game your AI allies play your race
   const mine = raceSel('race', 'human'), foe = raceSel('airace', 'random');
   const tr = test && backdrop !== true ? Object.assign({ wall: true, age: testAge }, test) : null;
   matchSeed = tr && tr.seed || (Math.random() * 1e9) | 0;
   g = S.createGame({ mode: 'match', difficulty: $('diff').value, seed: matchSeed, map: backdrop === true ? 'coast' : map || mapSel(),
-    races: backdrop === true ? ['random', 'random'] : tr && tr.races || [tr && testRace || mine, foe, mine, foe], test: tr || undefined });
+    races: backdrop === true ? ['random', 'random'] : tr && tr.races || [tr && testRace || mine, foe, mine, foe, mine, foe], test: tr || undefined });
   lastAge = g.players[MEP].age; // (a test room can open in a later Age: nothing to announce)
   lastHud = ['', '']; lastMk = ''; $('perks').hidden = true;
   FX.reset(); if (V3) { View3D.reset(); View3D.home(); }
@@ -92,8 +92,8 @@ function startBanner() {
   const m = g.map, P = g.players[MEP];
   if (g.test) { banner(`Test room · ${m && m.kind === 'coast' ? 'Coast' : 'Inland'}${P.age > 1 ? ' · Age ' + P.age : ''}`, 'Red only defends: its HQ cannot fall', testNote(m && m.kind === 'coast'), 7000); return; }
   const L = m && m.lands, two = L && new Set(L).size > 1; // (race lands, GEP 2026-12-21: each side fights from its own race's land)
-  const land = !two ? (MAP_NOTE[m && m.theme] || '') : m.kind === 'island' ? 'Each player\'s corner is the land of their race.' : 'Each side fights from its own race\'s land. ' + [...new Set(L)].map(r => LAND_NOTE[r]).join(' ');
-  const note = m ? (m.kind === 'island' ? ISLE_NOTE + ' ' : m.kind === 'coast' ? COAST_NOTE + ' ' : '') + land : '';
+  const land = !two ? (MAP_NOTE[m && m.theme] || '') : m.kind === 'island' ? 'Each player\'s corner is the land of their race.' : m.kind === 'valleys' ? 'Each valley is the land of its player\'s race.' : 'Each side fights from its own race\'s land. ' + [...new Set(L)].map(r => LAND_NOTE[r]).join(' ');
+  const note = m ? (m.kind === 'island' ? ISLE_NOTE + ' ' : m.kind === 'valleys' ? VALE_NOTE + ' ' : m.kind === 'coast' ? COAST_NOTE + ' ' : '') + land : '';
   banner(m ? m.name : `Age 1 · ${eraOf(1, P)}`, 'Perks are for sale at your HQ · P', note, 7000);
 }
 function raceSel(id, def) { const e = $(id); return e && e.value || def; }
@@ -1044,21 +1044,26 @@ function tap3d(e) {
 
 // ---------- HUD (top bar, perk picker) ----------
 const pct = (a, b) => Math.max(0, Math.min(100, a / b * 100));
+// Where a player's base lies among those of its side ('' with one a side). North is up on the player's own screen and minimap: the red
+// side sees the map turned round.
+const PLACES = [[''], ['north', 'south'], ['north', 'middle', 'south']];
+const placeOf = Q => { const l = PLACES[S.BASES - 1] || PLACES[0]; return l[ME ? l.length - 1 - Q.base : Q.base] || ''; };
+const inOrder = l => ME ? l.slice().reverse() : l; // a side's players from north to south
 function hudSide(side, enemy) {
   const P = g.players[side], hq = g.buildings.find(b => b.hq && (b.pl != null ? b.pl : b.side) === side); // (side: my player, or the enemy side)
   if (g.mode !== 'match') return side ? `<i class="ic ic-foe"></i><span class="k">Red</span><b class="mono">${g.units.filter(u => u.alive && u.side === 1).length} units</b>`
     : `<span class="agechip"><span class="ag"><b>Sandbox</b></span></span><div class="stat army"><i class="ic ic-army"></i><span class="k">Blue</span><b>${g.units.filter(u => u.alive && u.side === 0).length} <small>units</small></b></div>${scenario ? `<div class="stat"><i class="ic ic-kills"></i><span class="k">Scenario</span><b>${esc(scenario.n)}</b></div>` : ''}`;
-  if (enemy) { // one entry per enemy base (two on the island map)
-    const hqs = g.players.length > 2 ? S.teamOf(g, side).map(Q => g.buildings.find(b => b.hq && b.pl === Q.id)) : [hq], two = hqs.length > 1;
-    if (ME) hqs.reverse(); // (north is up on the player's own screen and minimap: the red side sees the map turned round)
-    return hqs.map((hq, i) => {
-      const name = `<i class="ic ic-foe"></i><span class="k">${two ? 'Enemy ' + (i ? 'south' : 'north') : 'Enemy'}</span>`;
-      if (two && (!hq || !hq.alive)) return name + '<span class="q">base fallen</span>';
+  if (enemy) { // one entry per enemy base (two on the island map, three in the valleys)
+    const foes = g.players.length > 2 ? inOrder(S.teamOf(g, side)) : [P], many = foes.length > 2, icon = '<i class="ic ic-foe"></i>'; // (three: the word Enemy once, or the row is too long)
+    return (many ? `${icon}<span class="k">Enemy</span>` : '') + foes.map(Q => {
+      const hq = g.buildings.find(b => b.hq && (b.pl != null ? b.pl : b.side) === Q.id), at = placeOf(Q);
+      const name = many ? `<span class="k at">${at}</span>` : `${icon}<span class="k">Enemy${at && ' ' + at}</span>`;
+      if (at && (!hq || !hq.alive)) return name + `<span class="q">${many ? 'fallen' : 'base fallen'}</span>`;
       const known = hq && (S.visible(g, ME, hq) || g.seen[ME].has(hq.id));
       const m = hq && g.seen[ME].get(hq.id);
       const f = hq && S.visible(g, ME, hq) ? hq.hp / hq.maxHp : m ? m.hp / m.maxHp : null;
-      return `${name}${known ? `<b class="mono">Age ${m ? m.age : hq.age}</b>` : '<span class="q">Base not scouted</span>'}${f != null ? `<span class="bar" title="Enemy HQ, last seen"><i style="width:${pct(f, 1)}%"></i></span>` : ''}`;
-    }).join(two ? '<span class="sep"></span>' : '');
+      return `${name}${known ? `<b class="mono">Age ${m ? m.age : hq.age}</b>` : `<span class="q">${many ? 'not scouted' : 'Base not scouted'}</span>`}${f != null ? `<span class="bar" title="Enemy HQ, last seen"><i style="width:${pct(f, 1)}%"></i></span>` : ''}`;
+    }).join('<span class="sep"></span>');
   }
   const pow = P.age <= 2 ? 'Manpower' : 'Energy', RN = S.RACES && S.RACES[P.race], up = hq && hq.alive, hp = up ? Math.ceil(hq.hp / hq.maxHp * 100) : 0;
   // the Age: its medallion's ring fills with the research, or with the Material saved for it
@@ -1084,13 +1089,14 @@ function chipFit() {
   el.style.setProperty('--k', CHIPS.k + 'px');
 }
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
-// the island map: my ally's base (its own Age and HQ)
+// team maps: each ally's base (its own Age and HQ), by the name of the person who plays there; an AI, with more than one ally, by the
+// place of its base. Two allies stand one over the other in the room of one.
+const personAt = Q => { const c = g.cmdrs && g.cmdrs.find(x => x.pl === Q.id && x.k === 0); return c && !c.ai ? c.name : ''; };
 function allyStat() {
   if (g.players.length < 3) return '';
-  return S.teamOf(g, ME).filter(Q => Q.id !== MEP).map(Q => {
-    const hq = g.buildings.find(b => b.hq && b.pl === Q.id), c = g.cmdrs && g.cmdrs.find(x => x.pl === Q.id && x.k === 0), up = hq && hq.alive;
-    return `<div class="stat hqs ally" title="Your ally's base"><i class="ic ic-shield"></i><span class="k">Ally${c && !c.ai ? ' ' + esc(c.name) : ''} <b class="num">${up ? 'Age ' + Q.age : ''}</b></span>${up ? `<span class="bar"><i style="width:${pct(hq.hp, hq.maxHp)}%"></i></span>` : '<b><small>base fallen</small></b>'}</div>`;
-  }).join('');
+  const l = inOrder(S.teamOf(g, ME)).filter(Q => Q.id !== MEP).map(Q => { const hq = g.buildings.find(b => b.hq && b.pl === Q.id); return { age: 'Age ' + Q.age, who: esc(personAt(Q)), at: placeOf(Q), hp: hq && hq.alive ? pct(hq.hp, hq.maxHp) : null }; });
+  if (l.length > 1) return `<div class="stat allies" title="Your allies' bases: how their HQs stand, and their Ages"><i class="ic ic-shield"></i>${l.map(a => `<span class="k">${a.who || 'Ally ' + a.at}</span>${a.hp != null ? `<span class="bar"><i style="width:${a.hp}%"></i></span><b class="num">${a.age}</b>` : '<span class="q">base fallen</span>'}`).join('')}</div>`;
+  return l.map(a => `<div class="stat hqs ally" title="Your ally's base"><i class="ic ic-shield"></i><span class="k">Ally${a.who && ' ' + a.who} <b class="num">${a.hp != null ? a.age : ''}</b></span>${a.hp != null ? `<span class="bar"><i style="width:${a.hp}%"></i></span>` : '<b><small>base fallen</small></b>'}</div>`).join('');
 }
 let lastHud = ['', ''], lastMk = '';
 const clock = v => { const n = Math.max(0, Math.ceil(v)); return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); };
@@ -2242,6 +2248,7 @@ if (S.Terrain && $('terr')) $('terr').innerHTML = '<tr><th>Moves as</th><th>Wood
   S.Terrain.rules().map((r, m) => `<tr><td>${esc(r.mob)} <span class="mute">(${esc(MOB_EG[m] || '')})</span></td>${['woods', 'house', 'wall', 'water', 'deep', 'mud', 'rocks', 'mountain'].map(k => `<td style="color:${/crush/.test(r[k]) ? 'var(--amber)' : /round/.test(r[k]) ? 'var(--dim)' : 'inherit'}">${esc(r[k])}</td>`).join('')}</tr>`).join('');
 const COAST_NOTE = 'A sea runs along the south of the lane: build on the shore, the quay at the water (Sea tab), for fishing boats, warships, submarines, support ships and harbor forts. Only ships, aircraft, artillery and strikes can hit a ship, and only artillery ships reach the land. Bombers fly out over the sea for enemy ships; fighter ships and carriers shoot back at them. Sea defenses hit every ship and submarine in their reach, and nothing on land. Only submarines, support ships, sea defenses and strikes can hurt a submarine, and a strike (strategic bombers, ICBM, orbital lance, plasma bolt) sinks every ship and submarine in its blast. Artillery ships and carriers hold their own half of the sea.';
 const ISLE_NOTE = 'Two bases a side: the sea runs between you and your ally, and the only way across is the shallows round the island in the middle. Half of every army marches on each enemy base; a side loses when both its HQs fall. Warships cross the shallows; submarines, torpedoes, artillery ships and carriers cannot. Bombers go for enemy ships too.';
+const VALE_NOTE = 'Three bases a side and no water: a mountain ridge runs between you and each ally, and every valley opens into one big middle, where all the armies meet. Each army parts evenly between the three enemy bases; a side loses when all three of its HQs have fallen.';
 const MAP_NOTE = {
   Farmland: 'Villages, fields and hedged lanes between wooded ridges. Houses shelter infantry; armor goes round them or knocks them down.',
   Woodland: 'Thick forests and rocky ridges. Infantry hide among the trees; tanks crush a way through, wheels go round.',
@@ -2968,7 +2975,7 @@ $('pause').onclick = () => setPaused(!isPaused());
 $('lines').onclick = () => { lines = !lines; $('lines').classList.toggle('on', lines); };
 $('startB').onclick = () => { if (window.Net && Net.online()) Net.leave(); newMatch(false, mapSel()); setPaused(false); };
 $('onlineB').onclick = () => { $('screen').hidden = true; Net.show(true); };
-if ($('isleB')) $('isleB').onclick = () => { if (window.Net && Net.online()) Net.leave(); newMatch(false, 'island'); setPaused(false); }; // 2v2: you and an AI ally against two AIs
+if ($('isleB')) $('isleB').onclick = () => { if (window.Net && Net.online()) Net.leave(); newMatch(false, $('isleB').dataset.map || 'island'); setPaused(false); }; // a team game: you and your AI allies against as many AIs, on the map ui/title.js puts there
 $('resumeB').onclick = () => openScreen(false);
 $('sandB').onclick = () => { $('screen').hidden = true; $('codex').hidden = false; };
 if ($('testB')) $('testB').onclick = () => { if (window.Net && Net.online()) Net.leave(); newMatch(false, testMap, true); setPaused(false); }; // the test room (on the coast unless its panel switched it inland)
@@ -3995,10 +4002,16 @@ setInterval(() => { if (g) blRender(); }, 250);
 
 // ---------- strike alerts ----------
 let alertEl = null, alertT = 0;
+// With three bases a side the news says which ally it is about (a person by name, an AI by the place of its base) and which enemy base fell
+function whichBase(t, e) {
+  const Q = e.pl != null && g.players.length > 4 && g.players[e.pl]; if (!Q || !t) return t;
+  const at = { north: 'northern', middle: 'middle', south: 'southern' }[placeOf(Q)], who = personAt(Q);
+  return t.replace(/^Your ally/, who || `Your ${at} ally`).replace(/^An enemy base/, `The ${at} enemy base`);
+}
 function showAlert(e) {
   if (g.mode !== 'match') return;
   if (!alertEl) { alertEl = document.createElement('div'); alertEl.className = 'alert'; alertEl.setAttribute('role', 'status'); document.body.appendChild(alertEl); }
-  alertEl.textContent = e.own != null ? (e.side !== ME ? e.foe : e.pl != null && e.pl !== MEP ? e.ally || e.own : e.own) : e.text; // (island map: an ally's news)
+  alertEl.textContent = e.own != null ? (e.side !== ME ? whichBase(e.foe, e) : e.pl != null && e.pl !== MEP ? whichBase(e.ally || e.own, e) : e.own) : e.text; // (team maps: an ally's news)
   alertEl.classList.toggle('foe', e.local ? !!e.bad : e.side !== ME); alertEl.classList.add('show');
   clearTimeout(alertT); alertT = setTimeout(() => alertEl.classList.remove('show'), e.ms || (e.local ? 1800 : 3500)); JU('alert', alertEl, e);
 }
@@ -4047,7 +4060,7 @@ setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every op
 // the build bar to the right-hand margin, level with the bar's foot and never taller than the bar. The map fills the frame: it
 // may be drawn up to MM_FIT wider or taller than its true shape, and in a wider frame still, the sea at its two ends runs on.
 // When the bar in the middle of the window leaves less than the map needs at full height, the bar moves left (barFit).
-// (That is the lane and the coast. The island of 2v2 has a taller one: MM_ISLE.)
+// (That is the lane and the coast. The island of 2v2 and the valleys of 3v3 have a taller one: MM_ISLE, MM_VALE.)
 // Pings: mmPing({ x, y, kind, text }) rings a spot on the minimap and shows a one-line caption on it (a click on the caption
 // looks there). Two news so far: an enemy strike building scouted (strikeWatch above calls mmPing) and an enemy commander
 // from the HQ sighted (champion or warlord; MM_RULES). To ping something new, add a rule to MM_RULES: it is checked four
@@ -4080,8 +4093,9 @@ const mmPlays = () => !!(g && g.mode === 'match' && started && !$('topbar').hidd
 // Two bases a side (GEP 2026-12-28: "Add a mini map on the 2v2 map"). The island is more than twice as deep as the lane: no taller than the bar,
 // its four bases were a band a hundred pixels high, a third of a strip that was filled up with mirrored land. So there the map alone is the
 // picture, at its true shape, and it stands up out of the bar's row: MM_ISLE of the window's height, less where the room beside the bar is less.
-const MM_ISLE = 0.22, mmIsle = () => !!g && g.players.length > 2;
-const mmIsleW = () => Math.max(150, Math.min(360, innerHeight * MM_ISLE)) * S.W / S.H + MM_EDGE; // the frame's width at that height
+// (The valleys of 3v3 are deeper still and hold half as many armies again: MM_VALE.)
+const MM_ISLE = 0.22, MM_VALE = 0.27, mmIsle = () => !!g && g.players.length > 2;
+const mmIsleW = () => Math.max(150, Math.min(360, innerHeight * (S.BASES > 2 ? MM_VALE : MM_ISLE))) * S.W / S.H + MM_EDGE; // the frame's width at that height
 
 // The room the build bar leaves at its right for the minimap, gap included (barFit asks): the map's true shape at the bar's full
 // height. A narrow window: what the bar's own width leaves, down to a least size; past that the bar gives way. 0 with no minimap.
@@ -4203,6 +4217,14 @@ function mmLand(W, H) {
   r.globalCompositeOperation = 'source-atop'; for (let x = 0, i = 0; x < W; i++) { const w = (0.8 + 1.5 * mmR(i, 77)) * u, dark = i % 2; r.fillStyle = dark ? `rgba(40,26,14,${0.34 + 0.3 * mmR(i, 5)})` : `rgba(226,200,152,${0.10 + 0.34 * mmR(i, 9)})`; r.fillRect(x, 0, w, H); x += w; }
   r.globalCompositeOperation = 'source-over'; r.save(); r.translate(0, -tall); r.lineCap = 'round'; r.fillStyle = '#9aa060'; r.fill(rock.area); r.strokeStyle = '#d9cf96'; r.lineWidth = 1.5 * u; r.stroke(rock.edge); r.strokeStyle = 'rgba(39,26,14,.9)'; r.lineWidth = 0.75 * u; r.stroke(rock.edge); r.restore();
   c.save(); c.translate(3 * u, 1.6 * u); c.fillStyle = 'rgba(38,26,14,.40)'; c.fill(rock.area); c.restore(); ink(rock.edge, 'rgba(39,26,14,.85)', 1.6); c.drawImage(rc, 0, 0);
+  if (S.BASES > 2) { // the ridges between the valleys: a chain of peaks along their tops, the way maps draw mountains (a long bare top looked like a road from base to base)
+    const solid = (x, y) => [[0, 0], [-6, 0], [6, 0], [0, -4], [0, 3]].every(([a, b]) => { const i = Math.floor((x + a * u) / k), j = Math.floor((y + tall + b * u) / ky); return i < 0 || i >= nx || (j >= 0 && j < ny && T[j * nx + i] === 8); });
+    for (let y = 3 * u, j = 0; y < H; y += 3.1 * u, j++) for (let x = (j % 3 * 4.6 + 1) * u, i = 0; x < W + 6 * u; x += 14 * u, i++) {
+      const q = mmR(i + 7, j + 3), X = x + (mmR(i, j) - 0.5) * 5 * u, Y = y + (mmR(j + 5, i) - 0.5) * 2 * u, w = (3.9 + 2 * q) * u, h = (5.4 + 3.6 * q) * u, px = X + (mmR(i, j + 40) - 0.6) * w * 0.5; if (!solid(X, Y)) continue;
+      const face = (l, m, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(l, Y); c.lineTo(px, Y - h); c.lineTo(px + w * 0.16, Y - h * 0.45); c.lineTo(m, Y); c.closePath(); c.fill(); };
+      face(X - w, px, '#d8c594'); face(X + w, px, '#6b553a'); c.strokeStyle = 'rgba(39,26,14,.92)'; c.lineWidth = 0.9 * u; c.beginPath(); c.moveTo(X - w, Y); c.lineTo(px, Y - h); c.lineTo(X + w, Y); c.stroke();
+    }
+  }
   return cv;
 }
 // The ground: the land, and what can change on it (again when the map does: houses fall, woods are felled), and each base's land.
@@ -4289,9 +4311,9 @@ function mmCastle(c, x, y, s, col, q, dir = 1) {
   if (q) { c.font = `700 ${11 * u}px "Barlow Condensed",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 * u; c.strokeStyle = 'rgba(20,12,6,.9)'; c.strokeText('?', x, y); c.fillStyle = '#ffe9bc'; c.fillText('?', x, y); return; }
   mmFlag(c, x, y - 9.6 * u, 0.62 * u, col, dir, 5);
 }
-// Two bases a side: whose is whose, written under the castle. "You", an ally or an enemy by name if a person plays there, an AI ally as "Ally".
+// More than one base a side: whose is whose, written under the castle. "You", an ally or an enemy by name if a person plays there, an AI ally as "Ally".
 function mmName(c, P, m) {
-  const who = g.cmdrs && g.cmdrs.find(o => o.pl === P.id && o.k === 0), name = P.id === MEP ? 'You' : who && !who.ai ? who.name : P.side === ME ? 'Ally' : ''; if (!name) return;
+  const name = P.id === MEP ? 'You' : personAt(P) || (P.side === ME ? 'Ally' : ''); if (!name) return;
   const b = g.buildings.find(o => o.hq && o.pl === P.id), y = b && b.alive && MM.yards.find(q => q.pl === P.id); if (!b || !b.alive) return;
   const known = P.side === ME || S.visible(g, ME, b) || g.seen[ME].has(b.id), X = known || !y ? mmX(b.x) : (MM.mx + y.x * MM.mw) * MM.dpr, Y = known || !y ? mmY(b.y) : y.y * mmCv.height; // (an enemy's HQ my side has not found: under the castle with the question mark)
   c.font = `700 ${9.6 * m}px "Barlow Condensed",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'top'; c.lineJoin = 'round'; c.lineWidth = 3 * m; c.strokeStyle = 'rgba(16,10,5,.92)';

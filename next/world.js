@@ -291,7 +291,7 @@ export function createWorld(st, ctx) {
   const mixA = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
   // ---------------------------------------------------------------- race lands (GEP 2026-12-21)
-  // Each half of the map (the island: each quarter) is its player's race's land (terrain.js lays it out: map.lands, TR.landAt):
+  // Each half of the map (with several bases a side: each base's share of it) is its player's race's land (terrain.js lays it out: map.lands, TR.landAt):
   // the human farmland as before, a lush elven forest with golden and silver crowns, snowed-in dwarven highlands, barren orc
   // badlands with withered woods, red rock and murky water. Across the middle the ground blends over LAND_BAND.
   // A race-blind map (map.lands unset: tests, the counter sandbox) keeps the old look.
@@ -324,7 +324,7 @@ export function createWorld(st, ctx) {
   function landW(map, x, y, band = LAND_BAND) { // [[race, weight], ...] summing to 1 (null: a race-blind map)
     const L = map && map.lands; if (!L) return null;
     const t = sstep((x - S.W / 2) / band + 0.5);
-    const raw = map.kind !== 'island' ? [[L[0], 1 - t], [L[1], t]] : (() => { const u = sstep((y - map.midY) / band + 0.5); return [[L[0], (1 - t) * (1 - u)], [L[1], t * (1 - u)], [L[2], (1 - t) * u], [L[3], t * u]]; })();
+    const raw = [], n = TR.bandsOf(map); for (let k = 0, on = 1; k < n; k++) { const next = k + 1 < n ? sstep((y - TR.borderAt(map, k)) / band + 0.5) : 0, w = on * (1 - next); on = next; raw.push([L[2 * k], (1 - t) * w], [L[2 * k + 1], t * w]); } // (n bases a side, one below the other: the island 2, the valleys 3)
     const out = []; for (const [r, w] of raw) { if (w <= 0.002) continue; const e = out.find(o => o[0] === r); if (e) e[1] += w; else out.push([r, w]); }
     return out;
   }
@@ -570,7 +570,7 @@ export function createWorld(st, ctx) {
     t.clearRect(0, 0, w, h); t.filter = 'none';
     fields.build(map); { const [x, y, a, b] = fields.size(); planAt.value.set(X(x), Z(y), 1 / a, 1 / b); } fields.paint(t, F, PX); // (what the land is used for)
     // the lane: trodden in front of each base, fading into the meadow towards the middle
-    const LH = S.LANE_H || S.H, bands = S.BASE_DY > 0 ? [0, S.BASE_DY] : [0]; // (the coast is taller than its one base: the sea)
+    const LH = S.LANE_H || S.H, bands = Array.from({ length: S.BASES || 1 }, (_, k) => k * S.BASE_DY); // (the coast is taller than its one base: the sea)
     for (const oy of bands) {
       const top = oy + 36, bot = oy + LH - 36;
       for (const side of [0, 1]) { // trodden dirt in front of each base, fading out towards the middle (packed snow, dust: its land's)
@@ -1198,10 +1198,15 @@ export function createWorld(st, ctx) {
 
   // ---------------------------------------------------------------- the steep mountains (mountains.js) and what grows and lies on them
   const mountains = createMountains(grp, { noise, detail, X, Z });
+  // whose rock a mountain is of: its land's, every part by where it stands. The ridges between two bases of a side lie on the border: each is of one kind from end to end, one neighbour's or the other's
+  const rockOf = (map, m, x, y) => {
+    if (S.BASES > 2 && !m.center) for (let k = 0; k + 1 < S.BASES; k++) { const b = TR.borderAt(map, k); if (Math.abs(m.y - b) < 12) return wild(map, m.x, b + (hash01((map.seed | 0) * 7 + k) < 0.5 ? -60 : 60)); }
+    return wild(map, x, y);
+  };
   let farStacks = [];
   function buildMountains(map) {
     const list = []; farStacks = [];
-    for (const m of map.mtns || []) if (m.steep) m.parts.forEach((p, i) => list.push({ p, sh: shapeAt(m, p), hG, seed: (map.seed || 1) * 977 + m.id * 131 + i * 17 + 3, land: wild(map, p.x, p.y), root: m.parts[0], sibs: m.parts.filter(o => o !== p).map(o => ({ p: o, sh: shapeAt(m, o) })) }));
+    for (const m of map.mtns || []) if (m.steep) m.parts.forEach((p, i) => list.push({ p, sh: shapeAt(m, p), hG, seed: (map.seed || 1) * 977 + m.id * 131 + i * 17 + 3, land: rockOf(map, m, p.x, p.y), root: m.parts[0], sibs: m.parts.filter(o => o !== p).map(o => ({ p: o, sh: shapeAt(m, o) })) }));
     if (map.roll) { // more of them past the edge of the map (only to look at), lower the closer, so none stands in the camera's way
       const R = rng(map.seed * 401 + 9), fH = (x, y) => farH(map, x, y);
       for (let i = 0, n = 0; i < 260 && n < 30; i++) {
@@ -1221,7 +1226,7 @@ export function createWorld(st, ctx) {
   let dressPools = {};
   const TOPS = { human: [0.55, 'pine', 'leaf'], elf: [0.8, 'leaf', 'old'], dwarf: [0.4, 'pine', 'pine'], orc: [0.22, 'leaf', 'old'] }; // [how many, kinds]
   function dress(map, m) { // small trees on the flat tops, boulders broken off the cliffs at their feet
-    const R = rng(m.id * 131 + 7), land = wild(map, m.x, m.y), tops = TOPS[land];
+    const R = rng(m.id * 131 + 7), land = rockOf(map, m, m.x, m.y), tops = TOPS[land];
     let no = 0; // (each one's number on its mountain: wreckables.js knows it by that)
     const put = (key, make, a, wreck) => {
       const p = dressPools[key] || (dressPools[key] = make()); if (!p.n && !p.open) { p.begin(); p.open = true; } p.put(...a);

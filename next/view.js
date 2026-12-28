@@ -229,7 +229,7 @@ export async function createView(host, overlay, S, opt = {}) {
 
   // the weather: lightning, gusts and what they carry (storm.js)
   const stormSfx = opt.sfx !== false ? createStormSfx() : null;
-  const front = createFront(S), lowFog = createLowFog(S), hearth = createHearth(scene, S), rain = createRain(scene, camera); fx.onBlast = lowFog.blast; fx.onFire = hearth.fire; // the fog on the ground: units and blasts part it; lamplight at night
+  const front = createFront(S), lowFog = createLowFog(S), hearth = createHearth(scene, S), rain = createRain(scene, camera, S, TR); fx.onBlast = lowFog.blast; fx.onFire = hearth.fire; // the fog on the ground: units and blasts part it; lamplight at night
   const storm = createStorm(st, { S, scene, camera, fx, world, mat: mat.still, sound: () => stormSfx, level: () => level }), weatherOf = g => ((g.map && g.map.seed) || 7) % 997; // (each match has its own weather)
 
   // projectile models, built along +Y (the instance's fall and yaw lay them along their flight)
@@ -328,7 +328,8 @@ export async function createView(host, overlay, S, opt = {}) {
   const cam = { tx: 0, tz: 0, dist: 600, ry: 0, pitch: 0.92, home: true, side: 0, base: 0 };
   let ME = 0, MEP = 0, shX = 0, shY = 0, shT = 0; // (sh: the shake, how far it moves the view right and up, and its clock)
   const hfov = () => Math.atan(Math.tan(camera.fov * Math.PI / 360) * CW / CH);
-  const fitDist = () => S.W * 0.45 / Math.tan(hfov()) * Math.max(0.6, Math.sin(cam.pitch) * 0.95);
+  const lean = () => Math.max(0.6, Math.sin(cam.pitch) * 0.95), wideDist = () => S.W * 0.45 / Math.tan(hfov()) * lean();
+  const fitDist = () => S.BASES > 2 ? Math.max(wideDist(), S.H * 0.573 / Math.tan(camera.fov * Math.PI / 360) * lean()) : wideDist(); // (the valleys are nearly as deep as they are long: far enough off to see the bases at the top and the bottom at once)
   const yaw = () => (ME ? Math.PI : 0) + cam.ry;
   function clampCam() {
     cam.pitch = clamp(cam.pitch, 0.42, 1.45);
@@ -2289,7 +2290,7 @@ export async function createView(host, overlay, S, opt = {}) {
     setSide(side) { side = side ? 1 : 0; if (side === ME) return; ME = side; if (cam.home) homeView(); },
     side() { return ME; },
     focus(x, width, y) { cam.home = false; cam.dist = width / 2 / Math.tan(hfov()); cam.tx = X(x); cam.tz = y == null ? 0 : Z(y); },
-    zoomLevel() { return fitDist() / cam.dist; },
+    zoomLevel() { return wideDist() / cam.dist; },
     camera(c) { if (c) { cam.dist = c.dist; cam.tx = c.tx; cam.tz = c.tz; cam.home = !!c.home; if (c.ry != null) cam.ry = c.ry; if (c.pitch != null) cam.pitch = c.pitch; } return { dist: cam.dist, tx: cam.tx, tz: cam.tz, home: !!cam.home, ry: cam.ry, pitch: cam.pitch }; },
     slowmo(to = 0.05, hold = 0.35, back = 1.1, wait = 0) { PH.slowmo(to, hold, back, wait); }, // (for tests, and for whoever shows another big moment)
     quality(q, a) { if (q != null) setLevel(q >= 2 ? 4 : q >= 1 ? 3 : 2, a); return LEVELS[level].post; },

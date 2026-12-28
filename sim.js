@@ -14,6 +14,9 @@ const RACES = RC ? RC.RACES : { human: { name: 'Humanity', adj: 'Human', traits:
 // mountains above and below. Every unit heads for the middle, then the army splits in half between the two enemy bases.
 // Each player runs their own base: Age, perks, doctrines, faith and Material are theirs alone (GEP's choice); allies share
 // what their armies see. A base is always as deep as the lane (LANE_H); the second base of a side sits BASE_DY lower.
+// valleys (GEP 2026-12-28: "Make a 3v3 map with no water"; every team of three plays there): three bases a side, one below the other,
+// and dry land from edge to edge. A mountain ridge runs between every two neighbouring bases and out past their walls (terrain.js), so
+// each base lies in a valley of its own; the valleys open into one wide middle, and each army parts in thirds for the three enemy bases.
 // The size of the battlefield is per match: useMap sets it (createGame, and lockstep's restore after a snapshot).
 // Wider bases (GEP 2026-12-23: "expand the building area of top, bottom and behind the base by 2 more hexes"): two more rows of the
 // lock grid at the top and two at the bottom (SIDE each). A base is as deep as the lane, so the lane is that much wider too: its
@@ -39,16 +42,20 @@ const FRONT = 2 * CELL_W; // 88
 const FIELD = 1536;
 const BACK = 6 * CELL_W, MAP_W = 1008 + FIELD + 2 * BACK + 2 * FRONT, SEA_W = MAP_W + 2 * BACK_SEA, BASE_R = 440; // 264; 3248; 3728 (1008: a base from its HQ's back row to the build line, twice)
 const ISLE_H = 1344 + 4 * SIDE; // two bases a side, each as deep as the lane, and the sea between them as wide as it was
-const MAPS = { lane: { W: MAP_W, H: LANE_H, np: 2 }, coast: { W: SEA_W, H: LANE_H + COAST_H, land: LANE_H, np: 2, sea: true }, island: { W: SEA_W, H: ISLE_H, np: 4, sea: true, dy: ISLE_H - LANE_H } }; // np: players (bases); every seat has its own unit cap (unitCap)
-let W = MAP_W, H = LANE_H, TOP = 36, BOT = LANE_H - 36, MID = (TOP + BOT) / 2, BASE_DY = 0, HAS_SEA = false;
+const VALE_DY = 22 * CELL_H; // 880: from a valley's base to the next one's, 144 px of it for the ridge between them
+const MAPS = { lane: { W: MAP_W, H: LANE_H, np: 2 }, coast: { W: SEA_W, H: LANE_H + COAST_H, land: LANE_H, np: 2, sea: true }, island: { W: SEA_W, H: ISLE_H, np: 4, sea: true, dy: ISLE_H - LANE_H },
+  valleys: { W: MAP_W, H: LANE_H + 2 * VALE_DY, np: 6, dy: VALE_DY } }; // np: players (bases); every seat has its own unit cap (unitCap)
+let W = MAP_W, H = LANE_H, TOP = 36, BOT = LANE_H - 36, MID = (TOP + BOT) / 2, BASE_DY = 0, BASES = 1, HAS_SEA = false; // BASES: how many a side has, BASE_DY apart
 // Measured from a player's own end of the map, so they go by the map too: LAND_X where the land of a base begins (behind it the
 // back sea, or the end of the map), HQ_X its HQ, WALL_X its wall line, BASE_W its edge, the lock grid's first line GRID_X0, the
 // build line BUILD_X (17 columns of land: 9 behind the HQ, 2 of its own, 6 in front) and the end of the wall ground FRONT_X.
 let LAND_X, HQ_X, WALL_X, BASE_W, GRID_X0, BUILD_X, FRONT_X;
+// Which of a side's bases a row of the map belongs to (0 the top one): the map is parted halfway between every two neighbours.
+function bankOf(y) { let k = 0; while (k < BASES - 1 && y >= LANE_MID + (k + 0.5) * BASE_DY) k++; return k; }
 function useMap(kind) {
   kind = MAPS[kind] ? kind : 'lane';
   const m = MAPS[kind];
-  W = m.W; H = m.H; TOP = 36; BOT = (m.land || H) - 36; MID = (TOP + BOT) / 2; BASE_DY = m.dy || 0; HAS_SEA = !!m.sea;
+  W = m.W; H = m.H; TOP = 36; BOT = (m.land || H) - 36; MID = (TOP + BOT) / 2; BASE_DY = m.dy || 0; BASES = m.np / 2; HAS_SEA = !!m.sea;
   LAND_X = m.sea ? BACK_SEA : 0; HQ_X = LAND_X + BACK + 196; WALL_X = LAND_X + BACK + 438 + FRONT; BASE_W = LAND_X + BACK + BASE_R + FRONT;
   GRID_X0 = LAND_X + (BACK + 196 - CELL_W) % CELL_W; BUILD_X = GRID_X0 + 17 * CELL_W; FRONT_X = BUILD_X + FRONT; // (20: two grid lines run along the HQ's sides)
   return kind;
@@ -1326,6 +1333,7 @@ const rectsMeet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < 
 // The rows a player may build on: [top, bottom] in map y.
 function landBand(P) {
   const k = P ? P.base : 0;
+  if (BASE_DY && !HAS_SEA) return [TOP - 4 + k * BASE_DY, LANE_H - TOP + 4 + k * BASE_DY]; // the valleys: a base's own rows, as on the lane
   if (BASE_DY) return k ? [H / 2, BOT + 4] : [TOP - 4, H / 2]; // the island map: the sea arm between a side's two bases parts them
   return [TOP - 4, HAS_SEA ? H : BOT + 4]; // the coast: down to the water
 }
@@ -1554,20 +1562,38 @@ function autoSpot(s, pl, key) {
   const d = typeof key === 'string' ? BUILDINGS[key] : key, P = s.players[pl];
   if (!d || !P || (d.sea && !HAS_SEA)) return null;
   if (coverR(d)) return coverSpot(s, pl, d).p;
-  const T = takenGround(s);
+  const T = takenGround(s, P), known = roomKnown(s, P, T), [hx, hy] = footHalf(d), k = [footKind(d), cellsOf(d), hx, hy, d.fishing ? 1 : 0, d.cat === 'defense' && !d.arty ? 1 : 0, wallKind(d) ? 1 : 0].join();
+  if (known.has(k)) return known.get(k);
+  let spot = null;
   for (const p of aiSpots(P, d)) {
     const x = p.x != null ? p.x : quayX(s, P, d, p.y), y = p.y != null ? p.y : quayY(s, P, d, p.x);
-    if (x != null && y != null && spotFree(s, P, d, x, y, T)) return p.x != null && p.y != null ? p : { x, y };
+    if (x != null && y != null && spotFree(s, P, d, x, y, T)) { spot = p.x != null && p.y != null ? p : { x, y }; break; }
   }
-  return null;
+  known.set(k, spot);
+  return spot;
+}
+// What autoSpot and roomFor found out for each size of building, by player: it holds until a building on the player's land comes or goes or
+// the ground changes. A computer opponent asks for a spot some forty times each time it thinks, for a handful of sizes, and in a
+// full base every one of those searches ran through all of its land. (never part of the battle's state)
+const ROOM = new WeakMap();
+function roomKnown(s, P, T) {
+  let l = ROOM.get(s); if (!l) ROOM.set(s, l = []);
+  const ver = s.map ? s.map.ver : 0, r = l[P.id];
+  if (r && r.map === s.map && r.ver === ver && r.a.length === T.a.length && r.a.every((v, i) => v === T.a[i])) return r.known;
+  l[P.id] = { map: s.map, ver, a: T.a.slice(), known: new Map() };
+  return l[P.id].known;
 }
 // The same answer as !spotErr(), for the searches that try a thousand spots in a row: T holds the ground of every standing
-// building (takenGround: [x0, x1, y0, y1] each, n of them), and the one in the way of the last spot, which is most often in the
-// way of the next one too, is tried first. In a full late base each search used to work out every building's ground anew for
-// every spot: a stop of a tenth of a second whenever a computer opponent thought (GEP 2026-12-22).
-function takenGround(s) {
-  const T = { a: [], n: 0, hit: 0 };
-  for (const o of s.buildings) if (o.alive) takeGround(T, footRect(s, o.def, o.x, o.y));
+// building on the player's land (takenGround: [x0, x1, y0, y1] each, n of them), and the one in the way of the last spot, which is most
+// often in the way of the next one too, is tried first. In a full late base each search used to work out every building's ground anew
+// for every spot: a stop of a tenth of a second whenever a computer opponent thought (GEP 2026-12-22).
+function takenGround(s, P) {
+  const T = { a: [], n: 0, hit: 0 }, [y0, y1] = landBand(P);
+  for (const o of s.buildings) {
+    if (!o.alive) continue;
+    const R = footRect(s, o.def, o.x, o.y);
+    if ((P.side ? R.x1 > W - FRONT_X : R.x0 < FRONT_X) && R.y1 > y0 && R.y0 < y1) takeGround(T, R);
+  }
   return T;
 }
 function takeGround(T, R) { T.a.push(R.x0, R.x1, R.y0, R.y1); T.n++; }
@@ -1582,12 +1608,16 @@ function spotFree(s, P, d, x, y, T) {
 // another on the first free spots of its layout.
 const ROOM_D = { cat: 'support' };
 function roomFor(s, pl, n) {
-  const P = s.players[pl], T = takenGround(s);
+  const P = s.players[pl];
+  if (!P) return 0;
+  const T = takenGround(s, P), known = roomKnown(s, P, T), key = 'room ' + n;
+  if (known.has(key)) return known.get(key);
   let k = 0;
-  if (P) for (const p of aiSpots(P, ROOM_D)) {
+  for (const p of aiSpots(P, ROOM_D)) {
     if (k >= n) break;
     if (spotFree(s, P, ROOM_D, p.x, p.y, T)) { takeGround(T, footRect(s, ROOM_D, p.x, p.y)); k++; }
   }
+  known.set(key, k);
   return k;
 }
 // The spot nearest (x, y), within r, where this building fits, off the grid (Alt in the panel): a click a little off still
@@ -1609,8 +1639,8 @@ function nearSpot(s, pl, key, x, y, r) {
   return null;
 }
 // ---------- players and bases ----------
-// s.players has one entry per base: P.id its index, P.side its side (0 blue, 1 red), P.base which of the side's bases (0 top,
-// 1 bottom). Player p's side is p & 1 and its base p >> 1, so on the lane the players are just the two sides. Every building,
+// s.players has one entry per base: P.id its index, P.side its side (0 blue, 1 red), P.base which of the side's bases (0 the top
+// one). Player p's side is p & 1 and its base p >> 1, so on the lane the players are just the two sides. Every building,
 // mine and unit carries both: .side for the battle (who fights whom, who sees what) and .pl for its owner (whose Material,
 // Age, doctrines and perks). Functions that act for a player (build, sell, upgrade, ageUp, muster...) take the player index
 // where the lane code took the side; on the lane they are the same number.
@@ -1619,13 +1649,15 @@ const homeMid = (s, o) => { const P = s.players[plOf(o)]; return LANE_MID + (P ?
 const teamOf = (s, side) => s.players.filter(P => P.side === side); // a side's players
 function hqOf(s, pl) { return s.buildings.find(b => b.hq && b.pl === pl && b.alive) || null; }
 const sideHQ = (s, side) => s.buildings.find(b => b.hq && b.side === side && b.alive) || null; // any HQ still standing on that side
-// The enemy HQ a ground unit (or plane) marches on. On the island map half of every army goes for each enemy base (u.goal,
-// the enemy player), and all of it for the other base once one has fallen.
+// The enemy HQ a ground unit (or plane) marches on. With several bases a side every army parts evenly between the enemy bases
+// (u.goal, the enemy player); once one has fallen, those sent against it turn to the nearest that still stands.
 function goalHQ(s, u) {
   if (s.players.length < 3) return null;
   const hq = u.goal != null ? hqOf(s, u.goal) : null;
   if (hq) return hq;
-  const o = sideHQ(s, 1 - u.side); if (o) u.goal = o.pl;
+  let o = null, near = Infinity;
+  for (const b of s.buildings) if (b.hq && b.alive && b.side !== u.side) { const d = Math.abs(b.y - u.y); if (d < near) { near = d; o = b; } }
+  if (o) u.goal = o.pl;
   return o;
 }
 
@@ -1657,7 +1689,7 @@ function createGame(opts) {
   }
   // the ground between the bases: generated from the seed (terrain.js); each half (island: each quarter) is its player's race's
   // land (GEP 2026-12-21), mirror-symmetric when the races are the same; opts.lands false: the old race-blind maps (tests)
-  if (s.mode === 'match' && TR && opts.terrain !== false) s.map = TR.generate(opts.seed || 7, { W, H, TOP, BOT, BASE_W, BASE_DY, kind: mapKind, land: MAPS[mapKind].land, back: LAND_X, open: opts.terrain === 'open',
+  if (s.mode === 'match' && TR && opts.terrain !== false) s.map = TR.generate(opts.seed || 7, { W, H, TOP, BOT, BASE_W, BASE_DY, bases: BASES, kind: mapKind, land: MAPS[mapKind].land, back: LAND_X, open: opts.terrain === 'open',
     races: opts.lands === false ? null : s.players.map(P => P.race), relief: opts.lands !== false && opts.relief !== false }); // (relief false: the flat ground and round mountains of before 2026-12-23)
   if (s.mode === 'match') for (const P of s.players) {
     const hq = addBuilding(s, P.id, null, null);
@@ -1810,7 +1842,7 @@ function coverSpot(s, pl, d) { // pl: the player (see plOf)
   const goods = mine.map(o => ({ x: o.x, y: o.y, v: worth(o) * over(o.x, o.y) }));
   for (const [x, y, k = 1] of hits) goods.push({ x, y, v: 1000 * k * over(x, y) });
   let best = null, v = -1;
-  const spots = aiSpots(P, d), nGrid = spots.nLock, T = takenGround(s);
+  const spots = aiSpots(P, d), nGrid = spots.nLock, T = takenGround(s, P);
   for (let i = 0; i < spots.length; i++) {
     if (i === nGrid && best) break; // the grid had room: the lattice only when it is full
     const p = spots[i];
@@ -3156,8 +3188,8 @@ function flyPlane(s, u, t, dt) {
   else if (u.carrier != null) { const a = s.t * 0.7 + u.id * 1.3; tx = u.cx + dcos(a) * WING_CIRCLE; ty = u.cy + dsin(a) * WING_CIRCLE; } // over its carrier until something comes within reach (carrierTick)
   else if (u.def.patrol) {
     const line = u.side === 0 ? W - BASE_W - 260 : BASE_W + 260;
-    if ((u.side === 0 && u.x >= line - 80) || (u.side === 1 && u.x <= line + 80)) { tx = line + dcos(s.t * 0.5 + u.id) * 90; ty = MID + dsin(s.t * 0.5 + u.id) * 130; }
-    else { tx = line; ty = MID; }
+    if ((u.side === 0 && u.x >= line - 80) || (u.side === 1 && u.x <= line + 80)) { tx = line + dcos(s.t * 0.5 + u.id) * 90; ty = watchRow(s, u) + dsin(s.t * 0.5 + u.id) * 130; }
+    else { tx = line; ty = watchRow(s, u); }
   } else { const g = goalHQ(s, u); tx = g ? g.x : u.side === 0 ? W : 0; ty = g ? g.y : MID; }
   if (u.head == null) u.head = u.side === 0 ? 0 : Math.PI;
   const want = datan2(ty - u.y, tx - u.x);
@@ -3179,6 +3211,8 @@ function flyPlane(s, u, t, dt) {
   if (u.alt == null) u.alt = cruise;
   u.alt += Math.max((fried ? -28 : -70) * dt, Math.min(35 * dt, want_alt - u.alt));
 }
+// The row a side's fighters and gun skiffs keep their patrol in: the middle of the map; over the three valleys, the one each is sent to.
+function watchRow(s, u) { const g = BASES > 2 ? goalHQ(s, u) : null; return g ? g.y : MID; }
 // Where an aircraft's airfield is: the building it took off from (tests and sandbox units without one use their own side's base).
 function homeXOf(u) { return u.homeX != null ? u.homeX : (u.side === 0 ? BASE_W : W - BASE_W); }
 function homeYOf(s, u) { return u.homeY != null ? u.homeY : homeMid(s, u); } // the island map: its own base's middle line, not the map's
@@ -3498,13 +3532,13 @@ function updateSpecialists(s) {
       f.rof = Math.max(f.rof, (b.rof || 0) * k); f.dmg = Math.max(f.dmg, (b.dmg || 0) * k); f.rng = Math.max(f.rng, (b.rng || 0) * k * (u.arty ? ARTY_RANGE_K : 1)); f.dr = Math.max(f.dr, (b.dr || 0) * k);
     }
   }
-  // island map: a line on each bank of the channel (top, bottom), so healers and bearers keep with the half of the army they are in
-  if (sup || s.front) s.front = !sup ? null : s.players.length > 2 ? [[lineOf(s, 0, 0), lineOf(s, 0, 1)], [lineOf(s, 1, 0), lineOf(s, 1, 1)]] : [lineOf(s, 0), lineOf(s, 1)];
+  // several bases a side: a line in each band of the map (on the island each bank of the channel), so healers and bearers keep with the part of the army they are in
+  if (sup || s.front) s.front = !sup ? null : s.players.length > 2 ? [0, 1].map(side => Array.from({ length: BASES }, (_, k) => lineOf(s, side, k))) : [lineOf(s, 0), lineOf(s, 1)];
 }
 // Where a side's line stands: its leading combat units on the march (a quarter of them are further ahead, so one runaway rider
 // does not drag the healers along), and the middle of that line across the lane.
 function lineOf(s, side, bank) {
-  const dir = side === 0 ? 1 : -1, xs = [], fighter = u => u.alive && u.side === side && !u.fly && !u.sea && !u.hold && !u.def.support && !u.def.escort && !u.def.scout && u.weapons.length && (bank == null || (u.y < MID ? 0 : 1) === bank);
+  const dir = side === 0 ? 1 : -1, xs = [], fighter = u => u.alive && u.side === side && !u.fly && !u.sea && !u.hold && !u.def.support && !u.def.escort && !u.def.scout && u.weapons.length && (bank == null || bankOf(u.y) === bank);
   for (const u of s.units) if (fighter(u)) xs.push(u.x);
   if (!xs.length) return null;
   xs.sort((a, b) => dir * (b - a));
@@ -3529,8 +3563,14 @@ function suppLists(s) {
   for (const o of us) { if (o.def.support === 'aura') c.aura[o.side].push(o); else if (o.def.escort) c.esc[o.side].push(o); else if (!o.def.support && livingOf(o)) c.mend[o.side].push(o); }
   SUPP.set(us, c); return c;
 }
+// the line a healer, bearer or escort goes by: the one in its own band of the map, else the nearest there is
+function frontFor(s, u) {
+  const fs = s.front && s.front[u.side]; if (!Array.isArray(fs)) return fs;
+  const b = bankOf(u.y); for (let d = 0; d < fs.length; d++) { const f = fs[b - d] || fs[b + d]; if (f) return f; }
+  return null;
+}
 function supportSpot(s, u) {
-  const dir = u.side === 0 ? 1 : -1, fs = s.front && s.front[u.side], b = u.y < MID ? 0 : 1, f = fs && fs.x == null && Array.isArray(fs) ? fs[b] || fs[1 - b] : fs;
+  const dir = u.side === 0 ? 1 : -1, f = frontFor(s, u);
   if (!f) return { x: u.side === 0 ? WALL_X - 34 : W - WALL_X + 34, y: u.y };
   const back = f.x - dir * (u.def.support === 'heal' ? 70 : 50);
   let x = back, y = f.y + ((u.id % 3) - 1) * 45;
@@ -3572,7 +3612,7 @@ function groundReach(e) {
   return r;
 }
 function escortSpot(s, u, foes, air) {
-  const dir = u.side === 0 ? 1 : -1, fs = s.front && s.front[u.side], b = u.y < MID ? 0 : 1, f = fs && fs.x == null && Array.isArray(fs) ? fs[b] || fs[1 - b] : fs;
+  const dir = u.side === 0 ? 1 : -1, f = frontFor(s, u);
   if (!f) return { x: u.side === 0 ? WALL_X - 34 : W - WALL_X + 34, y: u.y };
   const R = rangeOf(u, u.weapons[0]), far = f.x - dir * R * ESC.far, near = f.x - dir * ESC.near;
   let x = f.x - dir * Math.max(ESC.min, Math.min(ESC.max, R * ESC.back)), y;
@@ -6308,7 +6348,7 @@ function step(s, dt) {
         tx = u.side === 0 ? W : 0; ty = u.y; march = true; // every unit marches from the moment it spawns (GEP 2026-12-16: no waves)
         const g = goalHQ(s, u); if (g) { tx = g.x; ty = g.y; } // island map: on the enemy base it was sent against, by way of the middle
         // Air-superiority fighters hold a patrol line short of the enemy base instead of flying into its defenses.
-        if (u.def.patrol) { const line = u.side === 0 ? W - BASE_W - 260 : BASE_W + 260; if ((u.side === 0 && u.x >= line) || (u.side === 1 && u.x <= line)) { tx = u.x; ty = MID + dsin(s.t + u.id) * 110; } }
+        if (u.def.patrol) { const line = u.side === 0 ? W - BASE_W - 260 : BASE_W + 260; if ((u.side === 0 && u.x >= line) || (u.side === 1 && u.x <= line)) { tx = u.x; ty = watchRow(s, u) + dsin(s.t + u.id) * 110; } }
       }
       // terrain (terrain.js): the next corner of the route round, through or over whatever is in the way
       const gx = tx, gy = ty;
@@ -6427,9 +6467,13 @@ function dpsVs(attDef, tgt) {
   }
   return Math.max(best, spell);
 }
+const WORTH = new WeakMap(); // by list of foes, a new one each time a computer player looks around: what each kind of unit came out at (it asks some twenty times a turn)
 function counterScore(U, foes) {
   // Enemy value this unit removes per unit of its own cost, weighted by how long it survives against them.
-  let sc = 0;
+  let known = WORTH.get(foes), sc = known && known.get(U);
+  if (sc != null) return sc;
+  if (!known) WORTH.set(foes, known = new Map());
+  sc = 0;
   for (const e of foes) {
     const ed = e.def || e;
     if (!ed.weapons || ed.scout || ed.support) continue;
@@ -6437,7 +6481,8 @@ function counterScore(U, foes) {
     const inc = dpsVs(ed, { cls: U.cls, armor: U.armor, age: U.age });
     sc += (e.cost || ed.cost) * off * Math.min(60, U.hp / (inc + 0.5));
   }
-  return sc / U.cost;
+  sc /= U.cost; known.set(U, sc);
+  return sc;
 }
 // The computer opponent (reworked 2026-12-16 after GEP: "way too weak, it needs to build eco more aggressively and try to
 // counter units that are attacking it"). Every AI_GAP seconds it gives up to AI_LEVEL[diff].acts orders, the most urgent first:
@@ -6504,16 +6549,19 @@ function aiWatch(s, side, m, hq) {
 function aiFoes(s, side, m) {
   const tm = s.players[side].side, foe = 1 - tm, fa = Math.max(...teamOf(s, foe).map(P => P.age)), comp = {}, ground = [], air = [], str = [];
   let artyV = 0, groundV = 0, airV = 0, aaV = 0, aaU = 0, defV = 0, strHp = 0, prod = 0;
-  for (const k in m.u) comp[k] = m.u[k];
+  // Three bases a side: every army parts evenly between the bases that stand, so this player meets the enemy team's total by the
+  // number of its own team's bases. Counted whole, it tried to match three players alone and never got to its Age-ups.
+  const K = BASES > 2 ? 1 / Math.max(1, teamOf(s, tm).filter(P => hqOf(s, P.id)).length) : 1;
+  for (const k in m.u) comp[k] = m.u[k] * K;
   for (const [, b] of s.seen[tm]) {
     if (!b.def || b.hq || b.def.sea) continue; // (the enemy's navy: aiNavy)
     if (b.def.unit && b.def.cat !== 'intel') {
       const d = b.def, U = UNITS[d.unit];
-      const p = U && !U.scout && !U.support ? U.cost * (d.count || 1) * (1 + SPAWN_COUNT * ((b.level || 1) - 1)) / U.cycle : 0; // army value per second
+      const p = U && !U.scout && !U.support ? U.cost * (d.count || 1) * (1 + SPAWN_COUNT * ((b.level || 1) - 1)) / U.cycle * K : 0; // army value per second
       if (p) { comp[d.unit] = (comp[d.unit] || 0) + p * 15; prod += p; }
     }
     if ((b.def.weapons && b.def.cat === 'defense') || b.def.cat === 'wall') {
-      const v = b.def.cost * (1 + 0.3 * ((b.level || 1) - 1));
+      const v = b.def.cost * (1 + 0.3 * ((b.level || 1) - 1)) * K;
       if (aaW(b.def)) aaV += v;
       str.push({ weapons: b.def.weapons || [], cls: 'str', armor: b.def.armor || STRUCT[b.age].armor, age: b.age, hp: b.maxHp, cost: v });
       if (b.def.arty && shelledAgo(s, s.players[side]) < 180) artyV += v; // its howitzers and batteries count once shells come down on this base (as built they only reach the field)
@@ -7829,9 +7877,9 @@ const api = { blankRecord, MID, altOf, explode, PERKS, PERK_KEYS, PERK_TAGS, PER
   // specialists: healers, banner bearers and battle mages
   specOf, specLines, keptOf, keepMax, rofOf, LIVING };
 // maps: the battlefield's size is per match (useMap), so these are read live, not copied at load
-for (const [k, f] of Object.entries({ W: () => W, H: () => H, TOP: () => TOP, BOT: () => BOT, MID: () => MID, BASE_DY: () => BASE_DY, HAS_SEA: () => HAS_SEA,
+for (const [k, f] of Object.entries({ W: () => W, H: () => H, TOP: () => TOP, BOT: () => BOT, MID: () => MID, BASE_DY: () => BASE_DY, BASES: () => BASES, HAS_SEA: () => HAS_SEA,
   LAND_X: () => LAND_X, HQ_X: () => HQ_X, BASE_W: () => BASE_W, GRID_X0: () => GRID_X0, BUILD_X: () => BUILD_X, FRONT_X: () => FRONT_X, HOME_FROM: () => FRONT_X })) Object.defineProperty(api, k, { get: f, enumerable: true });
-Object.assign(api, { useMap, MAPS, LANE_H, LANE_MID, plOf, hqOf, sideHQ, teamOf, goalHQ, watchOf, homeMid });
+Object.assign(api, { useMap, MAPS, LANE_H, LANE_MID, bankOf, plOf, hqOf, sideHQ, teamOf, goalHQ, watchOf, homeMid });
 Object.assign(api, { SEAS, NAVAL_UNITS, NAVAL_BUILDINGS, COAST_H, setWing, wingsOf, wingSize, wingUnit, WING_R, SHIP_ACC, seaLine }); // the sea (GEP 2026-12-19)
 // building land (GEP 2026-12-21: no build tiles): where a player may build, footprints, the AI's spots
 Object.assign(api, { BACK, FRONT, BACK_SEA, BASE_R, wallKind, WALL_HY, FOOT, CELL_W, CELL_H, footKind, footHalf, footRect, cellsOf, landBand, spotErr, autoSpot, nearSpot, lockSpot, snapLock, lockCells, quayY, quayX, quayFace, quaySpots, roomFor, buildRule, gridPos, NO_ROOM, groundOf, shoreY, shoreX });

@@ -60,8 +60,8 @@
 /* (the keyboard's place: a bright line and a light around the plate) */
 #screen button:focus{outline:none}
 #screen button:focus-visible{outline:none;border-radius:calc(var(--u)*13);box-shadow:0 0 0 max(4px,calc(var(--u)*5.5)) #ffe9b8,0 0 calc(var(--u)*20) max(6px,calc(var(--u)*9)) rgba(255,205,110,.6)}
-/* the medallions: one picture, eight signs in a row */
-.sg{--s:calc(var(--u)*50);display:block;width:var(--s);height:var(--s);background:url(../assets/ui/menu-signs.webp) calc(var(--n,0)*-1*var(--s)) 0/calc(var(--s)*8) var(--s) no-repeat}
+/* the medallions: one picture, nine signs in a row */
+.sg{--s:calc(var(--u)*50);display:block;width:var(--s);height:var(--s);background:url(../assets/ui/menu-signs.webp) calc(var(--n,0)*-1*var(--s)) 0/calc(var(--s)*9) var(--s) no-repeat}
 .mm-gold .sg{--s:calc(var(--u)*60)}
 /* the three small ones in a row */
 .mm-trio{display:grid;grid-template-columns:182fr 118fr 132fr;gap:calc(var(--u)*10)}
@@ -126,17 +126,18 @@
 .mm-races .tr > span{display:block}
 .mm-races .tr > span b{display:inline!important;font:inherit!important;font-weight:700!important;letter-spacing:.01em;color:var(--auh)!important}
 /* the lower row: the map, the enemy, the start */
-.mm-low{display:grid;grid-template-columns:calc(var(--u)*550) 1fr calc(var(--u)*330);gap:calc(var(--u)*34);align-items:stretch}
+.mm-low{display:grid;grid-template-columns:calc(var(--u)*640) 1fr calc(var(--u)*326);gap:calc(var(--u)*28);align-items:stretch}
 .mm-low h3{margin-bottom:calc(var(--u)*11)!important}
 .mm-low h3 + div + h3{margin-top:calc(var(--u)*15)!important}
-.mm-maps [role=radiogroup]{display:grid;grid-template-columns:repeat(3,1fr);gap:calc(var(--u)*12);height:calc(100% - max(28px,calc(var(--u)*33)))}
+.mm-maps [role=radiogroup]{display:grid;grid-template-columns:repeat(4,1fr);gap:calc(var(--u)*10);height:calc(100% - max(28px,calc(var(--u)*33)))}
 .mm-maps .mm-c{min-height:calc(var(--u)*176)}
-.mm-maps .cap{left:calc(var(--u)*20);bottom:calc(var(--u)*16);right:calc(var(--u)*14)}
+.mm-maps .cap{left:calc(var(--u)*18);bottom:calc(var(--u)*16);right:calc(var(--u)*10)}
 .mm-maps .mm-c .cap b{font-size:max(15px,calc(var(--u)*21))}
 .mm-maps .mm-c .cap small{font-size:max(12.5px,calc(var(--u)*15));margin-top:0}
 .mm-maps .coast .pic{background-image:url(../assets/ui/menu-coast.webp)}
 .mm-maps .lane .pic{background-image:url(../assets/ui/menu-inland.webp)}
 .mm-maps .island .pic{background-image:url(../assets/ui/menu-isles.webp)}
+.mm-maps .valleys .pic{background-image:url(../assets/ui/menu-valleys.webp)}
 .mm-foes{display:grid;grid-template-columns:repeat(5,1fr);gap:calc(var(--u)*8)}
 .mm-foes .mm-c{height:max(62px,calc(var(--u)*92))}
 .mm-foes .mm-c .cap{left:0;right:0;bottom:calc(var(--u)*9);text-align:center}
@@ -144,7 +145,7 @@
 .mm-foes .mm-c::before,.mm-diffs .mm-c::before{border-image-width:calc(var(--u)*30)!important}
 .mm-foes .mm-c .seal{top:calc(var(--u)*-9);right:calc(var(--u)*-7);width:calc(var(--u)*36);height:calc(var(--u)*36)}
 .mm-foes .mm-c .pic::after{background:linear-gradient(0deg,rgba(5,7,12,.92) 0,rgba(5,7,12,.62) 20%,rgba(5,7,12,0) 44%)}
-.mm-diffs{position:relative;display:grid;grid-template-columns:repeat(4,1fr) 2.9fr;gap:calc(var(--u)*6)}
+.mm-diffs{position:relative;display:grid;grid-template-columns:repeat(4,1fr) 3.2fr;gap:calc(var(--u)*6)}
 .mm-diffs .mm-pips{gap:calc(var(--u)*5)}.mm-diffs .mm-pips i{width:calc(var(--u)*7.5);height:calc(var(--u)*7.5)}
 #screen .mm-diffs .mm-c{display:grid;place-content:center;justify-items:center;gap:calc(var(--u)*5);height:max(44px,calc(var(--u)*60));border:0 solid transparent;border-image:var(--mm-plate) 60 fill/calc(var(--u)*24)/calc(var(--u)*2) stretch}
 #screen .mm-diffs .mm-c::before{display:none}
@@ -175,6 +176,7 @@
 .mm-arms{display:flex}
 .mm-arms i{--sh:polygon(0 0,100% 0,100% 54%,97% 66%,90% 77%,78% 88%,50% 100%,22% 88%,10% 77%,3% 66%,0 54%);position:relative;width:calc(var(--u)*70);height:calc(var(--u)*80);clip-path:var(--sh);background:linear-gradient(160deg,#fff0c4,#c99746 45%,#6f4b1b)}
 .mm-arms i + i{margin-left:calc(var(--u)*-22)}
+.mm-arms.many i{width:calc(var(--u)*60);height:calc(var(--u)*69)}.mm-arms.many i + i{margin-left:calc(var(--u)*-24)}
 .mm-arms i::before,.mm-arms i::after{content:"";position:absolute;clip-path:var(--sh)}
 .mm-arms i::before{inset:calc(var(--u)*2.5);background:linear-gradient(180deg,#4d9bff,#123f92)}
 .mm-arms.theirs i::before{background:linear-gradient(180deg,#ff6a53,#8e1a10)}
@@ -224,7 +226,7 @@
   .mm-setup,.mm-low,.mm-maps [role=radiogroup]{display:block}.mm-setup>*+*,.mm-low>*+*{margin-top:16px}
   .mm-races{display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:dense;gap:8px}.mm-races .mm-c{height:210px}.mm-races .mm-c[aria-checked=true]{grid-column:1/3;height:280px}.mm-races .mm-c[aria-checked=true]:not(.any) .pic{background-position-y:max(-80px,calc(-.318*(100vw - 388px)))} /* (the wider the card, the further down it looks: at the face) */
   .mm-diffs{grid-template-columns:repeat(4,1fr)}#screen .mm-diffs .mm-imp{grid-column:1/-1}.mm-agents{left:0;width:auto}
-  .mm-maps [role=radiogroup]{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;height:auto}.mm-maps .mm-c{height:140px}
+  .mm-maps [role=radiogroup]{display:grid;grid-template-columns:1fr 1fr;gap:8px;height:auto}.mm-maps .mm-c{height:112px}
   .mm-setup{padding-bottom:140px}.mm-go{position:fixed;z-index:2;left:0;right:0;bottom:0;padding:22px 18px 14px;background:linear-gradient(0deg,rgba(7,9,14,.97) 75%,rgba(7,9,14,0))}.mm-duel{display:none}
 }
 /* every step comes up softly; the very first time (.first) the name leads and the choices follow one after another (only their light

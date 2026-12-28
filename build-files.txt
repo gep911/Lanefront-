@@ -205,6 +205,7 @@ assets/ui/menu-signs.webp
 assets/ui/menu-title-flash.webp
 assets/ui/menu-title-map.webp
 assets/ui/menu-title.webp
+assets/ui/menu-valleys.webp
 assets/ui/meter.webp
 assets/ui/pframe.webp
 assets/ui/plate-off.webp

@@ -19,11 +19,12 @@ const all = v => uniform(v).setGroup(renderGroup), wrap = v => v - Math.floor(v)
 // They fall in a box that lies before the eye and turns with it, just as wide, high and deep as what the picture shows down to the
 // ground; what leaves it on one side comes in again on the other. Flying the camera about does not carry them along.
 const BOX = { eye: all(new THREE.Vector3()), x: all(new THREE.Vector3()), y: all(new THREE.Vector3()), z: all(new THREE.Vector3()), dist: all(500) };
-const SNOWY = all(new THREE.Vector4()); // the map's quarters: 1 where the land lies under snow (left and right of the far half, then of the near half)
-const snowAt = (xz, h) => { const right = step(0, xz.x.add(h.sub(0.5).mul(150))), near = step(0, xz.y); return mix(mix(SNOWY.x, SNOWY.y, right), mix(SNOWY.z, SNOWY.w, right), near); }; // (at the border a few of each)
+const SNOWY = [all(new THREE.Vector3()), all(new THREE.Vector3())], EDGE = all(new THREE.Vector2(1e6, 1e6)); // 1 where the land lies under snow: the map's left and right lands, from its far edge to the near one (as many as a side has bases, the last one again up to three); EDGE: the rows (z) where one ends and the next begins
+const snowAt = (xz, h) => { const q = mix(SNOWY[0], SNOWY[1], step(0, xz.x.add(h.sub(0.5).mul(150)))); return mix(mix(q.x, q.y, step(EDGE.x, xz.y)), q.z, step(EDGE.y, xz.y)); }; // (at the border a few of each)
 const RAIN = { long: 0.02, speed: 0.75, slant: 0.38 }, SNOW = { speed: 0.085, slant: 1.5 }; // (in shares of the camera's distance: they look the same from any height)
 
-export function createRain(scene, camera, most = 9000) {
+// S: sim.js (the map's middle row), TR: terrain.js (which land lies where)
+export function createRain(scene, camera, S, TR, most = 9000) {
   const geometry = () => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); g.instanceCount = 0; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); return g; };
   const material = name => { const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }); m.name = name; m.fog = false; m.forceSinglePass = true; return m; };
   const h = n => hash(instanceIndex.mul(uint(5)).add(uint(n))), place = flow => { const u = fract(vec3(h(0), h(1), h(2)).add(flow)).toVar(); return { u, P: BOX.eye.add(BOX.x.mul(u.x.sub(0.5))).add(BOX.y.mul(u.y.sub(0.5))).add(BOX.z.mul(u.z.mul(0.92).add(0.08))).toVar() }; };
@@ -59,11 +60,15 @@ export function createRain(scene, camera, most = 9000) {
   const carry = (u, by) => u.value.set(wrap(u.value.x + by.dot(BOX.x.value) / BOX.x.value.lengthSq()), wrap(u.value.y + by.dot(BOX.y.value) / BOX.y.value.lengthSq()), wrap(u.value.z + by.dot(BOX.z.value) / BOX.z.value.lengthSq() / 0.92));
   return {
     // map: the match's (its lands)
-    build(map) { const l = (map && map.lands) || [], q = map && map.kind === 'island' ? [l[0], l[1], l[2], l[3]] : [l[0], l[1], l[0], l[1]], s = q.map(r => r === 'dwarf' ? 1 : 0); SNOWY.value.fromArray(s); snowy = s.some(v => v); rainy = s.some(v => !v); first = true; },
+    build(map) {
+      const l = (map && map.lands) || [], n = map && TR ? TR.bandsOf(map) : 1, on = (side, k) => l[side + 2 * Math.min(k, n - 1)] === 'dwarf' ? 1 : 0;
+      for (const side of [0, 1]) SNOWY[side].value.set(on(side, 0), on(side, 1), on(side, 2)); EDGE.value.set(n > 1 ? TR.borderAt(map, 0) - S.MID : 1e6, n > 2 ? TR.borderAt(map, 1) - S.MID : 1e6);
+      const s = SNOWY.flatMap(u => u.value.toArray()); snowy = s.some(v => v); rainy = s.some(v => !v); first = true;
+    },
     // dt: seconds of the battle this frame brings (fewer in slow motion: the drops hang in the air with all that falls); cam: view.js's camera; k: how many (stage.js LEVELS `rain`, 0 .. 1); calm: reduced motion
     // -> how loud it is where the camera looks, 0 .. 1 (snow falls without a sound)
     step(dt, cam, k, calm) {
-      SUN.pour.value += dt; const r = SUN.rain.value, n = calm ? 0 : Math.round(most * k * r), q = SNOWY.value, white = cam.tz < 0 ? (cam.tx < 0 ? q.x : q.y) : cam.tx < 0 ? q.z : q.w; HITS.value = calm || k < 0.5 ? 0 : r; loud = r * (1 - 0.9 * white);
+      SUN.pour.value += dt; const r = SUN.rain.value, n = calm ? 0 : Math.round(most * k * r), white = SNOWY[cam.tx < 0 ? 0 : 1].value.getComponent(cam.tz < EDGE.value.x ? 0 : cam.tz < EDGE.value.y ? 1 : 2); HITS.value = calm || k < 0.5 ? 0 : r; loud = r * (1 - 0.9 * white);
       drops.visible = n > 0 && rainy; flakes.visible = n > 0 && snowy; if (!n) { first = true; return loud; } drops.geometry.instanceCount = flakes.geometry.instanceCount = n;
       const d = Math.min(cam.dist, 2600), t = Math.tan(camera.fov * Math.PI / 360); camera.updateMatrixWorld(); camera.matrixWorld.extractBasis(...ax); now.setFromMatrixPosition(camera.matrixWorld); if (first) was.copy(now); first = false;
       BOX.eye.value.copy(now); BOX.dist.value = d; BOX.x.value.copy(ax[0]).multiplyScalar(2.3 * t * camera.aspect * d); BOX.y.value.copy(ax[1]).multiplyScalar(2.5 * t * d); BOX.z.value.copy(ax[2]).multiplyScalar(-1.04 * d);

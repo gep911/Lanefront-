@@ -165,6 +165,7 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 .stat.hqs{min-width:172px}.stat.hqs .k,.stat .k.two{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.stat.hqs .k{height:13px}.stat.hqs .k b{font-size:var(--t2);line-height:13px;color:var(--paper)}
 #topbar .bar{width:118px;height:10px}.stat .bar{--mc:#3d93ee}.foe .bar{--mc:var(--enemy)}#topbar .foe .bar{width:104px;height:9px}
 .stat.hqs.low .bar{--mc:var(--bad)}
+.stat.allies{grid-template-columns:auto auto auto auto;grid-template-rows:17px 17px;column-gap:7px}.stat.allies .k{max-width:104px;overflow:hidden;text-overflow:ellipsis}#topbar .stat.allies .bar{width:74px;height:8px}.stat.allies b{font-size:var(--t3)}.stat.allies .q{grid-column:span 2;font:500 var(--t3)/1 var(--f-ui);color:var(--soft)}
 .stat b.mates{font-size:var(--t3)}
 /* perks: small enamel plates, each with its emblem, in one row; without the room for their names (ui.js chipFit) the emblems alone */
 .perkchips{gap:3px 4px;min-width:min(100%,110px);align-content:center;flex-wrap:nowrap}#topbar.rows1 .perkchips{flex:none}
@@ -203,7 +204,7 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 #netchip{font:600 var(--t3)/1 var(--f-ui);letter-spacing:0;padding:5px 8px;color:var(--soft);border:1px solid transparent;background:none;border-image:var(--art-tag) 18 fill/9px/1px stretch}
 @media (max-width:1240px){.brand span{display:none}.agechip{min-width:0}}
 @media (max-width:1060px){.stat>.ic{--s:28px}.stat.mat>.ic{--s:32px}.stat.mat{min-width:150px}.stat.pow,.stat.army{min-width:100px}.stat.hqs{min-width:0}#topbar .stat .bar{width:78px}}
-@media (max-width:760px){.medal{width:46px;height:46px;margin:0}.medal b{font-size:var(--t3)}.stat>.ic{display:none}.stat{padding-left:9px;grid-template-columns:auto auto}.stat.mat{min-width:120px}.stat.pow,.stat.army{min-width:76px}.foe,#topbtns{padding-left:9px;padding-right:9px}#topbtns{gap:2px}#topbtns button{min-width:26px}}
+@media (max-width:760px){.stat.allies{grid-template-columns:auto auto auto}.medal{width:46px;height:46px;margin:0}.medal b{font-size:var(--t3)}.stat>.ic{display:none}.stat{padding-left:9px;grid-template-columns:auto auto}.stat.mat{min-width:120px}.stat.pow,.stat.army{min-width:76px}.foe,#topbtns{padding-left:9px;padding-right:9px}#topbtns{gap:2px}#topbtns button{min-width:26px}}
 
 /* ---------- the side panels: guide, Age upgrades, test room (left); timers with the enemy army (right) ----------
    Dark clear plates with metal at their corners only and a soft shade on the battle round them (critics: "covers nearly a third of the picture",

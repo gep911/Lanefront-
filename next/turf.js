@@ -286,7 +286,7 @@ export function createTurf(S, TR, noise, MARGIN) {
   function trails(map, age, seed) {
     const k = clamp1((age - 40) / 360); if (!(k > 0) || !map || map.empty) return;
     const G = 16, nx = Math.ceil(S.W / G), R = rng(seed * 17 + 3), LH = S.LANE_H || S.H, front = (S.FRONT_X || S.BUILD_X || 300) + 10, bad = { [TR.WATER ?? 5]: 1, 9: 1, 11: 1, 4: 1, 8: 1, 2: 1 };
-    for (const oy of S.BASE_DY > 0 ? [0, S.BASE_DY] : [0]) {
+    for (let b = 0; b < (S.BASES || 1); b++) { const oy = b * S.BASE_DY;
       const y0 = oy + 60, ny = Math.floor((LH - 120) / G), cost = new Float32Array(nx * ny), from = new Int8Array(nx * ny), C = new Float32Array(nx * ny);
       for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const x = (i + 0.5) * G, y = y0 + (j + 0.5) * G, t = TR.typeAt(map, x, y); C[i * ny + j] = bad[t] ? 60 : t === 1 ? 4 : 1; }
       for (let i = 1; i < nx - 1; i++) for (let j = 1; j < ny - 1; j++) if (C[i * ny + j] < 5 && (C[i * ny + j - 1] > 50 || C[i * ny + j + 1] > 50 || C[(i + 1) * ny + j] > 50 || C[(i - 1) * ny + j] > 50)) C[i * ny + j] += 2; // (not along the very edge)

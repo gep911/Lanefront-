@@ -181,6 +181,11 @@ function vnoise(x, y, s) { // 0..1, smooth to the second derivative (no creases 
   const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * u * (u * (u * 6 - 15) + 10), b = v * v * v * (v * (v * 6 - 15) + 10);
   return (hash3(i, j, s) * (1 - a) + hash3(i + 1, j, s) * a) * (1 - b) + (hash3(i, j + 1, s) * (1 - a) + hash3(i + 1, j + 1, s) * a) * b;
 }
+// The maps with more than one base a side lie in bands from top to bottom, one to a base (the island's two, the valleys' three): how
+// many, where one ends and the next begins, and which one a row lies in.
+const bandsOf = map => map.bands || (map.kind === 'island' ? 2 : 1);
+const borderAt = (map, k) => map.TOP + map.band / 2 + (k + 0.5) * map.bdy;
+function bandOf(map, y) { let k = 0; for (const n = bandsOf(map) - 1; k < n && y >= borderAt(map, k);) k++; return k; }
 function rollAt(map, x, y) {
   const r = map.roll, e = Math.min(x - r.x0, r.x1 - x); if (e <= 0) return 0;
   const dx = x - map.W / 2, dy = y - map.midY, u = Math.sqrt(dx * dx + 3600), v = map.kind === 'island' ? Math.sqrt(dy * dy + 3600) : y;
@@ -339,6 +344,7 @@ function pickW(R, w) { let t = 0; for (const k in w) t += w[k]; let r = R() * t;
 const OLD_THEMES = ['Farmland', 'Woodland', 'Highlands', 'Lakeside', 'Valley']; // a map with no races given (tests): as before race lands
 function generate(seed, D) {
   if (D.kind === 'island') return generateIsland(seed, D);
+  if (D.kind === 'valleys') return generateValleys(seed, D);
   const W = D.W, H = D.land || D.H, TOP = D.TOP, BOT = D.BOT, CXM = W / 2; // H: the land (the coast map's sea lies below it)
   const x0 = D.BASE_W + 100, x1 = W - D.BASE_W - 100; // obstacles stay clear of both bases and their wall lines
   const coast = D.kind === 'coast' ? coastSea(seed, D) : null;
@@ -412,6 +418,129 @@ function generateIsland(seed, D) {
   }
 }
 
+// The valleys (GEP 2026-12-28: "Make a 3v3 map with no water"): three bases a side, one below the other, and no water anywhere: no
+// sea, no lakes, no ponds. A mountain ridge runs from the end of the map between every two neighbouring bases and on past their
+// walls, so every player comes out of a valley of their own. Between the ridges' ends the middle lies open from top to bottom: there
+// all the armies meet, and part again for the three enemy bases. A massif stands over the middle at the top and another at the
+// bottom (as GEP drew it for the 2v2 map), so nobody marches straight along the edge of the map.
+const VALE_BIG = {
+  Farmland:  { mtn: [0, 1], lake: [0, 0], forest: [1, 2], mid: { village: 1.4, woods: 0.8, ruin: 0.8 } },
+  Woodland:  { mtn: [0, 1], lake: [0, 0], forest: [2, 3], mid: { woods: 1.4, mtn: 0.6, ruin: 1 } },
+  Highlands: { mtn: [1, 1], lake: [0, 0], forest: [1, 2], mid: { mtn: 1.2, rocks: 0.8, ruin: 1, village: 0.5 } },
+  Badlands:  { mtn: [0, 1], lake: [0, 0], forest: [1, 2], mid: { rocks: 1, mtn: 0.8, ruin: 1.2 } }
+};
+const VALE_K = 0.72; // how thickly a valley is covered, against the lane: three armies a side cross the middle
+const VALE_LAND = { human: 'Farmland', elf: 'Woodland', dwarf: 'Highlands', orc: 'Badlands' };
+const VALE_NAME = { human: 'human farmland', elf: 'elven forest', dwarf: 'dwarven highlands', orc: 'orc badlands' };
+const dryland = wts => { const w = Object.assign({}, wts); delete w.pond; return w; };
+const VALE_WALL = 8, VALE_YARD = 90; // px past the wall ground that a base's side is shut off; the most a ridge may reach out from its middle line between two bases (their yards begin there)
+// Between two bases, from the end of the map to just past their wall ground, a unit has no way through, however ragged the foot of
+// the ridge is there: a base's rows end where the lane's do, so its walls close it from edge to edge.
+function shutOff(map, x, y) {
+  if (x >= map.x0 - VALE_WALL && x <= map.x1 + VALE_WALL) return false;
+  const k = bandOf(map, y), top = map.TOP + k * map.bdy; return (k > 0 && y < top) || (k < map.bands - 1 && y > top + map.band);
+}
+function generateValleys(seed, D) {
+  const W = D.W, H = D.H, TOP = D.TOP, BOT = D.BOT, CXM = W / 2, n = D.bases, dy = D.BASE_DY, band = H - (n - 1) * dy - 2 * TOP;
+  const x0 = D.BASE_W + 100, x1 = W - D.BASE_W - 100, border = k => TOP + band / 2 + (k + 0.5) * dy;
+  const lands = D.races ? Array.from({ length: 2 * n }, (_, k) => landRace(D.races[k] || D.races[k & 1])) : null, one = lands && lands.every(l => l === lands[0]); // by player: side + 2 * base
+  for (let attempt = 0; attempt < 14; attempt++) {
+    const R = rng((Math.imul(seed | 0, 2654435761) ^ 0x4d3a91f7) + attempt * 7919), lvl = attempt < 8 ? 0 : attempt < 11 ? 1 : 2;
+    const names = Object.keys(VALE_BIG), any = names[Math.floor(R() * names.length)], th = Array.from({ length: 2 * n }, (_, k) => lands ? VALE_LAND[lands[k]] : any); // (no races, tests: one land for all)
+    const G = { W, H, TOP, BOT, CXM, x0, x1, open: D.open, seed: (seed | 0) * 16 + attempt, lands: !!lands, rel: D.relief && !D.open };
+    const map = valleyFrame(R, G, n, border), feats = [map.feats, map.feats.slice()]; delete map.feats; // (feats: what stands on the left and, turned over, on the right half)
+    let asym = false, mid = null;
+    // the valleys from the middle one outwards: the middle feature comes with the first (null: not laid out yet)
+    const order = Array.from({ length: n }, (_, k) => k).sort((a, b) => Math.abs(a - (n - 1) / 2) - Math.abs(b - (n - 1) / 2) || a - b);
+    if (!D.open) for (const k of order) {
+      const y0 = k ? border(k - 1) : TOP, y1 = k < n - 1 ? border(k) : BOT, rim = [k ? -Infinity : TOP, k < n - 1 ? Infinity : BOT], same = th[2 * k] === th[2 * k + 1];
+      const land = (side, r, centre) => layout(r, th[2 * k + side], Object.assign({}, G, { TOP: y0, BOT: y1, seed: G.seed + k * 101 + side * 57, vale: { feats: feats[side], rim }, keep: true }, centre ? { centre } : null), lvl);
+      const done = (side, m) => { for (const f of m.feats) feats[side].push({ kind: f.kind === 'mtn' || f.kind === 'butte' ? f.kind : 'keep', x: f.x, y: f.y, r: f.r, imp: f.imp, center: true }); };
+      const A = land(0, R, k === order[0] ? null : []); if (k === order[0]) mid = A.cfeats;
+      const B = same ? A : land(1, rng(Math.imul(G.seed | 0, 2246822519) ^ (0x7f4a7c15 + k * 7919)), k === order[0] ? mid : []);
+      if (!same) asym = true; done(0, A); done(1, B);
+      placeInto(map, pickLists(A, () => true), W, false, false); // the left half with the middle, then the middle's own left pieces and the right land turned over
+      const side = pickLists(A, o => o._c && (o.x == null || midX(W)(o))); side.walls = A.walls.filter(w => w._c); placeInto(map, side, W, true, false);
+      placeInto(map, pickLists(B, o => !o._c && (o.x == null || midX(W)(o))), W, true, false);
+    }
+    finishLands(map);
+    Object.assign(map, { kind: 'valleys', bands: n, bdy: dy, band }, lands ? { lands, themes: th, asym } : null);
+    map.seed = seed; map.theme = th[0]; map.name = 'Three valleys' + (one ? ' (' + VALE_NAME[lands[0]] + ')' : '');
+    if (G.rel) rolling(map, th, G, lvl);
+    rasterize(map);
+    if (validateValleys(map) || attempt === 13) { map.attempt = attempt; return map; }
+  }
+}
+// The ridges and the two massifs: the same seen from both sides. map.feats: the room they take on the left half (layout keeps clear of it).
+function valleyFrame(R, G, n, border) {
+  const { W, H, TOP, BOT, CXM, x0 } = G, map = { W, H, TOP, BOT, x0, x1: G.x1, hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], ver: 1 }, feats = map.feats = [];
+  const part = (x, y, rx, ry, rot, k) => ({ x, y, rx, ry, rot, n1: R() * TAU, n2: R() * TAU, k: k || 0.6 + R() * 0.4 });
+  const add = (parts, center) => { // (heights as in layout: every part a stack of its own height)
+    for (const p of parts) if (p.x <= CXM) for (const c of [-1, -0.5, 0, 0.5, 1]) { const L = Math.abs(p.rx - p.ry), a = p.rot + (p.rx >= p.ry ? 0 : HALF_PI); feats.push({ kind: 'mtn', x: p.x + dcos(a) * L * c, y: p.y + dsin(a) * L * c, r: Math.min(p.rx, p.ry) * 1.26, imp: true, center: true }); }
+    let top = 0; for (const p of parts) top = Math.max(top, p.k); if (G.rel) for (const p of parts) p.k /= top; else for (const p of parts) delete p.k;
+    const m = { x: parts[0].x, y: parts[0].y, h: 25 + R() * 5, parts, center: !!center, steep: !!G.rel }; mtnBox(m); map.mtns.push(m); if (center) m._c = 1; return m;
+  };
+  const cliff = (m, x) => { // boulders fallen at the foot of its cliffs
+    for (const p of m.parts) for (let t = 0; t < 2; t++) {
+      if (R() < 0.45) continue; const a = R() * TAU, k = wob(p, a), lx = dcos(a) * k * p.rx, ly = dsin(a) * k * p.ry, c = dcos(p.rot), s = dsin(p.rot), q = { x: p.x + lx * c - ly * s, y: p.y + lx * s + ly * c, r: 6 + R() * 6 };
+      if (q.x < x || q.x > CXM - q.r - 6 || q.y < TOP - 6 || q.y > BOT + 6 || map.mtns.some(o => mtnQ(o, q.x, q.y) < 0.97)) continue;
+      map.rocks.push({ x: q.x, y: q.y, r: q.r, kind: Math.floor(R() * 3), rot: R() * TAU, foot: true });
+    }
+  };
+  for (let b = 0; b < n - 1; b++) {
+    const y = border(b), back = [], out = [];
+    // between the yards: long stacks in a row, no wider than the room there
+    for (let x = -70; x < x0 - 30;) { const rx = 98 + R() * 44, ry = 54 + R() * 12; back.push(part(x, y + (R() - 0.5) * 8, rx, ry, (R() - 0.5) * 0.1)); x += rx * (0.9 + R() * 0.22); }
+    // past the walls: wider and wilder, first a shoulder right before them, and it ends in a few stacks that stand lower and lower
+    const xe = x0 + 330 + R() * 100; let x = x0 + 34, yy = y;
+    out.push(part(x, y, 92 + R() * 14, 94 + R() * 12, (R() - 0.5) * 0.3, 0.82 + R() * 0.18));
+    while (x < xe) { const f = (x - x0) / (xe - x0), rx = 74 + R() * 42, ry = (64 + R() * 36) * (1 - 0.32 * f); x += rx * (0.78 + R() * 0.24); yy = y + (R() - 0.5) * 46; out.push(part(x, yy, rx, ry, (R() - 0.5) * 0.7, (1 - 0.35 * f) * (0.7 + R() * 0.3))); }
+    const a = (R() - 0.5) * 1.5, r = 30 + R() * 14, last = out[out.length - 1]; out.push(part(last.x + (last.rx * 0.86 + r * 0.6) * dcos(a), last.y + (last.ry * 0.86 + r * 0.6) * dsin(a), r, r * (0.8 + R() * 0.2), R() * PI, 0.34 + R() * 0.16));
+    add(back); const m = add(out); cliff(m, x0 + 24);
+    // a heap of boulders between the wall ground's corners and the shoulder: nobody slips in beside a base's walls
+    for (const s of [-1, 1]) for (let q = y + s * (VALE_YARD - 22); s * (y + s * 108 - q) > 6; ) { const r = 11 + R() * 5; q += s * r * 0.8; if (s * (q - y) + r > 110) break; map.rocks.push({ x: x0 - 20 + (R() - 0.5) * 12, y: q, r, kind: Math.floor(R() * 3), rot: R() * TAU, foot: true }); q += s * r * 0.7; }
+  }
+  for (const s of [1, -1]) { // the massifs over the middle: from the edge of the battlefield a good way in
+    const Y = d => s > 0 ? TOP + d : BOT - d, twin = q => ({ x: 2 * CXM - q.x, y: q.y, rx: q.rx, ry: q.ry, rot: -q.rot, n1: -q.n1, n2: -q.n2, k: q.k }), flip = s > 0 ? 0 : PI;
+    const parts = [{ x: CXM, y: Y(50 + R() * 34), rx: 130 + R() * 46, ry: 104 + R() * 28, rot: 0, n1: R() < 0.5 ? 0 : PI, n2: R() < 0.5 ? 0 : PI, k: 1 }], d = 140 + R() * 56;
+    const q = part(CXM - d, Y(34 + R() * 44), 86 + R() * 36, 66 + R() * 28, (R() - 0.5) * 0.8 + flip * 0); parts.push(q, twin(q));
+    if (R() < 0.75) { const o = part(q.x - 96 - R() * 44, Y(8 + R() * 28), 62 + R() * 28, 50 + R() * 22, (R() - 0.5) * 0.8); parts.push(o, twin(o)); }
+    cliff(add(parts, true), x0);
+  }
+  // the ridges' twins on the right (the massifs are their own mirror image, but for the boulders at their foot)
+  placeInto(map, pickLists(map, o => !o._c), W, true, false);
+  return map;
+}
+// The valleys: each must stay wide enough between its ridges all the way across, and from every base of a side (both sides, where
+// the lands differ) every movement type needs a fair route to all three enemy bases.
+function validateValleys(map) {
+  map.flow = []; map.flowVer = []; map.costVer = map.ver;
+  const tc = map.cost[TRACK], n = map.bands, row = y => Math.floor(y / CELL);
+  for (let b = 0; b < n; b++) {
+    const ya = b ? row(borderAt(map, b - 1)) : map.cy0, yb = b < n - 1 ? row(borderAt(map, b)) - 1 : map.cy1, rows = yb - ya + 1;
+    for (let cx = map.gx0; cx <= map.gx1; cx++) {
+      let open = 0, run = 0, best = 0;
+      for (let cy = ya; cy <= yb; cy++) if (tc[cy * map.nx + cx] < Infinity) { open++; run++; if (run > best) best = run; } else run = 0;
+      if (open < rows * 0.34 || best < GAP_MIN) return false;
+    }
+  }
+  for (let m = 0; m < NMOB; m++) {
+    const limit = m === FOOT ? 1.5 : m === WHEEL ? 1.85 : 1.7;
+    for (let side = 0; side < (map.asym ? 2 : 1); side++) for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) {
+      const sx = side ? map.W - (map.x0 - 80) : map.x0 - 80, cxs = (sx / CELL) | 0, gxg = side ? (map.gx0 + 0.5) * CELL : (map.gx1 + 0.5) * CELL;
+      const F = field(map, m, side, g).F, gy = map.TOP + g * map.bdy + map.band / 2, ya = map.TOP + b * map.bdy;
+      let worst = 0, open = 0, k = 0;
+      for (let y = ya + 30; y <= ya + map.band - 30; y += CELL) {
+        const i = ((y / CELL) | 0) * map.nx + cxs; k++;
+        if (F[i] < Infinity && map.cost[m][i] < Infinity) { open++; worst = Math.max(worst, F[i] / hyp(gxg - sx, gy - y)); }
+      }
+      if (open < k * 0.7 || worst > limit) return false;
+    }
+  }
+  for (let m = 0; m < NMOB; m++) for (let side = 0; side < 2; side++) for (let g = 0; g < n; g++) field(map, m, side, g); // the rest, up front
+  return true;
+}
+
 // The swells under the whole map: as high on both sides (the mean of the lands' own), whatever the lands.
 function rolling(map, themes, G, lvl) {
   let h = 0; for (const t of themes) h += LIE[t].roll / themes.length;
@@ -424,14 +553,15 @@ function layout(R, theme, G, lvl) {
   const { W, H, TOP, BOT, CXM, x0 } = G, MIDY = (TOP + BOT) / 2;
   const map = { W, H, TOP, BOT, x0: G.x0, x1: G.x1, hills: [], mtns: [], ponds: [], trees: [], houses: [], rocks: [], walls: [], ruins: [], farms: [], props: [], woods: [], ver: 1, theme };
   if (G.open) { map.name = 'Open field'; return map; } // no features at all (tests, or a plain match)
-  const wts = THEMES[theme], big = G.isle ? ISLE_BIG[theme] : BIG[theme], feats = [], K = (BOT - TOP) / 320 * (G.isle ? 0.8 : 1); // K: lane depth against the old 7-row lane (320), so a wider lane gets as much cover per acre (an island quarter shares its room with the ford and the big mountain)
+  const wts = G.vale ? dryland(THEMES[theme]) : THEMES[theme], big = G.vale ? VALE_BIG[theme] : G.isle ? ISLE_BIG[theme] : BIG[theme], feats = [], K = (BOT - TOP) / 320 * (G.vale ? VALE_K : G.isle ? 0.8 : 1); // K: lane depth against the old 7-row lane (320), so a wider lane gets as much cover per acre (an island quarter shares its room with the ford and the big mountain)
   const cnt = ([a, b]) => { const n = a + Math.floor(R() * (b - a + 1)); return lvl >= 2 ? 0 : lvl ? Math.max(0, n - 1) : n; };
   // clear of what is already placed: pad between outlines, PAD_IMP between two impassable ones, woods may run into woods;
   // mirrored twins keep apart too
   const clearOf = (x, y, r, pad, imp, kind) => feats.every(f => hyp(f.x - x, f.y - y) >= f.r + r + (imp && f.imp ? Math.max(pad, kind === 'rocks' || f.kind === 'rocks' ? PAD_ROCKS : kind === 'butte' || f.kind === 'butte' ? PAD_BUTTE : PAD_IMP) : kind === 'woods' && (f.kind === 'woods' || f.kind === 'mtn' || f.kind === 'butte') ? -10 : pad)) && (x >= CXM - 1 || Math.abs(CXM - x) >= r + (imp ? PAD_IMP / 2 : 26));
   // an impassable feature either runs off the edge of the lane or leaves a full gap to it (no slit that traps a column); it
   // may reach a little past the lane, not into the woods round the battlefield
-  const edgeOk = (y, r) => (y - r <= TOP + 6 || y - r >= TOP + PAD_IMP) && ((!G.isle && y + r >= BOT - 6) || y + r <= BOT - PAD_IMP) && y - r >= -36 && y + r <= H + 36; // (on the island nothing impassable runs into the sea)
+  const [eT, eB] = G.vale ? G.vale.rim : [TOP, BOT]; // (a valley is bounded by the battlefield's edge or by nothing at all: its ridges are in feats)
+  const edgeOk = (y, r) => (y - r <= eT + 6 || y - r >= eT + PAD_IMP) && ((!G.isle && y + r >= eB - 6) || y + r <= eB - PAD_IMP) && y - r >= -36 && y + r <= H + 36; // (on the island nothing impassable runs into the sea)
   // a wobbly ellipse as a row of circles along its long axis (spacing checks), and its half height (edge checks)
   const caps = (p, w) => {
     const long = p.rx >= p.ry, a = p.rot + (long ? 0 : HALF_PI), L = Math.abs(p.rx - p.ry), r = Math.min(p.rx, p.ry) * w * 1.05, out = [];
@@ -479,6 +609,7 @@ function layout(R, theme, G, lvl) {
     mtnBox(m); map.mtns.push(m); // (the view's crags top out under the fog layer)
     if (center) m._c = 1;
   };
+  if (G.vale) feats.push(...G.vale.feats); // the ridges, the massifs and the lands laid out before this one
   const nf0 = feats.length;
   if (G.centre) for (const f of G.centre) feats.push(f); // race lands: the shared middle (centre feature, the island's ford and big mountain) came with the first land
   else if (G.isle) {
@@ -514,7 +645,7 @@ function layout(R, theme, G, lvl) {
   // race lands: every land has a mountain, a forest and some water (GEP 2026-12-21), unless the middle already gives it one
   const must = G.lands && lvl < 2 && !G.open, midHas = k => cfeats.some(f => f.kind === k);
   // ridges along both edges of the lane (a valley), then the other mountains: some lean on an edge, most stand in the lane
-  const nWall = big.walls && lvl < 2 ? 2 : 0, nM = Math.max(cnt(big.mtn), must && !midHas('mtn') && !nWall ? 1 : 0);
+  const nWall = big.walls && lvl < 2 ? 2 : 0, nM = Math.max(cnt(big.mtn), must && !midHas('mtn') && !nWall && !G.vale ? 1 : 0);
   for (let k = 0, tries = 0; k < nWall + nM && tries < 80; tries++) {
     const edge = k < nWall ? (k ? 1 : -1) : R() < 0.35 ? (R() < 0.5 || G.isle ? -1 : 1) : 0;
     const len = edge ? 150 + R() * 150 : 80 + R() * 130, wid = edge ? 36 + R() * 16 : 34 + R() * 18, ang = edge ? (R() - 0.5) * 0.5 : (R() - 0.5) * 1.9;
@@ -540,7 +671,7 @@ function layout(R, theme, G, lvl) {
     if (x <= CXM - r - 26 && clearOf(x, y, r, 28)) feats.push({ kind: 'village', x, y, r });
   }
   // race lands: a pond if this land has no water yet (before the forests and the small features take the room)
-  if (must && !feats.some(f => f.kind === 'pond' || f.kind === 'lake')) for (let tries = 0; tries < 120; tries++) {
+  if (must && !G.vale && !feats.some(f => f.kind === 'pond' || f.kind === 'lake')) for (let tries = 0; tries < 120; tries++) {
     const r = (SIZE.pond[0] + R() * (SIZE.pond[1] - SIZE.pond[0])) * (tries > 60 ? 0.75 : 1), x = x0 + r + R() * (CXM - 30 - r - x0 - r), y = TOP + r * 0.45 + R() * (BOT - TOP - r * 0.9);
     if (x > CXM - r - 26 || !clearOf(x, y, r, 28, true, 'pond') || !edgeOk(y, r * 0.75)) continue;
     feats.push({ kind: 'pond', x, y, r, imp: true }); break;
@@ -599,6 +730,7 @@ function layout(R, theme, G, lvl) {
     if (y < TOP - 6 || y > BOT + 6 || (m.center && x > CXM - r - 6) || mtnQ(m, x, y) < 0.97) continue;
     const rk = { x, y, r, kind: Math.floor(R() * 3), rot: R() * TAU, foot: true }; if (m.center) rk._c = 1; map.rocks.push(rk);
   }
+  if (G.vale) map.feats = feats.slice(G.vale.feats.length);
   if (G.keep) { map.cfeats = cfeats; return map; } // race lands: joined with the other lands (joinLands, joinIsle) instead of mirrored
   mirror(map, G, R);
   return map;
@@ -797,11 +929,10 @@ function landsOk(map) {
   }
   return true;
 }
-// which race's land a point lies in (the view's looks): the lane's halves, the island's quarters
+// which race's land a point lies in (the view's looks): the lane's halves, the island's quarters, each player's half of a valley
 function landAt(map, x, y) {
   if (!map || !map.lands) return null;
-  const right = x >= map.W / 2 ? 1 : 0;
-  return map.kind === 'island' ? map.lands[right + (y >= map.midY ? 2 : 0)] : map.lands[right];
+  return map.lands[(x >= map.W / 2 ? 1 : 0) + 2 * (bandsOf(map) > 1 ? bandOf(map, y) : 0)];
 }
 // The island and coast maps: nothing stands in the sea or the shallows (woods that run down to the shore stop at it: the sea wins in rasterize)
 function dryOut(map, sea) {
@@ -856,7 +987,7 @@ function rasterize(map) {
   map.flow = []; map.flowVer = [];
   map.cx0 = Math.max(1, Math.floor((map.x0 - 90) / CELL)); map.cx1 = Math.min(nx - 2, Math.ceil((map.x1 + 90) / CELL)); // field domain
   const sea = map.sea || null;
-  if (sea && map.kind === 'island') { map.gx0 = map.cx0; map.gx1 = map.cx1; map.cx0 = 1; map.cx1 = nx - 2; } // island: the fields cover the bases too (the sea runs between them); gx0/gx1: where each base begins
+  if (bandsOf(map) > 1) { map.gx0 = map.cx0; map.gx1 = map.cx1; map.cx0 = 1; map.cx1 = nx - 2; } // island, valleys: the fields cover the bases too (the sea or a ridge runs between them); gx0/gx1: where each base begins
   // the slope a unit feels is the walkable ground's (the cliff of a mountain beside it is not under its feet). On the rolling maps
   // it is taken from cell to cell (their ground is dearer to work out, and has no small bumps to miss).
   const walk = map.roll ? new Float32Array(N) : null;
@@ -875,6 +1006,7 @@ function rasterize(map) {
     }
     let t = OPEN, own = -1;
     if (sea) { const w = seaType(sea, x, y); if (w >= 0) t = w; }
+    if (map.kind === 'valleys' && shutOff(map, x, y)) t = MOUNT;
     if (x < map.x0 - 60 || x > map.x1 + 60) { map.type[i] = t; continue; }
     if (t === OPEN) for (const m of map.mtns) if (mtnQ(m, x, y) < 1) { t = MOUNT; break; }
     if (t === OPEN) for (let k = 0; k < map.rocks.length; k++) { const r = map.rocks[k]; if (Math.abs(x - r.x) < r.r + 1 && hyp(x - r.x, y - r.y) <= r.r) { t = ROCK; own = k; break; } } // (a rock cell remembers its boulder: sight lines need its height)
@@ -1036,38 +1168,49 @@ const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1
 const NBX = NB.map(n => n[0]), NBY = NB.map(n => n[1]), NBL = NB.map(n => n[2]); // the same steps as flat lists (searches walk them by index: faster)
 const NBH = NBL.map(l => CELL * l * 0.5); // half their length in px: a step costs that much from the middle of its cell, and as much again to the middle of the next
 const NBC = [0, 0, 0, 0, 5, 9, 6, 10]; // the two sides a diagonal step passes between, as bits (1 << their place in NB): no corner cutting
-// March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
-// island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
+// March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On a map with
+// several bases a side there is one per enemy base (goal 0 the top one): the goal is that base's own rows from its wall line in.
 function buildField(map, m, side, goal, own) { // own: a grid to search on instead of the ground's (jams)
   // Late-game speed (2026-12-16, 2026-12-22, 2026-12-26, 2026-12-27): fields are rebuilt after every bit of destroyed ground, in the
   // middle of the battle. The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays
   // kept from call to call, and by strips rather than in strict order (byStrips). The field is the plain search's to the last bit. What
   // the search found out is kept beside the field (ROUTE), so that the next rebuild only searches where the ground changed (refit).
-  const { nx, cx0, cx1, cy0, cy1, N } = map, W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1, L = LAND.get(map);
-  if (!BF || BF.C.length < M) BF = { C: null, Z: null, F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, step: new Int32Array(8), even: [], band: new Int32Array(M) };
+  const L = LAND.get(map), M = fieldM(map); if (!BF || BF.F.length < M) BF = table(M);
   const clean = !own && !!L && !map.dirty && map.costVer === map.ver, E = own || (clean ? L.grid[m] || (L.grid[m] = gridOf(map, m)) : gridOf(map, m)); // (clean: the cost grid is the present ground's)
-  const { C, Z } = E, { F, way, step, done, band } = BF; BF.C = C; BF.Z = Z; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
-  let nb = 0; for (let i = 0; i < M; i++) if (Z[i] > 0 && Z[i] < Infinity) band[nb++] = i;
+  lay(map, side, goal, E, false); strips();
+  const twin = BF.any ? new Set() : doubtful();
+  let R = null; if (clean) { const { F, way, ga, gb, gy0, gy1 } = BF; R = { grid: E, F: F.slice(0, M), way: way.slice(0, M), twin, ga, gb, gy0, gy1 }; }
+  if (twin.size) { lay(map, side, goal, E, true); inOrder(BF.C, Infinity); beside(true); inOrder(BF.Z, Infinity); } // (only where byStrips cannot tell)
+  const f = written(map); if (R) ROUTE.set(f, R); return f;
+}
+const fieldM = map => (map.cx1 - map.cx0 + 3) * (map.cy1 - map.cy0 + 3); // squares of a field with its rim
+const table = M => ({ C: null, Z: null, F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, at: 0, turn: 1, step: new Int32Array(8), even: [], band: new Int32Array(M), nb: 0, M: 0, any: false });
+// Puts a search on the table (BF): the grid it runs on, and the squares it leads to.
+function lay(map, side, goal, E, heap) {
+  const { cx0, cx1, cy0, cy1 } = map, W = cx1 - cx0 + 3, M = fieldM(map), { C, Z } = E, { F, way, step, done, band } = BF;
+  BF.C = C; BF.Z = Z; BF.M = M; BF.any = bandsOf(map) > 2; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
+  let nb = 0; for (let i = 0; i < M; i++) if (Z[i] > 0 && Z[i] < Infinity) band[nb++] = i; BF.nb = nb;
   let ga, gb, gy0 = cy0, gy1 = cy1; // where it leads to
-  if (map.kind === 'island') { const ya = map.TOP + (goal ? map.bdy : 0); ga = side === 0 ? map.gx1 : cx0; gb = side === 0 ? cx1 : map.gx0; gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)); gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)); }
+  if (bandsOf(map) > 1) { const ya = map.TOP + goal * map.bdy; ga = side === 0 ? map.gx1 : cx0; gb = side === 0 ? cx1 : map.gx0; gy0 = Math.max(cy0, Math.ceil(ya / CELL - 0.5)); gy1 = Math.min(cy1, Math.floor((ya + map.band) / CELL - 0.5)); }
   else ga = gb = side === 0 ? cx1 : cx0;
-  let R = null;
-  for (const heap of [false, true]) { // (true: only where byStrips cannot tell)
-    F.fill(Infinity, 0, M); way.fill(-1, 0, M); done.fill(0, 0, M); BF.even.length = 0; // (F: float64, a float32 store can round up and re-queue forever)
-    const put = i => heap ? BF.heap.push(F[i], i) : strip(F[i], i), run = heap ? inOrder : byStrips;
-    for (let cy = gy0; cy <= gy1; cy++) for (let cx = ga; cx <= gb; cx++) { const i = at(cx, cy); if (C[i] < Infinity) { F[i] = 0; way[i] = -2; put(i); } }
-    run(C, heap ? Infinity : 1);
-    for (let n = 0; n < nb; n++) for (let q = 0; q < 8; q++) { const i = band[n] + step[q]; if (F[i] < Infinity) done[i] = 3; } // the route cells beside the band
-    for (let i = 0; i < M; i++) if (done[i] === 3) put(i);
-    run(Z, heap ? Infinity : 2);
-    if (heap) break;
-    const twin = doubtful();
-    if (clean) R = { grid: E, F: F.slice(0, M), way: way.slice(0, M), twin, ga: ga - cx0 + 1, gb: gb - cx0 + 1, gy0: gy0 - cy0 + 1, gy1: gy1 - cy0 + 1 };
-    if (!twin.size) break;
-  }
+  BF.ga = ga = ga - cx0 + 1; BF.gb = gb = gb - cx0 + 1; BF.gy0 = gy0 = gy0 - cy0 + 1; BF.gy1 = gy1 = gy1 - cy0 + 1;
+  F.fill(Infinity, 0, M); way.fill(-1, 0, M); done.fill(0, 0, M); BF.even.length = 0; BF.turn = 1; if (BF.n) { BF.head.fill(-1); BF.n = BF.top = BF.at = 0; } // (F: float64, a float32 store can round up and re-queue forever; n: a search given up half way)
+  for (let y = gy0; y <= gy1; y++) for (let x = ga; x <= gb; x++) { const i = y * W + x; if (C[i] < Infinity) { F[i] = 0; way[i] = -2; if (heap) BF.heap.push(0, i); else strip(0, i); } }
+}
+function beside(heap) { // the route cells beside the band: where the search goes on into it
+  const { F, done, band, step, nb, M } = BF;
+  for (let n = 0; n < nb; n++) for (let q = 0; q < 8; q++) { const i = band[n] + step[q]; if (F[i] < Infinity) done[i] = 3; }
+  for (let i = 0; i < M; i++) if (done[i] === 3) if (heap) BF.heap.push(F[i], i); else strip(F[i], i);
+}
+function strips(most) { // the search on the table, by strips (most: after about so many squares it stops for now and says false)
+  if (BF.turn === 1) { if (!byStrips(BF.C, 1, most)) return false; beside(false); BF.turn = 2; if (most) return false; }
+  return byStrips(BF.Z, 2, most);
+}
+function written(map) { // what came out, in the map's own squares
+  const { nx, cx0, cx1, cy0, cy1, N } = map, W = cx1 - cx0 + 3, { F, way } = BF;
   const G = new Float32Array(N).fill(Infinity), nxt = new Int32Array(N).fill(-1), back = NBX.map((x, q) => NBY[q] * nx + x); // stored at half size: only the route (next) needs exact values
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = at(cx0, cy), j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const q = way[i]; nxt[j] = q < 0 ? q : j - back[q]; }
-  const f = { F: G, next: nxt }; if (R) ROUTE.set(f, R); return f;
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = (cy - cy0 + 1) * W + 1, j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { G[j] = F[i]; const q = way[i]; nxt[j] = q < 0 ? q : j - back[q]; }
+  return { F: G, next: nxt };
 }
 // What a field is searched on, with a closed rim round it. C: what each cell costs a route; Infinity: routes may not use it.
 // Cells too close to an obstacle for routes to use (inside the clearance band) still get a way out, toward the goal: a unit
@@ -1104,7 +1247,7 @@ function refit(map, m, side, goal, f) {
   const E = L.grid[m] || (L.grid[m] = gridOf(map, m)); if (E === R.grid) return f;
   const { nx, cx0, cy0 } = map, { C, Z } = E, { C: C0, Z: Z0 } = R.grid, { F, way, twin } = R, M = F.length, W = map.cx1 - cx0 + 3;
   if (!RF || RF.was.length < M) RF = { was: new Float64Array(M), on: new Uint8Array(M), list: new Int32Array(M), seen: new Uint8Array(M), heap: new Heap(4096), step: new Int32Array(8) };
-  const { was, on, list, seen, heap, step } = RF; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
+  const { was, on, list, seen, heap, step } = RF, any = bandsOf(map) > 2; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
   let n = 0; const set = (i, v) => { if (!on[i]) { on[i] = 1; was[i] = F[i]; list[n++] = i; } F[i] = v; }; // (list: every cell whose distance was touched, was: what it had been)
   const goalAt = i => { const x = i % W, y = (i / W) | 0; return x >= R.ga && x <= R.gb && y >= R.gy0 && y <= R.gy1; };
   // what step q from cell i to cell j makes of i's distance (Infinity: no such step). Route cells are reached from route cells only
@@ -1127,10 +1270,11 @@ function refit(map, m, side, goal, f) {
     if (v < F[j]) { set(j, v); heap.push(v, j); }
   };
   lost.forEach(best); near.forEach(best);
-  while (heap.n) {
+  while (heap.n && n < M / 5) {
     const i = heap.pop(), v = heap.top; if (v > F[i]) continue;
     for (let q = 0; q < 8; q++) { const j = i + step[q]; if (F[j] <= v) continue; const w = over(i, q, j); if (w < F[j]) { set(j, w); heap.push(w, j); } }
   }
+  if (n >= M / 5) { while (n) on[list[--n]] = 0; heap.n = 0; return buildField(map, m, side, goal); } // (a change that reaches this much of the map: a search from nothing is quicker, with the same outcome)
   // the ways on of every cell beside a change, and the field itself
   let k = 0; const at = i => (((i / W) | 0) - 1 + cy0) * nx + i % W - 1 + cx0, again = i => { if (!seen[i]) { seen[i] = 1; near.push(i); } };
   near.length = 0;
@@ -1140,7 +1284,7 @@ function refit(map, m, side, goal, f) {
     seen[j] = 0; const x = j % W, y = (j / W) | 0; if (!x || x === W - 1 || !y || (y + 1) * W >= M) continue; // (the rim)
     let w = -1, g = Infinity, two = false;
     if (F[j] < Infinity) { if (F[j] === 0) w = -2; else for (let q = 0; q < 8; q++) { const i = j - step[q]; if (F[i] <= g && F[i] < F[j] && over(i, q, j) === F[j]) { two = F[i] === g; g = F[i]; w = q; } } }
-    way[j] = w; if (two) twin.add(j); else if (twin.size) twin.delete(j);
+    way[j] = w; if (two && !any) twin.add(j); else if (twin.size) twin.delete(j);
     const c = at(j); f.next[c] = w < 0 ? w : c - (NBY[w] * nx + NBX[w]);
   }
   R.grid = E;
@@ -1182,13 +1326,15 @@ function inOrder(P, last) { // (last: how far to go)
 // The same without a heap: the cells wait in strips of CELL px of travel. No step is shorter than that (nothing is crossed faster
 // than open ground), so when the turn of a strip comes, all that lies in it is final, whatever the order within it. Of two ways
 // on that are equally long the plain search takes the one through the nearer cell, which came out of its heap first; where the
-// cells are equally far as well it hangs on the order inside the heap: those are noted (even) for doubtful().
-function byStrips(P, turn) {
-  const { C, F, way, done, step, cell, on, even } = BF; let { head, n, top } = BF;
-  for (let b = 0; b <= top; b++) {
+// cells are equally far as well it hangs on the order inside the heap: those are noted (even) for doubtful(). On the valleys (any), a
+// map of its own rules from the start, the later direction settles it, here and in refit, and nothing has to be asked again.
+function byStrips(P, turn, most) { // most: stop after about so many squares (false: there is more to do)
+  const { C, F, way, done, step, cell, on, even, any } = BF; let { head, n, top } = BF, left = most || Infinity;
+  for (let b = BF.at; b <= top; b++) {
+    if (left <= 0) { BF.n = n; BF.top = top; BF.at = b; return false; }
     for (let e = head[b]; e >= 0; e = head[b]) {
       head[b] = on[e]; const i = cell[e]; if (done[i] === turn) continue;
-      done[i] = turn; const f = F[i], ci = P[i] || C[i];
+      done[i] = turn; left--; const f = F[i], ci = P[i] || C[i];
       for (let q = 0, open = 0; q < 8; q++) {
         const cut = NBC[q]; if ((open & cut) !== cut) continue;
         const j = i + step[q], cj = P[j]; if (cj === Infinity) continue;
@@ -1198,11 +1344,11 @@ function byStrips(P, turn) {
           F[j] = nf; way[j] = q;
           const t = (nf / CELL) | 0; if (t > top) { top = t; if (t >= head.length) head = longer(t); }
           cell[n] = j; on[n] = head[t]; head[t] = n++;
-        } else if (nf === had) { const g = F[j - step[way[j]]]; if (f < g) way[j] = q; else if (f === g) even.push(j, turn); }
+        } else if (nf === had) { const g = F[j - step[way[j]]]; if (f < g) way[j] = q; else if (f === g) { if (!any) even.push(j, turn); else if (q > way[j]) way[j] = q; } }
       }
     }
   }
-  BF.n = BF.top = 0;
+  BF.n = BF.top = BF.at = 0; return true;
 }
 function strip(f, i) { // puts a cell into its strip
   const t = (f / CELL) | 0, e = BF.n++; if (t > BF.top) { BF.top = t; if (t >= BF.head.length) longer(t); }
@@ -1228,9 +1374,10 @@ function zcost(map, m, j, minSdf) {
   const v = SPEED[m][map.type[j]], d = map.sdf[m][j]; if (!v || d < minSdf) return Infinity;
   const cl = CLEAR[m]; return (1 + SLOPE_K[m] * map.slope[j]) / v * (1.45 + 3 * (cl - Math.max(0, d)) / cl);
 }
-// march fields are stored by key: movement type and side, and on the island which enemy base
-const fieldKey = (map, m, side, goal) => map.kind === 'island' ? m * 4 + side * 2 + (goal ? 1 : 0) : m * 2 + side;
-function rebuildField(map, k) { const f = map.flow[k]; return map.kind === 'island' ? refit(map, k >> 2, (k >> 1) & 1, k & 1, f) : refit(map, k >> 1, k & 1, 0, f); }
+// march fields are stored by key: movement type, side and which enemy base (one of n)
+const fieldKey = (map, m, side, goal) => (m * 2 + side) * bandsOf(map) + (goal || 0);
+const keyMob = (n, k) => ((k / n) | 0) >> 1, keySide = (n, k) => ((k / n) | 0) & 1;
+function rebuildField(map, k) { const n = bandsOf(map); return refit(map, keyMob(n, k), keySide(n, k), k % n, map.flow[k]); }
 function field(map, m, side, goal) {
   const k = fieldKey(map, m, side, goal);
   if (!map.flow[k]) { map.flow[k] = buildField(map, m, side, goal); map.flowVer[k] = map.costVer; } // tagged with the cost grid it was built from: one built while a rebuild is pending is rebuilt after it
@@ -1240,14 +1387,16 @@ function field(map, m, side, goal) {
 // their position"). The march field knows the ground alone, so a whole army took the one shortest way and queued there, with half the
 // field empty beside it: the way round others (plan) only sees 200 px. So where friends stand, the ground gets dearer for those who
 // march, the more the longer they stand there, and each takes the way that is shortest from where he is: over the top of the crowd,
-// under it, or round the far side of a mountain. One field per march field, looked at again in turn every JAM_T steps (the island's twenty: twice that), while
+// under it, or round the far side of a mountain. One field per march field, looked at again in turn every JAM_T steps (the island's twenty and the valleys' thirty: twice that), while
 // anybody who would use it has been held up in the last JAM_HELD seconds.
 // map.jam[k]: { ver, at, f }: the ground it was worked out on, the squares taken (square * 16 + how long: 1 to JAM_MAX), the field.
 const JAM_T = 60, JAM_UP = 3, JAM_DOWN = 2, JAM_MAX = 15, JAM_K = 1, JAM_HELD = 4, JAM_R = [6, 10, 13, 16, 16]; // (JAM_T in steps; JAM_R: how wide such a unit is)
 let JV = new Uint8Array(0), JS = JV; // working arrays: what each square was and becomes, and where somebody stands now
 function jams(s, map) { // called with everybody's place taken down (bodies)
-  const keys = map.kind === 'island' ? NMOB * 4 : NMOB * 2, step = Math.floor(s.t * 30 + 0.5), gap = JAM_T / 10; if (step % gap) return;
-  const k = (step / gap) % keys, m = map.kind === 'island' ? k >> 2 : k >> 1, side = map.kind === 'island' ? (k >> 1) & 1 : k & 1, old = map.jam && map.jam[k];
+  const nb = bandsOf(map), keys = NMOB * 2 * nb, step = Math.floor(s.t * 30 + 0.5), gap = nb > 2 ? 2 * JAM_T / keys : JAM_T / 10;
+  if (map.jamNext) jamOn(map, step);
+  if (step % gap) return;
+  const k = (step / gap) % keys, m = keyMob(nb, k), side = keySide(nb, k), old = map.jam && map.jam[k];
   let any = false, held = false; for (let i = 0; i < bN && !held; i++) if (bS[i] === side && bH[i] !== NOBODY && bU[i].mob === m) { any = true; held = s.t - bU[i].askAt < JAM_HELD; }
   if (!any || (!held && !old)) { if (old) map.jam[k] = null; return; } // (nobody is held up: the plain field will do, and an old jam fades)
   const { nx, N, cx0, cx1, cy0, cy1 } = map; if (JV.length < N) { JV = new Uint8Array(N); JS = new Uint8Array(N); }
@@ -1262,25 +1411,51 @@ function jams(s, map) { // called with everybody's place taken down (bodies)
   if (!map.jam) map.jam = []; while (map.jam.length <= k) map.jam.push(null);
   if (!n) { map.jam[k] = null; return; }
   const at = new Int32Array(n); n = 0; for (let i = cy0 * nx, e = (cy1 + 1) * nx; i < e; i++) if (JV[i]) at[n++] = i * 16 + JV[i];
+  if (nb > 2) { map.jamNext = { k, ver: map.costVer, at, due: step + gap - 1 }; jamLay(map); return; }
   map.jam[k] = { ver: map.costVer, at, f: jamField(map, k, at) };
+}
+// The valleys' fields take three times the lane's work, so there the search goes on a piece a step (JAM_SQ squares) and its outcome counts
+// from the step it is due; how the work was cut changes nothing. map.jamNext: { k, ver, at, due }, and f when a snapshot was taken after the
+// ground had changed under the search: whoever joins gets the outcome then (pack), and starts the search anew if it had not (unpack).
+// JOBS: the search itself by map, never part of the state.
+const JAM_SQ = 15000, JOBS = new WeakMap();
+function jamLay(map) {
+  const J = map.jamNext, M = fieldM(map), n = bandsOf(map), own = BF; let j = JOBS.get(map);
+  if (!j) JOBS.set(map, j = { of: null, table: table(M), C: new Float64Array(M), Z: new Float64Array(M) });
+  j.of = J; BF = j.table; lay(map, keySide(n, J.k), J.k % n, jamGrid(map, J.k, J.at, j), false); BF = own;
+}
+function jamOn(map, step) {
+  const J = map.jamNext, j = JOBS.get(map), end = step >= J.due, own = BF; let f = J.f || null;
+  if (!f && j && j.of === J) { BF = j.table; strips(end ? 0 : JAM_SQ); if (end) f = written(map); BF = own; }
+  if (!end) return;
+  if (f) f.taken = takenOf(map, J.at); else f = jamField(map, J.k, J.at);
+  map.jam[J.k] = { ver: J.ver, at: J.at, f }; map.jamNext = null; if (j) j.of = null;
 }
 // (worked out from the cost grids and the squares alone: whoever joins from a snapshot gets the same field)
 function jamField(map, k, at) {
-  const isle = map.kind === 'island', m = isle ? k >> 2 : k >> 1, side = isle ? (k >> 1) & 1 : k & 1;
-  const { nx, cx0, cx1, cy0, cy1 } = map, cost = map.cost[m], sdf = map.sdf[m], cl = CLEAR[m], W = cx1 - cx0 + 3, M = W * (cy1 - cy0 + 3), C = new Float64Array(M).fill(Infinity), Z = new Float64Array(M).fill(Infinity);
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = (cy - cy0 + 1) * W + 1, j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; } else if (sdf[j] >= -CELL / 2) Z[i] = 1.45 + 3 * (cl - Math.max(0, sdf[j])) / cl; }
-  const taken = new Uint8Array(map.N);
-  for (const v of at) { const j = v >> 4, cx = j % nx, i = (((j / nx) | 0) - cy0 + 1) * W + cx - cx0 + 1, w = 1 + JAM_K * (v & 15); taken[j] = v & 15; if (C[i] < Infinity) C[i] *= w; else if (Z[i] < Infinity) Z[i] *= w; }
-  const f = buildField(map, m, side, isle ? k & 1 : 0, { C, Z }); f.taken = taken; return f;
+  const n = bandsOf(map), M = fieldM(map), f = buildField(map, keyMob(n, k), keySide(n, k), k % n, jamGrid(map, k, at, { C: new Float64Array(M), Z: new Float64Array(M) }));
+  f.taken = takenOf(map, at); return f;
+}
+function takenOf(map, at) { const t = new Uint8Array(map.N); for (const v of at) t[v >> 4] = v & 15; return t; }
+function jamGrid(map, k, at, E) { // the ground's costs with those squares dearer, written into E
+  const { nx, cx0, cx1, cy0, cy1 } = map, nb = bandsOf(map), m = keyMob(nb, k), cost = map.cost[m], sdf = map.sdf[m], cl = CLEAR[m], W = cx1 - cx0 + 3, C = E.C.fill(Infinity), Z = E.Z.fill(Infinity);
+  const xa = nb > 2 ? map.gx0 : cx0, xb = nb > 2 ? map.gx1 : cx1; // (the valleys: only the field between the bases, less than half of it all; inside a base the march field will do, see steer)
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = xa, i = (cy - cy0 + 1) * W + xa - cx0 + 1, j = cy * nx + xa; cx <= xb; cx++, i++, j++) { const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; } else if (sdf[j] >= -CELL / 2) Z[i] = 1.45 + 3 * (cl - Math.max(0, sdf[j])) / cl; }
+  for (const v of at) { const j = v >> 4, cx = j % nx, i = (((j / nx) | 0) - cy0 + 1) * W + cx - cx0 + 1, w = 1 + JAM_K * (v & 15); if (C[i] < Infinity) C[i] *= w; else if (Z[i] < Infinity) Z[i] *= w; }
+  return E;
 }
 // A* toward a target cell (bounded); falls back to the reachable cell closest to the target
 // Units ask for the same way again and again, four times a second (one in five times on average, and most of the dear ones, that find no
 // way): the answers are kept until the ground changes. (KNOWN: per question; like all of this, never part of the battle's state)
 let AS = null, KNOWN = { map: null, ver: 0, costVer: 0, at: new Map() };
+// The valleys' fourteen hundred units: a step looks at WAYS squares for all of them and no more, the rest go on as they were and ask again
+// in the next one. (seen: counted for the answers that were known as well, so that the count is the same on every machine)
+const WAYS = 16000; let waysN = 0;
 function astar(map, m, i0, i1, maxExp, rad) {
   if (KNOWN.map !== map || KNOWN.ver !== map.ver || KNOWN.costVer !== map.costVer || KNOWN.at.size > 4000) KNOWN = { map, ver: map.ver, costVer: map.costVer, at: new Map() };
-  const key = i0 * map.N + i1; let l = KNOWN.at.get(key); if (l) for (const k of l) if (k.m === m && k.rad === rad && k.maxExp === maxExp) return k.way;
-  const way = search(map, m, i0, i1, maxExp, rad); if (!l) KNOWN.at.set(key, l = []); l.push({ m, rad, maxExp, way }); return way;
+  const key = i0 * map.N + i1; let l = KNOWN.at.get(key), way = null; if (l) for (const k of l) if (k.m === m && k.rad === rad && k.maxExp === maxExp) { way = k.way; break; }
+  if (!way) { way = search(map, m, i0, i1, maxExp, rad); if (!l) KNOWN.at.set(key, l = []); l.push({ m, rad, maxExp, way }); }
+  waysN += way.seen; return way;
 }
 function search(map, m, i0, i1, maxExp, rad) {
   const { nx, N } = map, cost = map.cost[m];
@@ -1312,7 +1487,7 @@ function search(map, m, i0, i1, maxExp, rad) {
   }
   const path = []; for (let c = best; c !== -1 && c !== i0; c = A.par[c]) path.push(c);
   path.reverse();
-  return { path, cost: A.g[best], reached: best === i1 };
+  return { path, cost: A.g[best], reached: best === i1, seen: exp };
 }
 
 // ---------------------------------------------------------------- queries
@@ -1371,13 +1546,13 @@ function steer(s, u, tx, ty, march, tgt) {
   const m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
   if (m < 0) return null;
   const lo = map.x0 - 70, hi = map.x1 + 70;
-  if (((u.x < lo && tx < lo) || (u.x > hi && tx > hi)) && (map.kind !== 'island' || (u.y < map.midY) === (ty < map.midY))) return null; // both ends inside a base: open ground (on the island, the same base: the sea runs between a side's two)
+  if (((u.x < lo && tx < lo) || (u.x > hi && tx > hi)) && (bandsOf(map) < 2 || bandOf(map, u.y) === bandOf(map, ty))) return null; // both ends inside a base: open ground (with several bases a side, the same base: the sea or a ridge runs between them)
   const nav = u.nav;
-  if (nav && s.t < nav.t && nav.march === march && Math.abs(nav.tx - tx) < 14 && Math.abs(nav.ty - ty) < 14 && Math.abs(nav.wp.x - u.x) + Math.abs(nav.wp.y - u.y) > 10 && nav.v === map.ver) return nav.wp;
+  if (nav && s.t < nav.t && nav.march === march && Math.abs(nav.tx - tx) < 14 && Math.abs(nav.ty - ty) < 14 && Math.abs(nav.wp.x - u.x) + Math.abs(nav.wp.y - u.y) > 10 && (nav.v === map.ver || bandsOf(map) > 2)) return nav.wp; // (the valleys: a wreck or a crater somewhere does not send a whole army asking in the same step)
   const R = Math.min(u.r, GROUND_R), rad = Math.max(R * 0.95, Math.min(R + 1.5, CLEAR[m])), i0 = cellOf(map, u.x, u.y);
   let wp = null;
   if (march) {
-    const side = u.side ? 1 : 0, goal = map.kind === 'island' && ty > map.midY ? 1 : 0, jam = map.jam && map.jam[fieldKey(map, m, side, goal)], F = jam ? jam.f : field(map, m, side, goal); // (island: the enemy base it marches on)
+    const side = u.side ? 1 : 0, goal = bandsOf(map) > 1 ? bandOf(map, ty) : 0, jam = map.jam && map.jam[fieldKey(map, m, side, goal)], F = jam && (bandsOf(map) < 3 || jam.f.F[i0] < Infinity) ? jam.f : field(map, m, side, goal); // (goal: the enemy base it marches on)
     if (u.x >= map.cx0 * CELL && u.x <= (map.cx1 + 1) * CELL) {
       let c = i0;
       if (!(F.F[c] < Infinity)) { const j = nearestOpen(map, m, c, F.F); if (j >= 0) wp = { x: cX(map, j), y: cY(map, j) }; }
@@ -1393,6 +1568,7 @@ function steer(s, u, tx, ty, march, tgt) {
       }
     }
   } else if (!clearSeg(map, m, u.x, u.y, tx, ty, rad, Math.max(1.4, map.cost[m][i0] < Infinity ? map.cost[m][i0] : 1))) {
+    if (waysN > WAYS && bandsOf(map) > 2) return nav ? nav.wp : null; // (its turn comes in the next step)
     let it = cellOf(map, tx, ty);
     if (map.cost[m][it] === Infinity) { const j = nearestOpen(map, m, it); if (j >= 0) it = j; }
     const r = astar(map, m, i0, it, 2600, R);
@@ -1588,7 +1764,7 @@ function bodies(s, list, W, H, lo, hi) { // list: every living unit, in the orde
     const c = Math.max(n, bX.length * 2, 64); bX = new Float64Array(c); bY = new Float64Array(c); bR = new Float64Array(c); bP = new Float64Array(c); bF = new Float64Array(c);
     bS = new Uint8Array(c); bH = new Uint8Array(c); bC = new Int32Array(c); bNext = new Int32Array(c); bPrev = new Int32Array(c);
   }
-  bNX = ((W / GC) | 0) + 1; bNY = ((H / GC) | 0) + 1; bN = n; bU = list; bTop = 0; bPlans = 0;
+  bNX = ((W / GC) | 0) + 1; bNY = ((H / GC) | 0) + 1; bN = n; bU = list; bTop = 0; bPlans = 0; waysN = 0;
   if (bHead.length < bNX * bNY) bHead = new Int32Array(bNX * bNY);
   bHead.fill(-1, 0, bNX * bNY);
   for (let i = 0; i < n; i++) {
@@ -1954,7 +2130,7 @@ function tight(i) { // in between friends who stand there: no place to stop
 // Keep ground units out of what they cannot enter: push out along the distance field (they slide along edges).
 function collide(s, u) {
   const map = s.map, m = u.mob != null ? u.mob : (u.mob = mobOf(u.def));
-  if (m < 0 || (map.kind !== 'island' && (u.x < map.x0 - 80 || u.x > map.x1 + 80))) return; // (on the island the bases have a shore too)
+  if (m < 0 || (bandsOf(map) < 2 && (u.x < map.x0 - 80 || u.x > map.x1 + 80))) return; // (on the island the bases have a shore too, in the valleys the foot of a ridge)
   const r = Math.min(u.r, GROUND_R) * 0.92, q = sample(map, map.sdf[m], u.x, u.y);
   if (q.v >= r) return;
   const g = hyp(q.gx, q.gy);
@@ -2285,7 +2461,7 @@ function sightLine(map, ax, ay, az, bx, by, bz, arc, cut0, cut1, own0, own1) {
   const dx = bx - ax, dy = by - ay, L = hyp(dx, dy);
   if (L < 1) return null;
   let k0 = cut0 / L, k1 = 1 - cut1 / L;
-  const lo = map.x0 - 70, hi = map.x1 + 70; // nothing stands outside the battlefield (the bases are flat and open)
+  const lo = map.kind === 'valleys' ? 0 : map.x0 - 70, hi = map.W - lo; // nothing stands outside the battlefield (the bases are flat and open; but for the ridges between them)
   if (dx !== 0) { const ka = (lo - ax) / dx, kb = (hi - ax) / dx; k0 = Math.max(k0, Math.min(ka, kb)); k1 = Math.min(k1, Math.max(ka, kb)); }
   else if (ax < lo || ax > hi) return null;
   if (!(k1 > k0)) return null;
@@ -2341,7 +2517,12 @@ function update(s, dt) {
   const k = staleField(map);
   if (k >= 0) { map.flow[k] = rebuildField(map, k); map.flowVer[k] = map.ver; }
 }
-const staleField = map => { if (!map.dirty && map.costVer === map.ver) for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver) return k; return -1; };
+// (the valleys have more fields than there are steps between two rebuilds: there the stalest goes first, or the last ones would never get their turn)
+function staleField(map) {
+  if (map.dirty || map.costVer !== map.ver) return -1; const all = bandsOf(map) > 2; let old = -1;
+  for (let k = 0; k < map.flow.length; k++) if (map.flow[k] && map.flowVer[k] < map.ver && (old < 0 || map.flowVer[k] < map.flowVer[old])) { old = k; if (!all) break; }
+  return old;
+}
 
 // ---------------------------------------------------------------- snapshots (online play, lockstep.js)
 // The distance fields, cost grids and march fields are about 1.8 MB of numbers, all worked out from the cell types. A snapshot
@@ -2359,9 +2540,18 @@ function pack(map) {
   if (map.ship) { o.ship = null; o.subm = null; o.seaHold = null; lean.ship = true; } // the receiver works the sea out again (it never changes)
   if (map.crater && !map.crater.some(v => v)) { o.crater = null; lean.crater = true; } // no crater dug yet: the receiver starts an empty grid
   if (map.jam) { lean.jam = map.jam.map(j => !!j && j.ver === map.costVer); o.jam = map.jam.map((j, k) => lean.jam[k] ? { ver: j.ver, at: j.at } : j); }
+  const J = map.jamNext, j = J && JOBS.get(map);
+  if (J && !J.f && J.ver !== map.costVer && j && j.of === J) { const own = BF; BF = j.table; strips(0); o.jamNext = { k: J.k, ver: J.ver, at: J.at, due: J.due, f: written(map) }; BF = own; } // (its ground is gone: the outcome travels)
   o.lean = lean;
   return o;
 }
+// A field travels only when the ground has changed since it was laid: a moment later all can be worked out again, and nothing but the
+// ground travels. On the valleys' grid (LARGE squares and more) that is a sixth of what it can be otherwise, up to 50 MB, so there the host
+// waits for such a moment (settled) and has everybody drop the ways round jams that still belong to an older ground (an order, tidy).
+const LARGE = 100000, oldJam = (map, j) => !!j && j.ver !== map.costVer;
+const settled = map => map.N < LARGE || !map.dirty && map.costVer === map.ver && map.flow.every((f, k) => !f || map.flowVer[k] === map.ver);
+const untidy = map => map.N >= LARGE && (oldJam(map, map.jamNext) || (map.jam || []).some(j => oldJam(map, j)));
+function tidy(map) { if (oldJam(map, map.jamNext)) map.jamNext = null; if (map.jam) map.jam.forEach((j, k) => { if (oldJam(map, j)) map.jam[k] = null; }); }
 function unpack(map) {
   const lean = map.lean; if (!lean) return map;
   delete map.lean;
@@ -2370,6 +2560,7 @@ function unpack(map) {
   if (lean.cost) derive(map);
   for (let k = 0; k < lean.flow.length; k++) if (lean.flow[k]) map.flow[k] = rebuildField(map, k);
   if (lean.jam) for (let k = 0; k < lean.jam.length; k++) if (lean.jam[k]) map.jam[k].f = jamField(map, k, map.jam[k].at);
+  if (map.jamNext && !map.jamNext.f) jamLay(map);
   return map;
 }
 
@@ -2451,10 +2642,10 @@ function rules() {
 // Fingerprint of this file's source: online, players must all run exactly the same terrain rules.
 const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 2166136261; for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619); return (h >>> 0).toString(36); })();
 
-const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
+const api = { setDbg: d => { DBG = d; }, pack, unpack, settled, untidy, tidy, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
   seaType, seaDepth, seaHW, seaInn, backInn, seaFace, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
-  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, moveUp, stride, tight, pace, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  mobOf, generate, landAt, bandsOf, borderAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, moveUp, stride, tight, pace, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -13,11 +13,13 @@ const SAY = {
   race: { human: 'Does everything well', orc: 'Fight hand to hand and recover', elf: 'Fast and magical', dwarf: 'Build, trade and shell', random: 'Let fate decide' },
   agent: { foot: 'Holds the line with soldiers, breaks it with spears', mob: 'Tanks and riders, always on the move', guns: 'A park of guns that shells your base', wings: 'Bombers and helicopters over your army', supply: 'More units, sooner and better fed',
     depth: 'Walls and guns first, then the counterattack', lead: 'Two heroes and an army around them', arms: 'Every kind of unit, each covering the others' },
-  mapsel: { coast: 'A sea along the lane', lane: 'Hills, woods and rock', island: '2 v 2 with an ally' }
+  mapsel: { coast: 'Sea along the lane', lane: 'Hills, woods, rock', island: '2 v 2 with an ally', valleys: '3 v 3, all on land' }
 };
 const TRAITS = 4; // how many of a race's traits the chosen card names
 const LISTS = ['race', 'mapsel', 'airace', 'diff'];
-let isle = false, pick = false; // isle: the island map (2 v 2) is chosen now; pick: chosen by its card, so Play keeps it
+const TEAMS = { island: ['Islands', '2 v 2 on the islands', 'You and an AI ally against two AIs on the island map: two bases a side, one way across the sea in the middle'],
+  valleys: ['Valleys', '3 v 3 in the valleys', 'You and two AI allies against three AIs: three bases a side, each in a valley of its own, and one big middle where all the armies meet. No water'] }; // the team maps: name, how the sentence over the button says it, tip
+let team = '', pick = ''; // team: the team map (2 v 2, 3 v 3) that is chosen now; pick: chosen by its card, so Play keeps it
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const names = id => [...$(id).options].map(o => [o.value, o.text, o.title]);
 function card(id, v, text, title, n, of) {
@@ -29,7 +31,7 @@ function card(id, v, text, title, n, of) {
 }
 // Impossible (GEP 2026-12-28): one more card right of Expert, "Impossible - <doctrine>". A click takes the agent it names and opens the
 // list of all nine; each is a value of #diff like the others. The Naval one needs a map with a sea.
-const AGENTS = S.agents ? S.agents.DIFFS : [], mapNow = () => isle ? 'island' : $('mapsel').value, dry = v => S.agents.needsSea(v) && !S.MAPS[mapNow()].sea;
+const AGENTS = S.agents ? S.agents.DIFFS : [], mapNow = () => team || $('mapsel').value, dry = v => S.agents.needsSea(v) && !S.MAPS[mapNow()].sea;
 for (const v of AGENTS) $('diff').add(new Option(S.agents.nameOf(v), v));
 let agent = AGENTS[0]; // the one the card names
 try { const v = localStorage.getItem('lf.agent'); if (AGENTS.includes(v)) agent = v; } catch (e) { /* storage blocked */ }
@@ -38,15 +40,15 @@ const agentsUI = () => `<button type="button" class="mm-c mm-imp" id="mmImp" ari
 function roster(on) { if (!AGENTS.length) return; $('mmAgents').hidden = !on; $('mmImp').setAttribute('aria-expanded', on); }
 for (const id of LISTS) {
   const box = one(`[data-list="${id}"]`), os = id === 'diff' ? names(id).filter(o => !AGENTS.includes(o[0])) : names(id);
-  if (id === 'mapsel') os.push(['island', 'Islands', $('isleB').title]);
+  if (id === 'mapsel') for (const k in TEAMS) os.push([k, TEAMS[k][0], TEAMS[k][2]]);
   box.innerHTML = os.map(([v, text, title], i) => card(id, v, text, title, i, AGENTS.length ? os.length + 1 : os.length)).join('') + (id === 'diff' && AGENTS.length ? agentsUI() : '');
 }
-const value = id => id === 'mapsel' && isle ? 'island' : $(id).value;
+const value = id => id === 'mapsel' && team || $(id).value;
 function choose(id, v) {
-  if (id === 'mapsel') { isle = pick = v === 'island'; }
+  if (id === 'mapsel') { team = pick = TEAMS[v] ? v : ''; }
   if (id === 'diff' && AGENTS.includes(v) && dry(v)) return;
   const el = $(id);
-  if (v !== 'island' && el.value !== v) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+  if (!TEAMS[v] && el.value !== v) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
   sync();
 }
 // the cards, the sentence over the start button and the button itself, from the lists
@@ -67,10 +69,10 @@ function sync() {
   const nm = (id, any) => { const v = $(id).value; return v === 'random' ? any : S.RACES[v] ? S.RACES[v].name : v; };
   const me = nm('race', 'a random race'), foe = nm('airace', 'a random enemy'), hard = $('diff').selectedOptions[0].text, map = value('mapsel');
   const vs = `<b class="mm-you">${esc(me[0].toUpperCase() + me.slice(1))}</b> against <b class="mm-foe">${esc(foe)}</b><small>`
-    + (map === 'island' ? '2 v 2 on the islands' : map === 'lane' ? '1 v 1 inland' : '1 v 1 on the coast') + ', ' + esc(hard) + '</small>';
-  const arms = (side, id) => `<span class="mm-arms ${side}">${`<i class="${$(id).value}"></i>`.repeat(isle ? 2 : 1)}</span>`, duel = arms('mine', 'race') + '<b>vs</b>' + arms('theirs', 'airace');
+    + (TEAMS[map] ? TEAMS[map][1] : map === 'lane' ? '1 v 1 inland' : '1 v 1 on the coast') + ', ' + esc(hard) + '</small>';
+  const n = S.MAPS[map].np / 2, arms = (side, id) => `<span class="mm-arms ${side}${n > 2 ? ' many' : ''}">${`<i class="${$(id).value}"></i>`.repeat(n)}</span>`, duel = arms('mine', 'race') + '<b>vs</b>' + arms('theirs', 'airace');
   for (const [q, t] of [['.mm-vs', vs], ['.mm-duel', duel]]) { const p = one(q); if (p.dataset.t !== t) { p.dataset.t = t; p.innerHTML = t; } }
-  $('startB').hidden = isle; $('isleB').hidden = !isle;
+  $('startB').hidden = !!team; $('isleB').hidden = !team; if (team && $('isleB').dataset.map !== team) { $('isleB').dataset.map = team; $('isleB').title = TEAMS[team][2]; }
 }
 for (const id of LISTS) $(id).addEventListener('change', sync);
 
@@ -79,13 +81,14 @@ const step = () => scr.dataset.step;
 function settings(on) { $('mmSet').hidden = !on; one('[data-mm="set"]').setAttribute('aria-expanded', on); }
 function go(to, from) {
   scr.dataset.step = to; settings(false); roster(false); scr.classList.remove('first');
-  if (to === 'setup') { sync(); (isle ? $('isleB') : $('startB')).focus({ preventScroll: true }); }
+  if (to === 'setup') { sync(); (team ? $('isleB') : $('startB')).focus({ preventScroll: true }); }
   else if (from) $('playB').focus({ preventScroll: true });
   art();
 }
-$('playB').addEventListener('click', () => { isle = pick; go('setup'); });
+$('playB').addEventListener('click', () => { team = pick; go('setup'); });
 const ACTS = {
-  isle() { isle = true; go('setup'); },
+  isle() { team = 'island'; go('setup'); },
+  vale() { team = 'valleys'; go('setup'); },
   back() { go('title', true); },
   set() { settings($('mmSet').hidden); },
   codex() { book(); scr.hidden = true; $('codex').hidden = false; $('codex').scrollTop = 0; }
@@ -112,7 +115,7 @@ scr.addEventListener('click', e => {
   if (!$('mmSet').hidden && !e.target.closest('.mm-set')) settings(false);
 });
 // a double click on a card is "this one, go"
-scr.addEventListener('dblclick', e => { if (e.target.closest('.mm-races [data-v]')) (isle ? $('isleB') : $('startB')).click(); });
+scr.addEventListener('dblclick', e => { if (e.target.closest('.mm-races [data-v]')) (team ? $('isleB') : $('startB')).click(); });
 
 // Keys. Esc: closes the settings, then goes back from the set-up to the title (and only then on to ui.js, which goes back to a running
 // match; with none to go back to it does nothing). Arrows: along the choices, or from card to card. Enter with nothing in hand: the
@@ -125,7 +128,7 @@ addEventListener('keydown', e => {
     e.stopPropagation(); e.preventDefault(); return;
   }
   if (e.key === 'Enter' && !inside && at === document.body) {
-    e.preventDefault(); (step() === 'setup' ? (isle ? $('isleB') : $('startB')) : $('resumeB').hidden ? $('playB') : $('resumeB')).click(); return;
+    e.preventDefault(); (step() === 'setup' ? (team ? $('isleB') : $('startB')) : $('resumeB').hidden ? $('playB') : $('resumeB')).click(); return;
   }
   const way = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!way) return;
   if (inside && at.matches('input,select')) return;

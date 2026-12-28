@@ -106,11 +106,12 @@ export function createYards(w) {
   // ---------------------------------------------------------------- the look: what the ground's shader does inside a base
   function base(side, k) {
     const oy = k * (S.BASE_DY || 0), front = S.FRONT_X || S.BUILD_X, land = (S.LAND_X || 0) - (S.LAND_X ? BEACH : 0), band = S.LAND_X && S.landBand ? S.landBand({ base: k }) : null;
+    const shut = !S.LAND_X && S.BASES > 1 && { north: k > 0, south: k < S.BASES - 1 }, half = ((S.BASE_DY || 0) - (S.LANE_H || 736)) / 2; // (the valleys: a ridge stands on the sides that face another base; the yard runs up to its middle line)
     const sea = band && { north: band[0] < oy, south: band[1] > oy + 720 }, v0 = sea && sea.north ? 32 - STRAND : 32, v1 = sea && sea.south ? 704 + STRAND : 704; // (the rows of the yard)
-    const x0 = side ? S.W - front - PAD : Math.max(0, land - SIDE), x1 = side ? Math.min(S.W, S.W - land + SIDE) : front + PAD, y0 = oy + v0 - 4 - (sea && sea.north ? SIDE : OUT), y1 = oy + v1 + 4 + (sea && sea.south ? SIDE : OUT);
+    const x0 = side ? S.W - front - PAD : Math.max(0, land - SIDE), x1 = side ? Math.min(S.W, S.W - land + SIDE) : front + PAD, y0 = shut && shut.north ? oy - half : oy + v0 - 4 - (sea && sea.north ? SIDE : OUT), y1 = shut && shut.south ? oy + (S.LANE_H || 736) + half : oy + v1 + 4 + (sea && sea.south ? SIDE : OUT);
     const nx = Math.ceil((x1 - x0) / TEX), ny = Math.ceil((y1 - y0) / TEX), data = new Uint8Array(nx * ny * 4), ctl = new THREE.DataTexture(data, nx, ny, THREE.RGBAFormat, THREE.UnsignedByteType);
     ctl.magFilter = ctl.minFilter = THREE.LinearFilter; ctl.wrapS = ctl.wrapT = THREE.ClampToEdgeWrapping; ctl.needsUpdate = true;
-    const B = { side, k, oy, x0, y0, nx, ny, data, ctl, sea, v0, v1, age: 0, look: LOOKS[1], sig: null, job: null, mesh: null, plan: null, dir: side ? -1 : 1 };
+    const B = { side, k, oy, x0, y0, nx, ny, data, ctl, sea, shut, v0, v1, age: 0, look: LOOKS[1], sig: null, job: null, mesh: null, plan: null, dir: side ? -1 : 1 };
     const u = B.u = {
       at: uniform(new THREE.Vector4(x0 - S.W / 2, y0 - S.MID, 1 / (nx * TEX), 1 / (ny * TEX))),
       box: uniform(new THREE.Vector4((side ? S.W - front : land) - S.W / 2, oy + v0 - (sea && sea.north ? 32 : 0) - S.MID, (side ? S.W - land : front) - S.W / 2, oy + v1 + (sea && sea.south ? 32 : 0) - S.MID)), // the yard with its wall ground
@@ -184,7 +185,7 @@ export function createYards(w) {
   function ground(mesh, nx, step, margin, material) {
     for (const B of bases) if (B.mesh) { grp.remove(B.mesh); B.mesh.geometry.dispose(); }
     bases = []; const g = mesh.geometry, I = g.index.array, ny = g.attributes.position.count / nx;
-    for (const sd of [0, 1]) for (let k = 0; k < (S.BASE_DY > 0 ? 2 : 1); k++) { const B = base(sd, k); B.i0 = Math.max(0, Math.ceil(B.x0 / step)); B.i1 = Math.min(nx - 1, Math.floor((B.x0 + B.nx * TEX) / step)); B.j0 = Math.max(0, Math.ceil((B.y0 + margin) / step)); B.j1 = Math.min(ny - 1, Math.floor((B.y0 + B.ny * TEX + margin) / step)); B.idx = []; bases.push(B); }
+    for (const sd of [0, 1]) for (let k = 0; k < (S.BASES || 1); k++) { const B = base(sd, k); B.i0 = Math.max(0, Math.ceil(B.x0 / step)); B.i1 = Math.min(nx - 1, Math.floor((B.x0 + B.nx * TEX) / step)); B.j0 = Math.max(0, Math.ceil((B.y0 + margin) / step)); B.j1 = Math.min(ny - 1, Math.floor((B.y0 + B.ny * TEX + margin) / step)); B.idx = []; bases.push(B); }
     const rest = new Uint32Array(I.length); let n = 0;
     for (let j = 0, t = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++, t += 6) {
       let B = null; for (const b of bases) if (i >= b.i0 && i < b.i1 && j >= b.j0 && j < b.j1) { B = b; break; }
@@ -246,10 +247,10 @@ export function createYards(w) {
     const been = new Uint8Array(n), P = []; let W2 = null, use = null; for (const k of onSt) been[k] = 2;
     for (let j = 0; j < NJ; j++) for (let i = 0; i < NI; i++) { const k = j * NI + i, u = uu(i), v = vv(j); if (u > sq.u0 + 5 && u < sq.u1 - 5 && v > sq.v0 + 5 && v < sq.v1 - 5 && been[k] !== 2 && cost[k] < 40) { been[k] = 2; onSt.push(k); } } // (every way ends at the square's rim)
     const doors = all.filter(r => !r.hq).map(r => { const uc = (r.u0 + r.u1) / 2, vc = (r.v0 + r.v1) / 2, [u, v, du, dv] = r.quay === 'south' ? [uc, r.v0, 0, -1] : r.quay === 'north' ? [uc, r.v1, 0, 1] : [r.u1, vc, 1, 0]; return { r, u, v, du, dv, k: at(u + du, v + dv) }; });
-    // a gate in each long side that has land beside it, always at the same place, and the lanes that run on from it outside: one straight
+    // a gate in each long side that has open land beside it (no sea, no ridge), always at the same place, and the lanes that run on from it outside: one straight
     // out into the fields, one along the base either way. [u, v, half its width, 1]
-    const gates = [], outs = []; for (const [i, v, sea] of [[0, 21, B.sea && B.sea.north], [1, 715, B.sea && B.sea.south]]) {
-      if (sea) continue; const o = i ? 1 : -1, h = k => hash2(B.side * 2 + i, B.k, k), u = gateU(B, i), bend = (h(32) - 0.5) * 70; gates.push({ u, v, out: o }); doors.push({ u, v: v - o * 9, du: 0, dv: -o, k: at(u, v - o * 24) });
+    const gates = [], outs = []; for (const [i, v, no] of [[0, 21, (B.sea || B.shut || {}).north], [1, 715, (B.sea || B.shut || {}).south]]) {
+      if (no) continue; const o = i ? 1 : -1, h = k => hash2(B.side * 2 + i, B.k, k), u = gateU(B, i), bend = (h(32) - 0.5) * 70; gates.push({ u, v, out: o }); doors.push({ u, v: v - o * 9, du: 0, dv: -o, k: at(u, v - o * 24) });
       outs.push(round([[u, v - o * 10, 5.6, 1], [u, v + o * 16, 5.6, 1], [u + bend * 0.4, v + o * 52, 5, 1], [u + bend, v + o * 92, 4.4, 1], [u + bend * 1.3, v + o * 128, 3, 1], [u + bend * 1.4, v + o * 158, 0.4, 1]], 2));
       for (const e of [-1, 1]) { const to = e < 0 ? S.LAND_X || 0 : S.BUILD_X + 40, L_ = [[u + e * 1, v + o * 26, 5, 1]]; for (let k = 1; k <= 5; k++) L_.push([u + e * 16 + (to - u - e * 16) * k / 5, v + o * (42 + (h(33 + k * 3 + e) - 0.45) * 24), 5 - k * 0.55, 1]); L_[5][2] = 0.6; outs.push(round(L_, 2)); }
     }
@@ -372,9 +373,9 @@ export function createYards(w) {
       if ((wait -= dt) <= 0) {
         wait = 0.3; if (parts.stale()) for (const B of bases) if (B.sig) B.sig += '*'; // (a pack came in: laid out again with what it brought)
         for (const B of bases) {
-          const age = clampN(ages[B.side] || 1, 1, 5), list = known(s, o, B), W = list.walls, wk = B.wids && W.every(q => B.wids.has(q.id)) ? B.wkey : W.map(q => q.id).join(), sig = age + '|' + list.map(r => r.id + ':' + r.u0 + ',' + r.v0 + ',' + r.u1).join() + '|' + wk; if (sig === B.sig) continue; // (a wall that falls does not lay the base anew: what stood by it stands on among its rubble)
+          const own = (s.players || []).find(p => p && p.side === B.side && (p.base || 0) === B.k), age = clampN((own && own.age) || ages[B.side] || 1, 1, 5), list = known(s, o, B), W = list.walls, wk = B.wids && W.every(q => B.wids.has(q.id)) ? B.wkey : W.map(q => q.id).join(), sig = age + '|' + list.map(r => r.id + ':' + r.u0 + ',' + r.v0 + ',' + r.u1).join() + '|' + wk; if (sig === B.sig) continue; // (a wall that falls does not lay the base anew: what stood by it stands on among its rubble)
           const first = B.sig == null; if (age !== B.age) { B.age = age; dressIn(B); }
-          B.race = ((s.players || []).find(p => p && p.side === B.side && (p.base || 0) === B.k) || {}).race || 'human';
+          B.race = (own && own.race) || 'human';
           B.sig = sig; B.wkey = wk; B.wids = new Set(W.map(q => q.id)); B.job = work(B, list); if (first) { while (!B.job.next().done); B.job = null; }
         }
       }

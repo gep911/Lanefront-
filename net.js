@@ -12,9 +12,9 @@ const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const VER = 'lanefront-net-2/' + L.VERSION; // (the number goes up when players of an old page and a new one should not meet)
 const PEER_URLS = ['vendor/peerjs.min.js', 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-// Every player has their own base, Age and Material (GEP 2026-12-21), and the biggest map has two bases a side, so a team takes
-// at most two seats, people or AIs (GEP's pick the same day: "Up to 2v2 for now"; bigger teams wait for a map with more bases).
-const MAX_HUMANS = 4, MAX_TEAM = 2, TICK = 1 / 30, HASH_EVERY = 15;
+// Every player has their own base, Age and Material (GEP 2026-12-21), so a team takes as many people and AIs as the biggest map has bases
+// a side: three, since there are the valleys (GEP 2026-12-28: "Make a 3v3 map with no water"; it was "Up to 2v2 for now" before).
+const MAX_TEAM = Math.max(...Object.values(S.MAPS).map(m => m.np)) / 2, MAX_HUMANS = 2 * MAX_TEAM, TICK = 1 / 30, HASH_EVERY = 15;
 // heartbeat: guests ping every 2 s; the host drops a guest it has not heard from in 9 s, a guest gives up on a host after 12 s.
 // While the browser still holds the connection itself open, a quiet player is busy rather than gone (a slow computer can
 // freeze for seconds on the first frame of a new map) and gets 45 s.
@@ -53,7 +53,7 @@ const N = {
   seats: [], lobby: null, // the host's seats; a guest's copy of the last lobby message
   playing: false, game: null, cfg: null, seat: -1, tick: 0, top: 0, queue: [], out: null, recent: [], inq: [], expect: new Map(), sent: new Map(), sentAt: 0, acc: 0, due: 0,
   awaitSnap: false, snapReq: new Set(), q: 0, cbs: new Map(), desyncs: 0, snaps: 0, ping: 0, open: false, back: false, held: 0, waitFor: '', slowName: '',
-  low: 0, lowNow: 0, lowAt: 0, stuck: 0, stuckNow: 0, stuckAt: 0, spare: 0, pace: 1, drawn: 0, drawMs: 0, begun: 0, files: null, meter: null, log: [], logAt: 0, link: ''
+  early: [], lateTill: 0, snapAt: 0, low: 0, lowNow: 0, lowAt: 0, stuck: 0, stuckNow: 0, stuckAt: 0, spare: 0, pace: 1, drawn: 0, drawMs: 0, begun: 0, files: null, meter: null, log: [], logAt: 0, link: ''
 };
 store('lf_pid', N.pid);
 
@@ -146,9 +146,29 @@ function flush() {
     const R = N.recent, all = N.conns.filter(c => c.ready && c.fast);
     if (all.length) { const m = JSON.stringify({ k: 't', a: R[0].t, n: R.length, c: R.flatMap(x => x.c), h: R.filter(x => x.h != null).map(x => [x.t, x.h]) }); for (const c of all) sendFast(c, m); }
   }
-  if (N.snapReq.size && N.game) { for (const c of N.snapReq) sendSnap(c); N.snapReq.clear(); }
+  if (N.snapReq.size && N.game && goodMoment()) { for (const c of N.snapReq) if (N.conns.includes(c)) sendSnap(c); N.snapReq.clear(); N.snapAt = 0; }
 }
-function sendSnap(conn) { send(conn, { k: 'snap', tick: N.tick, state: L.snapshot(N.game) }); N.snaps++; }
+// On the valleys a snapshot is a sixth of the size once the paths have caught up with the ground (terrain.js, settled): wait for that, SNAP_WAIT ms at most
+const SNAP_WAIT = 6000;
+function goodMoment() {
+  const T = S.Terrain, m = N.game.map, now = performance.now(); if (!T || !T.settled || !m) return true;
+  N.snapAt = N.snapAt || now; if (now - N.snapAt > SNAP_WAIT) return true;
+  if (!T.settled(m)) return false;
+  if (T.untidy(m)) { N.queue.push([N.seat, 'tidy', [], null]); return false; }
+  return true;
+}
+// The battle in full: for a guest that has lost step, or (late) for one who comes back into the match and gets the seat back with it. It is
+// megabytes of text that says much the same over and over: squeezed it is a quarter of that, and the host's line is free for the orders
+// again that much sooner. What happens while it is squeezed, sent and opened reaches the guest meanwhile and is played after it (N.inq, N.early).
+const GZ = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+const through = (data, way) => new Response(new Blob([data]).stream().pipeThrough(way));
+async function sendSnap(conn) {
+  const g = N.game, late = conn.late, state = L.snapshot(g); let m = late ? { k: 'start', cfg: N.cfg, tick: N.tick, state } : { k: 'snap', tick: N.tick, state };
+  N.snaps++; conn.late = false; if (late) { const i = N.cfg.cmdrs.findIndex(c => c.pid === conn.pid); if (i >= 0 && g.cmdrs[i].away) N.queue.push([N.seat, 'ai', [i, false]]); }
+  if (GZ && conn.gz) { try { m = { k: 'z', d: L.b64(new Uint8Array(await through(JSON.stringify(m), new CompressionStream('gzip')).arrayBuffer())) }; } catch (e) { console.warn(e); } }
+  if (N.playing && N.game === g && N.conns.includes(conn)) send(conn, m);
+}
+async function unsqueeze(conn, d) { const m = await through(L.unb64(d), new DecompressionStream('gzip')).json(); if (N.conn === conn) guestRecv(m); }
 function clientTick(e) {
   if (e.t <= N.tick) return true;
   if (e.t !== N.tick + 1) { requestSnap('gap'); return false; }
@@ -163,7 +183,7 @@ function clientTick(e) {
 function requestSnap(why) {
   if (N.awaitSnap) return;
   N.awaitSnap = true; N.lastResync = why; send(N.conn, { k: 'resync', why });
-  clearTimeout(N.snapT); N.snapT = setTimeout(() => { N.awaitSnap = false; }, 10000);
+  clearTimeout(N.snapT); N.snapT = setTimeout(() => { N.awaitSnap = false; }, SNAP_WAIT + 10000);
 }
 function applySnap(m) {
   const fresh = L.restore(m.state), g = N.game;
@@ -229,6 +249,7 @@ function skipDraw() {
 function ack() {
   const now = performance.now();
   if ((N.tick === N.acked && N.stuck === N.ackedB) || now - (N.ackAt || 0) < ACK_EVERY || !N.conn) return;
+  if (now < N.lateTill) { if (N.inq.length > EASE) return; N.lateTill = 0; } // (back in a running match: nobody waits while I catch up)
   N.acked = N.tick; N.ackedB = N.stuck; N.ackAt = now; send(N.conn, { k: 'ack', t: N.tick, b: N.stuck });
 }
 // How many more ticks the host may run before the slowest guest still answering is LEAD ticks behind (Infinity with none); N.pace: how
@@ -324,8 +345,9 @@ function report() {
 // ---------- host ----------
 const humans = () => N.seats.filter(x => !x.ai);
 const teamSize = t => N.seats.filter(x => x.team === t).length;
-// The map the match is played on: the host's pick, unless a team is bigger than its bases a side (a team of two on the lane
-// plays on the island, sim.js mapFor). Back to one a side, the host's pick holds again.
+// The map the match is played on: the host's pick, unless a team is bigger than its bases a side (a team of two on the lane plays on
+// the island, a team of three in the valleys; sim.js mapFor). With smaller teams again, the host's pick holds again.
+const MAPS = { coast: 'The coast: one base a side, a sea along the lane for a navy', lane: 'Inland: one base a side, no sea', island: 'The island: two bases a side (2v2)', valleys: 'The valleys: three bases a side (3v3), no water' };
 function playMap() { try { return S.mapFor(N.map || 'lane', N.seats.map(x => ({ side: x.team }))); } catch (e) { return N.map || 'lane'; } }
 function lobbyMsg() { return { k: 'lobby', code: N.code, playing: N.playing, map: N.playing && N.cfg ? N.cfg.map : playMap(), seats: N.seats.map(x => ({ team: x.team, ai: x.ai, diff: x.diff, race: x.race || 'human', name: x.name, pid: x.pid, on: x.on, host: x.pid === N.pid, files: x.files == null ? null : x.files })) }; }
 function pushLobby() {
@@ -386,13 +408,11 @@ function hostRecv(conn, m, fast) {
         x.team = ai.team; N.seats[N.seats.indexOf(ai)] = x;
       } else N.seats.push(x);
     }
-    Object.assign(x, { on: true, conn, name, files: m.files === 0 ? 0 : null }); conn.pid = pid; conn.ready = true; conn.q = +m.q || 0;
+    Object.assign(x, { on: true, conn, name, files: m.files === 0 ? 0 : null }); conn.pid = pid; conn.gz = !!m.gz; conn.ready = true; conn.q = +m.q || 0;
     send(conn, { k: 'welcome', code: N.code });
     pushLobby();
     if (N.playing) { // back into the running match
-      const i = N.cfg.cmdrs.findIndex(c => c.pid === pid);
-      send(conn, { k: 'start', cfg: N.cfg, tick: N.tick, state: L.snapshot(N.game) });
-      if (i >= 0 && N.game.cmdrs[i].away) N.queue.push([N.seat, 'ai', [i, false]]);
+      conn.late = true; N.snapReq.add(conn);
       LF.toast(name + ' is back');
     } else LF.toast(name + ' joined');
     return;
@@ -423,7 +443,7 @@ function hostEdit(f, i, v) {
   else if (f === 'race' && x && (x.ai || x.pid === N.pid) && okRace(v)) x.race = v; // the host sets the AIs' races and its own
   else if (f === 'drop' && x && (x.ai || x.pid !== N.pid)) { if (x.conn) { send(x.conn, { k: 'bye', why: 'The host removed you from the room.' }); try { x.conn.close(); } catch (e) { /* closed */ } } N.seats.splice(i, 1); }
   else if (f === 'swap' && x && teamSize(1 - x.team) < MAX_TEAM) x.team = 1 - x.team;
-  else if (f === 'map' && (v === 'lane' || v === 'island' || v === 'coast')) N.map = v; // the island map: two bases a side (2v2), where a team of two always plays (playMap); the coast: the lane with a sea
+  else if (f === 'map' && MAPS[v]) N.map = v; // (a team bigger than the map's bases a side plays on a bigger one: playMap)
   pushLobby();
 }
 const aiName = (d, n) => IMPS.includes(d) ? (n > 1 ? `${AG.styleOf(d)} ${n}` : `${AG.styleOf(d)} AI`) : `AI ${n} (${DIFF_NAME[d]})`; // (a name holds 16 letters)
@@ -450,7 +470,7 @@ async function join(code) {
   let opened = false;
   peer.on('open', () => {
     const conn = peer.connect(roomId(code), { reliable: true, serialization: 'json' }); N.conn = conn;
-    conn.on('open', () => { opened = true; openFast(conn, m => { N.hostSeen = performance.now(); if (m.k === 't') guestRecv(m, true); }); send(conn, { k: 'hello', name: N.name || 'Player', pid: N.pid, race: myRace(), ver: VER, q: N.q, files: window.LF_FILES && LF_FILES.on ? 0 : null }); }); // (files: 0 until this page has counted what it needs)
+    conn.on('open', () => { opened = true; openFast(conn, m => { N.hostSeen = performance.now(); if (m.k === 't') guestRecv(m, true); }); send(conn, { k: 'hello', name: N.name || 'Player', pid: N.pid, race: myRace(), ver: VER, gz: GZ, q: N.q, files: window.LF_FILES && LF_FILES.on ? 0 : null }); }); // (files: 0 until this page has counted what it needs)
     conn.on('data', m => { N.hostSeen = performance.now(); try { unchunk(conn, m, guestRecv); } catch (e) { console.error(e); } });
     conn.on('close', () => hostLost(opened ? 'The host left the game.' : null));
     setTimeout(() => { if (!opened && N.peer === peer) { status('No answer from room ' + code + '. Check the code, and that the host still has the game open.'); reset(); } }, 15000);
@@ -468,9 +488,10 @@ function guestRecv(m, fast) {
     case 'bye': { const why = m.why || 'The host closed the connection.', was = N.playing; reset(); if (was) LF.endOnline(); status(why); render(); show(true); break; }
     case 'lobby': N.lobby = m; if (!N.playing) bringFiles(new Set(m.seats.map(x => x.race || 'human')), m.map); render(); break;
     case 'files': if (N.lobby && Array.isArray(m.f)) { m.f.forEach((p, i) => { if (N.lobby.seats[i]) N.lobby.seats[i].files = p; }); showFiles(); } break;
-    case 'start': begin(m.cfg, m.tick || 0, m.state || null); break;
+    case 'z': unsqueeze(N.conn, m.d).catch(e => console.error(e)); break;
+    case 'start': { const l = N.early; N.early = []; begin(m.cfg, m.tick || 0, m.state || null); if (m.state) for (const x of l) if (x.a + x.n - 1 > m.tick) guestRecv(x); break; }
     case 't': {
-      if (!N.playing) break;
+      if (!N.playing) { if (!fast && N.lobby && N.lobby.playing) N.early.push(m); break; } // (a running match is on its way to me)
       const now = performance.now(); if (N.meter && N.tickAt) N.meter.quiet = Math.max(N.meter.quiet, now - N.tickAt); N.tickAt = now;
       if (fast && m.a > N.top + 1) break; // (one before these is missing: the other lane brings it)
       const byT = {};
@@ -493,7 +514,7 @@ function hostLost(why) {
 function reset() {
   try { if (N.conn) N.conn.close(); } catch (e) { /* closed */ }
   try { if (N.peer) N.peer.destroy(); } catch (e) { /* gone */ }
-  Object.assign(N, { hostSeen: 0, on: false, host: false, local: false, peer: null, conn: null, conns: [], code: '', seats: [], lobby: null, playing: false, game: null, cfg: null, seat: -1, queue: [], inq: [], out: null, awaitSnap: false, cbs: new Map() });
+  Object.assign(N, { hostSeen: 0, on: false, host: false, local: false, peer: null, conn: null, conns: [], code: '', seats: [], lobby: null, playing: false, game: null, cfg: null, seat: -1, queue: [], inq: [], early: [], out: null, awaitSnap: false, cbs: new Map() });
   N.expect.clear(); N.snapReq.clear(); N.sent.clear(); N.files = null; calmFiles(false);
 }
 function leave() { const was = N.playing; if (N.host) bcast({ k: 'bye', why: 'The host closed the room.' }); else if (N.conn) send(N.conn, { k: 'leave' }); reset(); if (was) LF.endOnline(); status(''); render(); }
@@ -503,7 +524,7 @@ function begin(cfg, tick, state) {
   N.cfg = cfg; N.seat = cfg.cmdrs.findIndex(c => c.pid === N.pid);
   const g = state ? L.restore(state) : S.createGame({ mode: 'match', seed: cfg.seed, cmdrs: cfg.cmdrs, map: cfg.map });
   if (!state) { g.speed = 1; g.paused = false; }
-  Object.assign(N, { game: g, playing: true, tick, top: tick, queue: [], out: null, recent: [], inq: [], sentAt: 0, acc: 0, due: 0, awaitSnap: false, desyncs: 0, acked: -1, ackAt: 0, waitFor: '', held: 0, frameAt: 0, pace: 1, spare: 0, low: 0, lowNow: 1e9, lowAt: 0, stuck: 0, stuckNow: 1e9, stuckAt: 0, lastDraw: 0, begun: performance.now() });
+  Object.assign(N, { game: g, playing: true, tick, top: tick, queue: [], out: null, recent: [], inq: [], sentAt: 0, acc: 0, due: 0, awaitSnap: false, desyncs: 0, acked: -1, ackAt: 0, waitFor: '', held: 0, frameAt: 0, pace: 1, spare: 0, low: 0, lowNow: 1e9, lowAt: 0, stuck: 0, stuckNow: 1e9, stuckAt: 0, lastDraw: 0, begun: performance.now(), snapAt: 0, lateTill: state ? performance.now() + 20000 : 0 });
   for (const c of N.conns) { c.ack = null; c.ackAt = 0; c.stuck = 0; }
   N.expect.clear(); N.cbs.clear(); N.sent.clear(); N.meter = newMeter(); N.tickAt = 0; if (!tick || !N.log.length) N.log = [];
   if (N.on && !N.local) { bringFiles(new Set(g.players.map(P => P.race || 'human')), cfg.map); calmFiles(true); } // (which races Random drew is known now)
@@ -533,29 +554,29 @@ function render() {
       </div>`;
   } else {
     const col = t => {
-      const mine = seats.map((x, i) => [x, i]).filter(([x]) => x.team === t), meHere = seats.some(x => !x.ai && x.pid === N.pid && x.team === t);
+      const mine = seats.map((x, i) => [x, i]).filter(([x]) => x.team === t), meHere = seats.some(x => !x.ai && x.pid === N.pid && x.team === t), free = S.MAPS[map].np / 2 - mine.length;
       return `<div class="team t${t}"><div class="th"><b>${TEAM[t]}</b><span class="mono mute">${mine.length}/${MAX_TEAM}</span></div>` +
         mine.map(([x, i]) => `<div class="seat${x.on === false ? ' off' : ''}"><span class="nm">${esc(x.name)}${x.pid === N.pid ? ' <i>(you)</i>' : ''}</span>
           ${!playing && ((x.ai && h) || (!x.ai && x.pid === N.pid)) ? `<select data-race="${i}" aria-label="Race">${RACE_LIST.map(r => `<option value="${r}" ${r === (x.race || 'human') ? 'selected' : ''}>${RACE_NAME[r]}</option>`).join('')}</select>` : `<span class="tag">${RACE_NAME[x.race || 'human']}</span>`}
           ${x.ai ? (h && !playing ? `<select data-diff="${i}" aria-label="AI difficulty">${DIFFS.map(d => `<option value="${d}" ${d === x.diff ? 'selected' : ''} ${dry(d, playMap()) ? 'disabled' : ''}>${DIFF_NAME[d]}${dry(d, playMap()) ? ' (needs a sea)' : ''}</option>`).join('')}</select>` : `<span class="tag">AI · ${DIFF_NAME[x.diff]}</span>`)
             : `<span class="tag${filesText(x) ? ' load' : ''}" data-files="${i}">${filesText(x) || whoText(x)}</span>`}
           ${h && !playing && (x.ai || x.pid !== N.pid) ? `<button class="x" data-swap="${i}" title="Move to the other team">⇄</button><button class="x" data-drop="${i}" title="Remove">✕</button>` : ''}</div>`).join('') +
-        (!playing && mine.length < MAX_TEAM ? `<div class="nrow">${h ? `<button data-addai="${t}">+ AI</button>` : ''}${!meHere && !h ? `<button data-team="${t}">Join ${TEAM[t]}</button>` : ''}${!meHere && h ? `<button data-myteam="${t}">Move here</button>` : ''}</div>` : '') + '</div>';
+        (!playing && mine.length < MAX_TEAM ? `<div class="nrow">${h ? `<button data-addai="${t}">+ AI</button>` : ''}${!meHere && !h ? `<button data-team="${t}">Join ${TEAM[t]}</button>` : ''}${!meHere && h ? `<button data-myteam="${t}">Move here</button>` : ''}</div>` : '') +
+        (!playing && mine.length && free > 0 ? `<small class="mute">${free > 1 ? `The ${free} bases left over get AIs.` : 'The base left over gets an AI.'}</small>` : '') + '</div>';
     };
     const ready = seats.some(x => x.team === 0) && seats.some(x => x.team === 1), map = (N.host ? (N.playing && N.cfg ? N.cfg.map : playMap()) : N.lobby && N.lobby.map) || 'lane';
-    const MAPS = { coast: 'The coast: one base a side, a sea along the lane for a navy', lane: 'Inland: one base a side, no sea', island: 'The island: two bases a side (2v2)' };
-    const two = Math.max(...[0, 1].map(t => seats.filter(x => x.team === t).length)) >= 2; // a team of two: only maps with two bases a side
-    const fits = k => !two || (S.MAPS[k] && S.MAPS[k].np >= 4);
-    const mapRow = `<div class="nrow"><span class="mono mute">Map</span>${h && !playing ? `<select id="n-map" aria-label="Map">${Object.keys(MAPS).map(k => `<option value="${k}" ${k === map ? 'selected' : ''} ${fits(k) ? '' : 'disabled'}>${MAPS[k]}</option>`).join('')}</select>` : `<b>${MAPS[map] || MAPS.lane}</b>`}${two && !playing ? '<small class="mute">A team of two plays on the island: every player gets a base of their own.</small>' : ''}</div>`;
+    const most = Math.max(...[0, 1].map(t => seats.filter(x => x.team === t).length)), fits = k => S.MAPS[k].np / 2 >= most; // only maps with a base for each player of the bigger team
+    const mapRow = `<div class="nrow"><span class="mono mute">Map</span>${h && !playing ? `<select id="n-map" aria-label="Map">${Object.keys(MAPS).map(k => `<option value="${k}" ${k === map ? 'selected' : ''} ${fits(k) ? '' : 'disabled'}>${MAPS[k]}</option>`).join('')}</select>` : `<b>${MAPS[map] || MAPS.lane}</b>`}${most > 1 && !playing ? `<small class="mute">Every player gets a base of their own: ${most > 2 ? 'three a side play in the valleys' : 'a team of two plays on the island or in the valleys'}.</small>` : ''}</div>`;
     body = (N.local ? `<p>Offline match: set up both teams, then start. Every seat except yours is an AI.</p>`
       : `<div class="nrow" style="justify-content:space-between"><div><div class="eyebrow">Room code</div><div class="code">${esc(N.code)}</div></div>
         <div class="nrow">${onWeb ? '<button id="n-copy">Copy invite link</button>' : ''}</div></div>
         ${h ? (onWeb ? `<small class="mute">Send your friends the code, or this link: <span class="mono" style="user-select:all">${esc(link)}</span></small>`
           : '<small class="mute">Send your friends this code. They open the same game file, press Play online and join with it. (An invite link needs the game on a website, such as GitHub Pages.)</small>') : ''}`) +
       mapRow + `<div class="teams">${col(0)}${col(1)}</div>` + (map === 'island' ? `
-      <small class="mute">The island map: each team has two bases with the sea between them, and the only way across is the shallows round the island in the middle. A team's 1st player takes the north base, its 2nd the south one (an empty base gets an AI). Half of every army marches on each enemy base, and a team loses when both its HQs fall.</small>` : '') + `
-      <small class="mute">Every player has their own base, Age, Material, perks and research, and nobody shares them; allies share the army and what they see. A team takes up to two players or AIs (a team of two plays on the island). Perks come from your HQ's perk market: two in each Age.</small>
-      <div class="nrow">${playing ? `<span class="mono" style="color:var(--amber)">Match in progress</span>${N.playing ? '<button class="primary" id="n-resume">Return to the battle</button>' : ''}${h ? '<button id="n-backlobby">End match for everyone</button>' : ''}`
+      <small class="mute">The island map: each team has two bases with the sea between them, and the only way across is the shallows round the island in the middle. A team's 1st player takes the north base, its 2nd the south one (an empty base gets an AI). Half of every army marches on each enemy base, and a team loses when both its HQs fall.</small>` : map === 'valleys' ? `
+      <small class="mute">The valleys: each team has three bases, each in a valley of its own between two mountain ridges, and all of them open into one big middle, where the armies meet. No water. A team's 2nd player takes the middle base, its 1st and its 3rd the ones beside it (an empty base gets an AI). Every army parts evenly between the three enemy bases, and a team loses when all three of its HQs have fallen.</small>` : '') + `
+      <small class="mute">Every player has their own base, Age, Material, perks and research, and nobody shares them; allies share the army and what they see. A team takes up to three players or AIs. Perks come from your HQ's perk market: two in each Age.</small>
+      <div class="nrow">${playing ? `<span class="mono" style="color:var(--amber)">Match in progress${N.playing ? '' : ': it opens as soon as the battle is here'}</span>${N.playing ? '<button class="primary" id="n-resume">Return to the battle</button>' : ''}${h ? '<button id="n-backlobby">End match for everyone</button>' : ''}`
         : h ? `<button class="primary" id="n-start" ${ready ? '' : 'disabled'}>Start match</button>${ready ? '' : '<span class="mono mute">Each team needs a player or an AI.</span>'}` : '<span class="mono" style="color:var(--amber)">Waiting for the host to start…</span>'}
         ${h && !N.local && N.log.length ? '<button id="n-report" title="How fast everyone\'s computer and connection was, ten seconds at a time">Copy lag report</button>' : ''}<button class="danger" id="n-leave">${N.local ? 'Cancel' : h ? 'Close the room' : 'Leave'}</button></div>`;
   }
