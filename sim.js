@@ -1707,7 +1707,7 @@ function UnitRecord() {
   this.alt = 0.5; this.locks = U; this.stallX = U; this.stallY = U; this.stallT = U; this.mob = U; this.nav = U; this.avA = U; this.avS = U;
   this.hx = U; this.hy = U; this.ox = U; this.oy = U; this.terr = U; this.cover = U; this.hide = U; this.highK = U; this.terrK = U; this.crater = U;
   this.home = U; this.homeDmg = U; this.vx = U; this.vy = U; this.homeHp = U; this.from = U; this.blv = U; this.ab = U; this.bf = U; this.aim = U;
-  this.killType = U; this.killProj = U; this.hurtT = U; this.shotT = U; this.queue = U; this.blockedBy = U; this.side_step = U; this.sideT = U;
+  this.killType = U; this.killProj = U; this.hurtT = U; this.shotT = U; this.queue = U; this.upT = U; this.asks = U; this.askAt = U; this.blockedBy = U; this.side_step = U; this.sideT = U;
   this.bump = U; this.lastText = U; this.avoid = U; this.hold = U; this.crewOf = U; this.crewK = U; this.inPost = U; this.lineFx = U; this.vk = U;
   this.blind = U; this.losSpot = U; this.auraFx = U; this.terror = U; this.siegeK = U; this.thorns = U; this.leech = U; this.stand = U;
   this.unstop = U; this.aura = U; this.auraT = U; this.layT = U; this.run = U; this.runAt = U; this.runI = U; this.lock = U; this.ext = U;
@@ -6273,7 +6273,11 @@ function step(s, dt) {
       if (u.aim) u.face = u.aim.x > u.x ? 1 : -1;
       if (!u.fly) { // he keeps his ground; hand to hand he steps up to his foe, so that the man behind him can strike too
         const w = u.weapons[0], foe = w && w.melee && !spot ? u.ws[0].target : null;
-        if (!(foe && foe.alive && !foe.fly && TR.close(s, ai, u, foe, gapTo(u, foe), rangeOf(u, w), dt))) TR.stand(s, ai, u, dt);
+        if (!(foe && foe.alive && !foe.fly && TR.close(s, ai, u, foe, gapTo(u, foe), rangeOf(u, w), dt))) {
+          const aim = u.ws[0] && u.ws[0].target; // with a gun: he moves up, firing, when friends behind him cannot get by
+          if (w && !w.melee && !w.minRange && !spot && !u.hold && u.upT > s.t && aim && aim.alive && !aim.fly && TR.moveUp(s, ai, u, aim, gapTo(u, aim), rangeOf(u, w), dt)) u.moving = true;
+          else TR.stand(s, ai, u, dt);
+        }
       }
     }
   }

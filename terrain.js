@@ -1038,14 +1038,14 @@ const NBH = NBL.map(l => CELL * l * 0.5); // half their length in px: a step cos
 const NBC = [0, 0, 0, 0, 5, 9, 6, 10]; // the two sides a diagonal step passes between, as bits (1 << their place in NB): no corner cutting
 // March field: travel cost from every lane cell to the far end of the battlefield, and the next cell on that route. On the
 // island map there is one per enemy base (goal 0 top, 1 bottom): the goal is that base's own rows from its wall line in.
-function buildField(map, m, side, goal) {
+function buildField(map, m, side, goal, own) { // own: a grid to search on instead of the ground's (jams)
   // Late-game speed (2026-12-16, 2026-12-22, 2026-12-26, 2026-12-27): fields are rebuilt after every bit of destroyed ground, in the
   // middle of the battle. The search runs on a copy of the field's costs with a closed rim round it (no edge checks), on working arrays
   // kept from call to call, and by strips rather than in strict order (byStrips). The field is the plain search's to the last bit. What
   // the search found out is kept beside the field (ROUTE), so that the next rebuild only searches where the ground changed (refit).
   const { nx, cx0, cx1, cy0, cy1, N } = map, W = cx1 - cx0 + 3, H = cy1 - cy0 + 3, M = W * H, at = (cx, cy) => (cy - cy0 + 1) * W + cx - cx0 + 1, L = LAND.get(map);
   if (!BF || BF.C.length < M) BF = { C: null, Z: null, F: new Float64Array(M), way: new Int8Array(M), done: new Uint8Array(M), heap: new Heap(4096), head: new Int32Array(4096).fill(-1), cell: new Int32Array(M * 9), on: new Int32Array(M * 9), n: 0, top: 0, step: new Int32Array(8), even: [], band: new Int32Array(M) };
-  const clean = !!L && !map.dirty && map.costVer === map.ver, E = clean ? L.grid[m] || (L.grid[m] = gridOf(map, m)) : gridOf(map, m); // (clean: the cost grid is the present ground's)
+  const clean = !own && !!L && !map.dirty && map.costVer === map.ver, E = own || (clean ? L.grid[m] || (L.grid[m] = gridOf(map, m)) : gridOf(map, m)); // (clean: the cost grid is the present ground's)
   const { C, Z } = E, { F, way, step, done, band } = BF; BF.C = C; BF.Z = Z; for (let q = 0; q < 8; q++) step[q] = NBY[q] * W + NBX[q];
   let nb = 0; for (let i = 0; i < M; i++) if (Z[i] > 0 && Z[i] < Infinity) band[nb++] = i;
   let ga, gb, gy0 = cy0, gy1 = cy1; // where it leads to
@@ -1236,6 +1236,43 @@ function field(map, m, side, goal) {
   if (!map.flow[k]) { map.flow[k] = buildField(map, m, side, goal); map.flowVer[k] = map.costVer; } // tagged with the cost grid it was built from: one built while a rebuild is pending is rebuilt after it
   return map.flow[k];
 }
+// ---- Jams (GEP 2026-12-28: "the units are getting stuck, even though there is space on top to go through", "or below, depending on
+// their position"). The march field knows the ground alone, so a whole army took the one shortest way and queued there, with half the
+// field empty beside it: the way round others (plan) only sees 200 px. So where friends stand, the ground gets dearer for those who
+// march, the more the longer they stand there, and each takes the way that is shortest from where he is: over the top of the crowd,
+// under it, or round the far side of a mountain. One field per march field, looked at again in turn every JAM_T steps (the island's twenty: twice that), while
+// anybody who would use it has been held up in the last JAM_HELD seconds.
+// map.jam[k]: { ver, at, f }: the ground it was worked out on, the squares taken (square * 16 + how long: 1 to JAM_MAX), the field.
+const JAM_T = 60, JAM_UP = 3, JAM_DOWN = 2, JAM_MAX = 15, JAM_K = 1, JAM_HELD = 4, JAM_R = [6, 10, 13, 16, 16]; // (JAM_T in steps; JAM_R: how wide such a unit is)
+let JV = new Uint8Array(0), JS = JV; // working arrays: what each square was and becomes, and where somebody stands now
+function jams(s, map) { // called with everybody's place taken down (bodies)
+  const keys = map.kind === 'island' ? NMOB * 4 : NMOB * 2, step = Math.floor(s.t * 30 + 0.5), gap = JAM_T / 10; if (step % gap) return;
+  const k = (step / gap) % keys, m = map.kind === 'island' ? k >> 2 : k >> 1, side = map.kind === 'island' ? (k >> 1) & 1 : k & 1, old = map.jam && map.jam[k];
+  let any = false, held = false; for (let i = 0; i < bN && !held; i++) if (bS[i] === side && bH[i] !== NOBODY && bU[i].mob === m) { any = true; held = s.t - bU[i].askAt < JAM_HELD; }
+  if (!any || (!held && !old)) { if (old) map.jam[k] = null; return; } // (nobody is held up: the plain field will do, and an old jam fades)
+  const { nx, N, cx0, cx1, cy0, cy1 } = map; if (JV.length < N) { JV = new Uint8Array(N); JS = new Uint8Array(N); }
+  JS.fill(0, 0, N); JV.fill(0, 0, N);
+  if (held) for (let i = 0; i < bN; i++) {
+    if (bS[i] !== side || bH[i] !== STANDS) continue;
+    const x = bX[i] / CELL - 0.5, y = bY[i] / CELL - 0.5, r = (bP[i] + JAM_R[m] * SLIM[m]) / CELL, a = Math.max(cx0, Math.ceil(x - r)), b = Math.min(cx1, Math.floor(x + r)), c = Math.max(cy0, Math.ceil(y - r)), d = Math.min(cy1, Math.floor(y + r));
+    for (let cy = c; cy <= d; cy++) for (let cx = a; cx <= b; cx++) if ((cx - x) * (cx - x) + (cy - y) * (cy - y) <= r * r) JS[cy * nx + cx] = 1;
+  }
+  if (old) for (const v of old.at) JV[v >> 4] = v & 15;
+  let n = 0; for (let i = cy0 * nx, e = (cy1 + 1) * nx; i < e; i++) { const v = JV[i]; if (JS[i]) JV[i] = Math.min(JAM_MAX, v + JAM_UP); else if (v) JV[i] = v > JAM_DOWN ? v - JAM_DOWN : 0; if (JV[i]) n++; }
+  if (!map.jam) map.jam = []; while (map.jam.length <= k) map.jam.push(null);
+  if (!n) { map.jam[k] = null; return; }
+  const at = new Int32Array(n); n = 0; for (let i = cy0 * nx, e = (cy1 + 1) * nx; i < e; i++) if (JV[i]) at[n++] = i * 16 + JV[i];
+  map.jam[k] = { ver: map.costVer, at, f: jamField(map, k, at) };
+}
+// (worked out from the cost grids and the squares alone: whoever joins from a snapshot gets the same field)
+function jamField(map, k, at) {
+  const isle = map.kind === 'island', m = isle ? k >> 2 : k >> 1, side = isle ? (k >> 1) & 1 : k & 1;
+  const { nx, cx0, cx1, cy0, cy1 } = map, cost = map.cost[m], sdf = map.sdf[m], cl = CLEAR[m], W = cx1 - cx0 + 3, M = W * (cy1 - cy0 + 3), C = new Float64Array(M).fill(Infinity), Z = new Float64Array(M).fill(Infinity);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0, i = (cy - cy0 + 1) * W + 1, j = cy * nx + cx0; cx <= cx1; cx++, i++, j++) { const c = cost[j]; if (c < Infinity) { C[i] = c; Z[i] = 0; } else if (sdf[j] >= -CELL / 2) Z[i] = 1.45 + 3 * (cl - Math.max(0, sdf[j])) / cl; }
+  const taken = new Uint8Array(map.N);
+  for (const v of at) { const j = v >> 4, cx = j % nx, i = (((j / nx) | 0) - cy0 + 1) * W + cx - cx0 + 1, w = 1 + JAM_K * (v & 15); taken[j] = v & 15; if (C[i] < Infinity) C[i] *= w; else if (Z[i] < Infinity) Z[i] *= w; }
+  const f = buildField(map, m, side, isle ? k & 1 : 0, { C, Z }); f.taken = taken; return f;
+}
 // A* toward a target cell (bounded); falls back to the reachable cell closest to the target
 // Units ask for the same way again and again, four times a second (one in five times on average, and most of the dear ones, that find no
 // way): the answers are kept until the ground changes. (KNOWN: per question; like all of this, never part of the battle's state)
@@ -1314,11 +1351,16 @@ function nearestOpen(map, m, i0, F, rmax) { // closest cell a unit of this type 
   return -1;
 }
 // follow a cell path from the unit, aiming at the furthest point it can walk to in a straight line
-function pull(map, m, u, pts, rad) {
+function pull(map, m, u, pts, rad, taken) { // taken: a field that goes round a crowd: no short cut through it either
   let maxc = map.cost[m][cellOf(map, u.x, u.y)]; if (!(maxc < Infinity)) maxc = 1;
   const mc = pts.map(p => (maxc = Math.max(maxc, map.cost[m][p])));
-  for (let k = pts.length - 1; k > 0; k--) if (clearSeg(map, m, u.x, u.y, cX(map, pts[k]), cY(map, pts[k]), rad, mc[k] + 1e-4)) return k;
+  let mt = taken ? taken[cellOf(map, u.x, u.y)] : 0; const tk = taken && pts.map(p => (mt = Math.max(mt, taken[p])));
+  for (let k = pts.length - 1; k > 0; k--) if (clearSeg(map, m, u.x, u.y, cX(map, pts[k]), cY(map, pts[k]), rad, mc[k] + 1e-4) && !(taken && through(map, taken, u.x, u.y, cX(map, pts[k]), cY(map, pts[k]), tk[k]))) return k;
   return 0;
+}
+function through(map, taken, x0, y0, x1, y1, most) {
+  const n = Math.max(1, Math.ceil(hyp(x1 - x0, y1 - y0) / 6)); for (let k = 1; k <= n; k++) if (taken[cellOf(map, x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n)] > most) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- per-unit movement
@@ -1335,7 +1377,7 @@ function steer(s, u, tx, ty, march, tgt) {
   const R = Math.min(u.r, GROUND_R), rad = Math.max(R * 0.95, Math.min(R + 1.5, CLEAR[m])), i0 = cellOf(map, u.x, u.y);
   let wp = null;
   if (march) {
-    const side = u.side ? 1 : 0, F = field(map, m, side, map.kind === 'island' && ty > map.midY ? 1 : 0); // (island: the enemy base it marches on)
+    const side = u.side ? 1 : 0, goal = map.kind === 'island' && ty > map.midY ? 1 : 0, jam = map.jam && map.jam[fieldKey(map, m, side, goal)], F = jam ? jam.f : field(map, m, side, goal); // (island: the enemy base it marches on)
     if (u.x >= map.cx0 * CELL && u.x <= (map.cx1 + 1) * CELL) {
       let c = i0;
       if (!(F.F[c] < Infinity)) { const j = nearestOpen(map, m, c, F.F); if (j >= 0) wp = { x: cX(map, j), y: cY(map, j) }; }
@@ -1343,7 +1385,7 @@ function steer(s, u, tx, ty, march, tgt) {
         const pts = [];
         for (let n = 0; n < 18; n++) { const nc = F.next[c]; if (nc < 0) break; c = nc; pts.push(c); }
         if (pts.length) {
-          const k = pull(map, m, u, pts, rad), p = pts[k], row = (i0 / map.nx) | 0;
+          const k = pull(map, m, u, pts, rad, F.taken), p = pts[k], row = (i0 / map.nx) | 0;
           let straight = true; for (let q = 0; q <= k; q++) if (((pts[q] / map.nx) | 0) !== row) { straight = false; break; }
           // open ground straight ahead keeps the unit on its own line instead of snapping it to cell centres
           wp = { x: k === pts.length - 1 && F.next[p] === -2 ? tx : cX(map, p), y: straight ? u.y : cY(map, p) };
@@ -1557,6 +1599,7 @@ function bodies(s, list, W, H, lo, hi) { // list: every living unit, in the orde
     bH[i] = u.crewOf ? DUG : u.moving === false || u.stunT > s.t || (u.vx != null && vx * vx + vy * vy < v * v) ? STANDS : WALKS;
     link(i);
   }
+  if (s.map) jams(s, s.map);
 }
 const sq = (x, y) => clamp((y / GC) | 0, 0, bNY - 1) * bNX + clamp((x / GC) | 0, 0, bNX - 1);
 function link(i) { const c = sq(bX[i], bY[i]), h = bHead[c]; bC[i] = c; bNext[i] = h; bPrev[i] = -1; if (h >= 0) bPrev[h] = i; bHead[c] = i; }
@@ -1824,7 +1867,7 @@ function sees(map, m, rad, a, b, worst, hard) { // a straight walk between two s
 const LOOK_T = 0.25, WAIT_T = 0.5, RUN = 1.75, RUN_MAX = 2.45;
 function walk(s, i, u, gx, gy, need, t, march, wx, wy, sp, dt, walls, hurts) {
   if (!(sp > 0)) return;
-  if (u.waitT > s.t) { wait(s, i, u, dt); return; }
+  if (u.waitT > s.t) { ask(s, i, u, gx, gy); wait(s, i, u, dt); return; }
   const x = bX[i], y = bY[i], R = bR[i];
   let way = u.detour || null, ox = gx, oy = gy, on = need;
   if (!t || hyp(gx - x, gy - y) - need > PW * 0.85 * clamp(R, 5, 9)) { ox = wx; oy = wy; on = Math.max(12 + 2.5 * R, hyp(wx - x, wy - y) - 60 - 4 * R); t = null; } // too far to see the end of it: first get past those in the way (near a corner of the route will do: somebody may stand on it)
@@ -1836,7 +1879,7 @@ function walk(s, i, u, gx, gy, need, t, march, wx, wy, sp, dt, walls, hurts) {
       if (bPlans >= PLAN_WORK) u.lookT = s.t; // (its turn comes in the next step)
       else {
         u.heldT = 0; way = u.detour = plan(s, i, u, ox, oy, on, t, march, walls, hurts); if (way) { way.gx = gx; way.gy = gy; }
-        if (!way) { u.waitT = s.t + WAIT_T + (u.id % 5) * 0.1; wait(s, i, u, dt); return; }
+        if (!way) { u.waitT = s.t + WAIT_T + (u.id % 5) * 0.1; ask(s, i, u, gx, gy); wait(s, i, u, dt); return; }
         if (way.foe >= 0) { const o = bU[way.foe], st = u.ws[0]; if (t && t.id != null) u.avoid = { id: t.id, until: s.t + 3 }; st.target = o; st.retarget = 0.5; way.gx = o.x; way.gy = o.y; } // the one he can get at
       }
     }
@@ -1853,7 +1896,28 @@ function walk(s, i, u, gx, gy, need, t, march, wx, wy, sp, dt, walls, hurts) {
   if (u.sideT > s.t) { ey += u.side_step * 0.8; const l = hyp(ex, ey) || 1; ex /= l; ey /= l; } // (stuck on the ground itself: the stall watch)
   const slip = way ? way.slip : 0, a = avoid(s, i, u, ex, ey, sp, dt, slip), got = a ? a.sp > 0 ? stride(s, i, u, a.x, a.y, a.sp, slip) : 0 : stride(s, i, u, ex, ey, sp, slip);
   u.standT = null; u.aside = 0;
-  if (got < sp * 0.25) { u.heldT = (u.heldT || 0) + dt; u.queue = s.t + 0.4; if (u.heldT > 0.3) u.moving = false; } else if (u.heldT) u.heldT = Math.max(0, u.heldT - 2 * dt);
+  if (got < sp * 0.25) { ask(s, i, u, gx, gy); u.heldT = (u.heldT || 0) + dt; u.queue = s.t + 0.4; if (u.heldT > 0.3) u.moving = false; } else if (u.heldT) u.heldT = Math.max(0, u.heldT - 2 * dt);
+}
+// Room for those behind (GEP 2026-12-28): the first to have a foe in reach used to stop right there, side by side, and nobody behind
+// them ever got to fire, with open ground in front of them all. Whoever is held up asks the friends who stand between him and where he
+// is going, a few times a second; one who fires at a foe from further off than he must then moves up, firing (sim.js), and asks on.
+const ASK_T = 0.8, ASK_N = 4, UP_SHARE = 0.65; // (ASK_N: once he has been held up for a second; UP_SHARE: of his reach; no nearer than that)
+function ask(s, i, u, gx, gy, on) { // on: he moves up himself, and hands it on
+  if ((Math.floor(s.t * 30 + 0.5) + u.id) & 7) return;
+  if (!on) { u.asks = s.t - u.askAt < 1 ? u.asks + 1 : 1; u.askAt = s.t; if (u.asks < ASK_N) return; }
+  const x = bX[i], y = bY[i], R = bR[i], dx = gx - x, dy = gy - y, l = hyp(dx, dy); if (!(l > 1e-6)) return;
+  const q = around(i, x, y, R + bTop + 8);
+  for (let k = 0; k < q; k++) {
+    const j = nb[k]; if (bS[j] !== bS[i] || bH[j] === DUG) continue;
+    const px = bX[j] - x, py = bY[j] - y, d = hyp(px, py); if (d < R + bR[j] + 8 && px * dx + py * dy > 0.35 * d * l) bU[j].upT = s.t + ASK_T;
+  }
+}
+// One step up to his foe t, whose edge is gap px away, for somebody behind him. False: he keeps his ground.
+function moveUp(s, i, u, t, gap, reach, dt) {
+  if (!(u.upT > s.t) || u.rootT > s.t || !(gap > reach * UP_SHARE)) return false;
+  const dx = t.x - bX[i], dy = t.y - bY[i], d = hyp(dx, dy); if (!(d > 1e-6)) return false;
+  const sp = 0.8 * u.spd * (u.terrK || 1) * dt, a = stride(s, i, u, dx / d, dy / d, sp, 0); if (a >= sp * 0.25) return true;
+  ask(s, i, u, t.x, t.y, true); return false;
 }
 function wait(s, i, u, dt) { u.moving = false; u.queue = s.t + 0.4; u.avS = 0; stand(s, i, u, dt); }
 // Whoever stands keeps his ground. Only where two have come to stand in each other (set down together, or let out of a wall) does
@@ -2294,6 +2358,7 @@ function pack(map) {
   if (clean) { o.sdf = null; o.cost = null; }
   if (map.ship) { o.ship = null; o.subm = null; o.seaHold = null; lean.ship = true; } // the receiver works the sea out again (it never changes)
   if (map.crater && !map.crater.some(v => v)) { o.crater = null; lean.crater = true; } // no crater dug yet: the receiver starts an empty grid
+  if (map.jam) { lean.jam = map.jam.map(j => !!j && j.ver === map.costVer); o.jam = map.jam.map((j, k) => lean.jam[k] ? { ver: j.ver, at: j.at } : j); }
   o.lean = lean;
   return o;
 }
@@ -2304,6 +2369,7 @@ function unpack(map) {
   if (lean.ship) deriveSea(map);
   if (lean.cost) derive(map);
   for (let k = 0; k < lean.flow.length; k++) if (lean.flow[k]) map.flow[k] = rebuildField(map, k);
+  if (lean.jam) for (let k = 0; k < lean.jam.length; k++) if (lean.jam[k]) map.jam[k].f = jamField(map, k, map.jam[k].at);
   return map;
 }
 
@@ -2388,7 +2454,7 @@ const FINGERPRINT = (() => { const src = String(lanefrontTerrain); let h = 21661
 const api = { setDbg: d => { DBG = d; }, pack, unpack, FINGERPRINT, CELL, OPEN, WOODS, HOUSE, RUIN, ROCK, WATER, WALL, STUMPS, MOUNT, DEEP, FORD, SEA, MUD, TYPES, mtnQ, mtnProf, blobQ, MTN_FOOT, MTN_SKIRT,
   seaType, seaDepth, seaHW, seaInn, backInn, seaFace, ellQ, SHORE, SEA_D, FORD_D, ISLE_H, FOOT, HORSE, WHEEL, TRACK, WALKER, MOBS, SPEED, COVER, CLEAR, HILL_H, HOUSE_HP,
   SHIP, SUBM, deriveSea, seaField, steerSea, collideSea, afterSea, seaLaunch, seaOk, torpRun, SEA_GOAL,
-  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, stride, tight, pace, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
+  mobOf, generate, landAt, RACE_LAND, heightAt, typeAt, cellOf, steer, bodies, put, walk, stand, close, moveUp, stride, tight, pace, collide, afterMove, update, blast, coverHit, mineOk, info, rules, field, astar, sample, clearSeg, inRect, inPond, inBlob, segDist,
   landAtH, mtnAt, groundAt, ownAt, canStand, sightLine, shotCover, crater, CRATER_SLOW, pondCap, pondLevel, POND_Q, POND_FLASH, ROCK_HP, TREE_HP, WALL_HP, HOUSE_TOP, WALL_TOP, CANOPY, WOODS_SEE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LanefrontTerrain = api;
 })(typeof window !== 'undefined' ? window : globalThis);
