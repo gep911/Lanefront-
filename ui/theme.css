@@ -208,15 +208,15 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 /* ---------- the side panels: guide, Age upgrades, test room (left); timers with the enemy army (right) ----------
    Dark clear plates with metal at their corners only and a soft shade on the battle round them (critics: "covers nearly a third of the picture",
    "small type on every side"). No blur behind them: that costs frames. */
-#guide,#supups,#ageups,#testroom,#foes::before,#timers.own::before{border:1px solid transparent;border-image:var(--art-lite) 24 fill/12px/3px stretch;box-shadow:0 2px 26px 5px rgba(0,2,8,.34)}
-:is(#guide,#timers,#foes,#supups,#ageups,#testroom){padding:5px 9px 7px}
-:is(#timers,#foes,#supups,#ageups,#testroom) .hp-head{height:24px;gap:6px;padding:0;border:0;background:none;font:600 var(--t5)/1 var(--f-ui);letter-spacing:.06em;text-transform:uppercase;color:var(--gold);text-shadow:0 1px 1px rgba(0,0,0,.8)}
-:is(#timers,#foes,#supups,#ageups,#testroom) .hp-head::before{--s:20px;margin:0 0 0 -2px}
-#timers .hp-head::before{--c:5;--r:0}#foes .hp-head::before{--c:1;--r:2}#ageups .hp-head::before{--c:3;--r:2}#supups .hp-head::before{--c:5;--r:2}#testroom .hp-head::before{--c:0;--r:3}#lfSound .hp-head::before{display:none}
-#timers .hp-head .tclk,#foes .hp-head b,:is(#supups,#ageups) .hp-head b{font:700 var(--t2)/1 var(--f-ui);font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--gold-hi)}#foes .hp-head b.old{color:var(--faint)}
-:is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups) .hp-head) .x{width:14px;height:20px;padding:0;border:0;border-image:none;font:600 var(--t2)/18px var(--f-ui);letter-spacing:0;color:var(--soft);opacity:.55;text-shadow:0 1px 1px #000}
-:is(#timers,#foes,#supups,#ageups) .hp-head span{flex:0 1 auto}:is(#timers,#foes,#supups,#ageups) .hp-head .x{order:1;margin:0}:is(#timers,#foes,#supups,#ageups) .hp-head b{order:2;margin-left:auto} /* (the fold sign stands by the title, so that every value ends on one line) */
-:is(#guide,#timers,#foes,#supups,#ageups):hover .x{opacity:1}:is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups) .hp-head) .x:hover{color:var(--gold-hi);border-image:none}
+#guide,#supups,#ageups,#built,#testroom,#foes::before,#timers.own::before{border:1px solid transparent;border-image:var(--art-lite) 24 fill/12px/3px stretch;box-shadow:0 2px 26px 5px rgba(0,2,8,.34)}
+:is(#guide,#timers,#foes,#supups,#ageups,#built,#testroom){padding:5px 9px 7px}
+:is(#timers,#foes,#supups,#ageups,#built,#testroom) .hp-head{height:24px;gap:6px;padding:0;border:0;background:none;font:600 var(--t5)/1 var(--f-ui);letter-spacing:.06em;text-transform:uppercase;color:var(--gold);text-shadow:0 1px 1px rgba(0,0,0,.8)}
+:is(#timers,#foes,#supups,#ageups,#built,#testroom) .hp-head::before{--s:20px;margin:0 0 0 -2px}
+#timers .hp-head::before{--c:5;--r:0}#foes .hp-head::before{--c:1;--r:2}#ageups .hp-head::before{--c:3;--r:2}#supups .hp-head::before{--c:5;--r:2}#built .hp-head::before{--c:4;--r:0}#testroom .hp-head::before{--c:0;--r:3}#lfSound .hp-head::before{display:none}
+#timers .hp-head .tclk,#foes .hp-head b,:is(#supups,#ageups,#built) .hp-head b{font:700 var(--t2)/1 var(--f-ui);font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--gold-hi)}#foes .hp-head b.old{color:var(--faint)}
+:is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups,#built) .hp-head) .x{width:14px;height:20px;padding:0;border:0;border-image:none;font:600 var(--t2)/18px var(--f-ui);letter-spacing:0;color:var(--soft);opacity:.55;text-shadow:0 1px 1px #000}
+:is(#timers,#foes,#supups,#ageups,#built) .hp-head span{flex:0 1 auto}:is(#timers,#foes,#supups,#ageups,#built) .hp-head .x{order:1;margin:0}:is(#timers,#foes,#supups,#ageups,#built) .hp-head b{order:2;margin-left:auto} /* (the fold sign stands by the title, so that every value ends on one line) */
+:is(#guide,#timers,#foes,#supups,#ageups,#built):hover .x{opacity:1}:is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups,#built) .hp-head) .x:hover{color:var(--gold-hi);border-image:none}
 /* Panels the player moves (.mv: ui.js mv*): each has a grip of gold studs on its upper edge, the minimap in its corner, always there and bright under
    the pointer (GEP 2026-12-28: "allow players to move all of those little windows": they could, but nothing said so); the panel in the hand has its
    rim in gold and lies higher over the battle. The clocks and the enemy's army share one plate: when one of them is dragged away, the clocks get
@@ -227,7 +227,7 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 .mv:is(:hover,.mv-on) .hp-head::after,#guide:is(:hover,.mv-on) .gd-head span::after,#selpanel:is(:hover,.mv-on) .mh::after{opacity:1}
 .mv-on{box-shadow:none}
 :is(#guide,#supups,#ageups,#testroom).mv-on,:is(#timers,#foes).mv-on::before{border-image-source:var(--art-lite-hot);box-shadow:0 18px 38px 6px rgba(0,2,8,.58),0 0 22px 2px rgba(255,190,90,.20)}
-:is(#selpanel,#minimap).mv-on{border-image-source:var(--art-slim-hot);box-shadow:0 18px 38px 6px rgba(0,2,8,.58),0 0 22px 2px rgba(255,190,90,.20)}
+:is(#selpanel,#minimap,#built).mv-on{border-image-source:var(--art-slim-hot);box-shadow:0 18px 38px 6px rgba(0,2,8,.58),0 0 22px 2px rgba(255,190,90,.20)}
 #timers.own{padding-bottom:9px}#timers.own::after{content:none}#timers.own::before{content:"";position:absolute;z-index:-1;inset:-1px;pointer-events:none}
 /* Right: one panel, three groups with air between them (critics: "a small-type statistics table; cut it to three big icon blocks"): the time and what
    is due · the enemy's army, one bar and a shield for each class · what beats it, as the very cards of the build bar. Its plate hangs on the enemy army
@@ -346,6 +346,25 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 #ageups .ar button{flex-direction:row;height:25px;padding:0 5px 0 2px;gap:2px;color:var(--gold-hi);border-image-source:var(--art-btn);text-shadow:0 1px 0 rgba(0,0,0,.8)}#ageups .ar button:hover:not(:disabled){color:#241503;border-image-source:var(--art-gold-hot);text-shadow:0 1px 0 rgba(255,240,200,.55)}#ageups .ar button:active:not(:disabled){background:none;border-image-source:var(--art-gold-down)}
 #ageups .ar button span{flex:none;width:17px;height:17px;font-size:0;background:var(--art-icons-s) 0 0/102px auto no-repeat}#ageups .ar.none button span{display:none}#ageups .ar button em{font:700 var(--t3)/1 var(--f-ui);font-variant-numeric:tabular-nums;letter-spacing:0;color:inherit} /* (the word on it stands for the ingots: read aloud, not shown) */
 #ageups .ar button:disabled{color:#c2b9a4;border-image-source:var(--art-btn-down);filter:none;text-shadow:none}#ageups .ar button:disabled em{color:var(--bad)}#ageups .ar.none button:disabled em{color:var(--good)}
+/* My buildings, beside the build bar (ui.js bl*): in the bar's own metal and as high as it, the header level with the bar's tabs. A row: the picture and
+   the name, which open the building; the switch, its chosen side lit; the way up, a price behind an arrow (a level) or an Age's number */
+#built{border-image:var(--art-slim) 32 fill/16px/5px stretch;box-shadow:0 0 26px 5px rgba(0,2,8,.36);padding:0 5px 5px 7px}#buildbar.small ~ #built:is(.dock,.moved){padding-bottom:3px}
+#built .hp-head{height:25px;margin:0 -2px 0 0}#built .hp-head b{padding:0 3px}#built .hp-head::after{top:-1px}#buildbar.small ~ #built:is(.dock,.moved) .hp-head{height:21px}
+#built .bg,#built .bg:is(:hover,:active,:disabled){color:var(--paper);background:none;border:0;border-image:none;filter:none;text-shadow:none}
+#built .bg .portrait::after{border-width:0;border-image-width:6px;border-image-outset:1px}#built .bg .portrait svg{width:16px;height:16px}
+#built .an{margin:-1px 0;font:600 var(--t3)/16px var(--f-ui);letter-spacing:0;color:var(--paper);text-shadow:0 1px 1px rgba(0,0,0,.7)}#built .bg small{margin:-1px 0;font:500 12px/14px var(--f-ui);font-variant-numeric:tabular-nums;letter-spacing:0;color:var(--soft)}#built .bg small.go{color:var(--warn)}
+#built .br::before{content:"";position:absolute;z-index:-1;inset:0 -3px 0 -4px;background:linear-gradient(90deg,rgba(120,150,200,.22),rgba(120,150,200,.05));opacity:0}#built .br:hover::before{opacity:1}
+#built .br.on::before{opacity:1;background:linear-gradient(90deg,rgba(255,196,104,.30),rgba(255,196,104,.05));box-shadow:inset 2px 0 0 var(--gold)}#built .br.on .an,#built .br:hover .an{color:var(--gold-hi)}
+#built .br.need .bg i::after{content:"!";position:absolute;right:-2px;top:-1px;width:10px;height:13px;text-align:center;font:800 13px/13px var(--f-ui);font-style:normal;color:#241503;background:#ffe14a;box-shadow:0 0 0 1px #2a1a04}
+#built .bt button{border-image:var(--art-btn-down) 24 fill/8px/0 stretch;color:#7f8a9b;font:700 12px/1 var(--f-ui);letter-spacing:0}#built .bt button + button{margin-left:-1px}#built .bt button svg{opacity:.5;filter:none}
+#built .bt button:hover:not(:disabled){z-index:1;color:var(--gold-hi);border-image-source:var(--art-btn-hot)}#built .bt button:hover svg{opacity:1}
+#built .bt button.on,#built .bt button.on:hover:not(:disabled){z-index:1;color:var(--gold-hi);border-image-source:var(--art-btn-hot)}#built .bt button:is(.on,.some) svg{opacity:1}#built .bt button.some{color:var(--soft)}
+#built .bu{gap:3px;color:var(--gold-hi);border-image-source:var(--art-btn);letter-spacing:0;text-shadow:0 1px 0 rgba(0,0,0,.8)}#built .bu em{font:700 var(--t3)/1 var(--f-ui);font-variant-numeric:tabular-nums}
+#built .bu i{font:700 11px/1 var(--f-head);color:#ffb04a}#built .bu.lv i{width:15px;height:15px;margin:0 -3px 0 -2px;background:var(--art-icons-s) -45px -30px/90px auto no-repeat}
+#built .bu:hover:not(:disabled){color:#241503;border-image-source:var(--art-gold-hot);text-shadow:0 1px 0 rgba(255,240,200,.55)}#built .bu:hover:not(:disabled) i{color:#241503}#built .bu:active:not(:disabled){border-image-source:var(--art-gold-down)}
+#built .bu:disabled{color:var(--bad);border-image-source:var(--art-btn-down);filter:none;text-shadow:none}#built .bu.rest:disabled{color:var(--soft)}
+#built .br.none{opacity:.6}
+#built.tab{padding:4px 0;align-items:center}#built.tab .hp-head{flex:1;flex-direction:column;justify-content:space-evenly;width:100%;height:auto;margin:0;gap:0}#built.tab .hp-head span{display:none}#built.tab .hp-head::after{width:20px;margin-left:-10px}#built.tab .hp-head::before{--s:24px;margin:0}#built.tab .hp-head .x{order:3;opacity:1}#built.tab .hp-head b{margin:0;padding:0}
 /* test room */
 #testroom{width:216px}#testroom .trb{gap:5px;padding:4px 0 2px}#testroom button{padding:5px 9px;font:600 var(--t3)/1.2 var(--f-ui);letter-spacing:.01em;text-transform:none}#testroom button small{color:var(--gold)}#testroom button.on small{color:inherit}
 #testroom .tra em{color:var(--gold-hi)}#testroom .tra>span{color:var(--soft);font-size:var(--t3)}#testroom .tra button{font-size:var(--t3)}#testroom .tra button.ask{color:#fff;border-image-source:var(--art-red)}#testroom p{font-size:var(--t5);color:var(--soft)}

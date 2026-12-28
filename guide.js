@@ -296,23 +296,25 @@ function choices(S, g, pl) {
 // attention"). One entry per building of mine with a choice I can pay for: my HQ (an Age-up, perks, upgrades for a hero I have),
 // and finished support buildings (doctrines, a religion or tenet, a war doctrine or tactic, the refit to my Age, the next level).
 // Unit buildings, defenses and Material buildings are left out: they can nearly always gain a level, and a mark over the whole
-// base would say nothing. Returns [{ id, hq, name, items: ['2 perks', ...] }], the HQ first, then the oldest building first.
+// base would say nothing. Returns [{ id, hq, name, items: ['2 perks', ...], pick }], the HQ first, then the oldest building first;
+// pick: one of them is a choice only its own panel offers, not just the next level or Age.
 function needs(S, g, pl) {
   const P = g.players[pl], out = [];
   if (!P || g.mode !== 'match') return out;
   const mat = P.mat, can = c => c != null && mat >= c;
   for (const b of g.buildings) {
     if (!b.alive || b.cons != null || (b.pl != null ? b.pl : b.side) !== pl) continue;
-    const items = [];
+    const items = []; let pick = false;
     if (b.hq) {
       if (P.age < S.MAX_AGE && !P.research && can(S.ageUpCost(g, pl))) items.push(`Age ${P.age + 1} ready`);
       const slots = S.perkSlots(g, pl), n = slots ? Math.min(slots, S.PERK_KEYS.filter(k => !S.canBuyPerk(g, pl, k)).length) : 0;
       if (n) items.push(`${n} ${plural(n, 'perk')}`);
       if (S.HERO_UP_KEYS.some(k => { const h = S.HERO_UPS[k].hero; return (S.heroOf(g, pl, h) || S.heroTraining(g, pl, h)) && !S.canHeroUp(g, pl, k); })) items.push('hero upgrades');
+      pick = items.some(t => !/^Age/.test(t));
     } else if (b.def.cat === 'support') {
-      for (const x of offers(S, g, pl, b)) if (can(x.cost)) items.push(x.text);
+      for (const x of offers(S, g, pl, b)) if (can(x.cost)) { items.push(x.text); if (x.k !== 'age' && x.k !== 'level') pick = true; }
     }
-    if (items.length) out.push({ id: b.id, hq: !!b.hq, name: b.hq ? 'Your HQ' : b.def.name, items });
+    if (items.length) out.push({ id: b.id, hq: !!b.hq, name: b.hq ? 'Your HQ' : b.def.name, items, pick });
   }
   return out.sort((a, b) => b.hq - a.hq || a.id - b.id);
 }
