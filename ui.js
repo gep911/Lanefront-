@@ -493,8 +493,8 @@ function draw() {
 }
 
 // ---------- guarded rings: missile defense, the Aegis veil (GEP 2026-12-18) and counter-artillery (GEP 2026-12-24) ----------
-// Each guards a ring around it (S.coverR): a battery or a counter-artillery building about a third of a base, a veil nearly all
-// of one. The view shows the rings while they matter: the battery or
+// Each guards a ring around it (S.coverR): a battery about a third of a base, a counter-artillery building most of one, a veil
+// nearly all of one. The view shows the rings while they matter: the battery or
 // veil selected (every one of them with a double-click or Shift-clicks), while placing a new one (the spot under the pointer
 // and the ones already standing, so the gaps show), and while aiming a strike (the enemy's you know of: veils stop every
 // strike, missile defense only ICBMs). Counter-artillery's ring is where a shell has to come down to be shot at; it grows with
@@ -3106,10 +3106,10 @@ function faithPanel(b, P, mm) {
   for (let a = 2; a <= S.MAX_AGE; a++) {
     const list = f.tenets[a], took = P.faith.t[a];
     if (a > P.age) { h += `<small class="mute">Age ${a} opens: ${list.map(x => esc(x.n)).join(', ')}.</small>`; continue; }
+    if (took != null) { h += `<div class="mc">Age ${a} tenet</div><div class="mi on fa" style="--fc:${f.col}"><span class="n">✓ ${esc(list[took].n)}</span>${faithLines(list[took])}</div>`; continue; } // taken: the choice alone, not what was passed over (GEP 2026-12-28)
     const open = off && off.kind === 'tenet' && off.age === a;
-    h += `<div class="mc">Age ${a} tenet${took == null ? ` · choose one of ${list.length === 2 ? 'two' : 'three'}${open ? '' : ' (after the Age ' + (off && off.age) + ' tenet)'}` : ''}</div><div class="faiths">` + list.map((x, i) => {
-      if (took === i) return `<div class="mi on fa" style="--fc:${f.col}"><span class="n">✓ ${esc(x.n)}</span>${faithLines(x)}</div>`;
-      if (took != null || !open) return `<div class="mi fa off" style="--fc:${f.col}"><span class="n">${esc(x.n)}</span>${faithLines(x)}</div>`;
+    h += `<div class="mc">Age ${a} tenet · choose one of ${list.length === 2 ? 'two' : 'three'}${open ? '' : ' (after the Age ' + (off && off.age) + ' tenet)'}</div><div class="faiths">` + list.map((x, i) => {
+      if (!open) return `<div class="mi fa off" style="--fc:${f.col}"><span class="n">${esc(x.n)}</span>${faithLines(x)}</div>`;
       return `<button class="mi fa" data-faith="${a}:${i}" style="--fc:${f.col}" ${mm < off.cost ? 'disabled' : ''}><span class="n"><span>${esc(x.n)}</span><span class="c p">${off.cost}</span></span>${faithLines(x)}</button>`;
     }).join('') + '</div>';
   }

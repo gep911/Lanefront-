@@ -47,7 +47,7 @@ export function createCounterfire({ S, fx, RAMP, beam, path, at, gun, fog }) {
     r.act = 1;
     if (!vis) return;
     const m = mouth(r), k = r.o.age >= 5 ? 1.3 : 1;
-    if (e.kind === 'horn') { howl(r, m, path(first)(frac(first, e.T)), S.coverR(r.o.def, r.o.rangeMult), k); return; }
+    if (e.kind === 'horn') { howl(r, m, path(first)(frac(first, e.T)), S.coverR(r.o.def, r.o.rangeMult) / 2, k); return; }
     for (const p of e.ps) tries.push({ r, p, kind: e.kind, hit: p.ramHit, t: 0, T: e.T, end: path(p)(frac(p, e.T)), n: 0, k, side: rnd(-1, 1), up: rnd(8, 18) });
     if (e.kind === 'magic') { fx.flash(m[0], m[1] - 3, m[2], GLOW.magic, 15 * k, 0.2); fx.light(m[0], m[1] + 6, m[2], '#9fe8ff', 1.2, 70, 0.3); fx.motes(m[0], m[1] - 5, m[2], 5, GLOW.magic, 5); }
     if (e.kind === 'charge') { const d = Math.hypot(q[0] - r.o.x, q[1] - r.o.y) || 1; fx.muzzle(m[0], m[1], m[2], (q[0] - r.o.x) / d, (q[1] - r.o.y) / d, 1.7 * k, r.o.age < 5, 1); }
@@ -55,7 +55,7 @@ export function createCounterfire({ S, fx, RAMP, beam, path, at, gun, fog }) {
   // the howl: rings of it one after another out of the horns, wider and wider on their way up to the shells, and the dust and fog
   // it blows away on the ground. A ring is a few dozen soft lights that fly apart in a cone (no mesh, so nothing new to compile)
   const howls = [], HOWL = { 4: [[1, 0.8, 0.52], [0.75, 0.36, 0.14]], 5: [[1, 0.52, 0.34], [0.7, 0.1, 0.05]] };
-  function howl(r, m, E, R, k) {
+  function howl(r, m, E, R, k) { // R: how far the dust goes, half its reach
     const dx = E[0] - m[0], dy = E[1] - m[1], dz = E[2] - m[2], d = Math.hypot(dx, dy, dz) || 1, dh = Math.hypot(dx, dz) || 1;
     // the way they go (a), and two directions across it (b level, c up)
     const a = [dx / d, dy / d, dz / d], b = [-dz / dh, 0, dx / dh], c = [-a[1] * b[2], a[2] * b[0] - a[0] * b[2], a[1] * b[0]];

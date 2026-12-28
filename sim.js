@@ -624,16 +624,16 @@ const BUILDINGS = {
   // for a gun against units or aircraft. Each race has its own ("different variants for all 4 races, based on their theme": Elves
   // "more magic oriented", Dwarves "using explosives", Orcs "something else"), about as good as each other (tools/ram-check.js).
   // ram: chance a try brings the shell down, shots: tries before it reloads, gap: seconds between two, reload: seconds to a full
-  // magazine, radius: its ring. each: the tries come back one by one, not all at the end of the reload. blast: a shell it hits goes
+  // magazine, radius: its ring (GEP 2026-12-28: twice as wide, it was 150 and 175). each: the tries come back one by one, not all at the end of the reload. blast: a shell it hits goes
   // off and takes the enemy shells within this distance with it. howl: one try goes at every shell coming down in the ring.
-  cram:       { name: 'C-RAM battery', age: 4, race: 'human', cat: 'defense', cost: 1000, hp: 1800, next: 'skylantern', ram: { kind: 'gun', chance: 0.6, shots: 3, gap: 0.35, reload: 12, radius: 150 } },
-  skylantern: { name: 'Skyward lantern', age: 5, race: 'human', cat: 'defense', cost: 2000, hp: 3600, ram: { kind: 'laser', chance: 0.7, shots: 6, gap: 0.3, reload: 12, radius: 175 } },
-  howlhorns:  { name: 'Howling horns', age: 4, race: 'orc', base: 'cram', cat: 'defense', cost: 1000, hp: 2100, next: 'bloodbellow', ram: { kind: 'horn', howl: true, chance: 0.5, shots: 3, gap: 0.8, reload: 11, radius: 150 } },
-  bloodbellow:{ name: 'Bloodbellow', age: 5, race: 'orc', base: 'skylantern', cat: 'defense', cost: 2000, hp: 4200, ram: { kind: 'horn', howl: true, chance: 0.6, shots: 6, gap: 0.5, reload: 10, radius: 175 } },
-  moonglass:  { name: 'Moonglass ward', age: 4, race: 'elf', base: 'cram', cat: 'defense', cost: 1000, hp: 1500, next: 'starcatcher', ram: { kind: 'magic', each: true, chance: 0.65, shots: 3, gap: 0.35, reload: 20, radius: 150 } },
-  starcatcher:{ name: 'Starcatcher', age: 5, race: 'elf', base: 'skylantern', cat: 'defense', cost: 2000, hp: 3000, ram: { kind: 'magic', each: true, chance: 0.75, shots: 5, gap: 0.3, reload: 20, radius: 175 } },
-  skyburst:   { name: 'Skyburst battery', age: 4, race: 'dwarf', base: 'cram', cat: 'defense', cost: 1000, hp: 2000, next: 'coreburst', ram: { kind: 'charge', blast: 45, chance: 0.55, shots: 3, gap: 0.45, reload: 12, radius: 150 } },
-  coreburst:  { name: 'Coreburst battery', age: 5, race: 'dwarf', base: 'skylantern', cat: 'defense', cost: 2000, hp: 4000, ram: { kind: 'charge', blast: 60, chance: 0.6, shots: 6, gap: 0.4, reload: 12, radius: 175 } },
+  cram:       { name: 'C-RAM battery', age: 4, race: 'human', cat: 'defense', cost: 1000, hp: 1800, next: 'skylantern', ram: { kind: 'gun', chance: 0.6, shots: 3, gap: 0.35, reload: 12, radius: 300 } },
+  skylantern: { name: 'Skyward lantern', age: 5, race: 'human', cat: 'defense', cost: 2000, hp: 3600, ram: { kind: 'laser', chance: 0.7, shots: 6, gap: 0.3, reload: 12, radius: 350 } },
+  howlhorns:  { name: 'Howling horns', age: 4, race: 'orc', base: 'cram', cat: 'defense', cost: 1000, hp: 2100, next: 'bloodbellow', ram: { kind: 'horn', howl: true, chance: 0.5, shots: 3, gap: 0.8, reload: 11, radius: 300 } },
+  bloodbellow:{ name: 'Bloodbellow', age: 5, race: 'orc', base: 'skylantern', cat: 'defense', cost: 2000, hp: 4200, ram: { kind: 'horn', howl: true, chance: 0.6, shots: 6, gap: 0.5, reload: 10, radius: 350 } },
+  moonglass:  { name: 'Moonglass ward', age: 4, race: 'elf', base: 'cram', cat: 'defense', cost: 1000, hp: 1500, next: 'starcatcher', ram: { kind: 'magic', each: true, chance: 0.65, shots: 3, gap: 0.35, reload: 20, radius: 300 } },
+  starcatcher:{ name: 'Starcatcher', age: 5, race: 'elf', base: 'skylantern', cat: 'defense', cost: 2000, hp: 3000, ram: { kind: 'magic', each: true, chance: 0.75, shots: 5, gap: 0.3, reload: 20, radius: 350 } },
+  skyburst:   { name: 'Skyburst battery', age: 4, race: 'dwarf', base: 'cram', cat: 'defense', cost: 1000, hp: 2000, next: 'coreburst', ram: { kind: 'charge', blast: 45, chance: 0.55, shots: 3, gap: 0.45, reload: 12, radius: 300 } },
+  coreburst:  { name: 'Coreburst battery', age: 5, race: 'dwarf', base: 'skylantern', cat: 'defense', cost: 2000, hp: 4000, ram: { kind: 'charge', blast: 60, chance: 0.6, shots: 6, gap: 0.4, reload: 12, radius: 350 } },
   pyremines: { name: 'Pyre mines', age: 5, cat: 'mine', cost: 900, mine: { type: 'blast', dmg: 6000, pen: 1500, splash: 30, burn: true } },
   relicforge:{ name: 'Relic forge', age: 5, cat: 'support', cost: 1600, draw: 4, family: 'armory' },
   sermon:    { name: 'Sermon tower', age: 5, cat: 'support', cost: 1400, draw: 4, family: 'drill' },
