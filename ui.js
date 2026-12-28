@@ -3807,10 +3807,11 @@ auBox.addEventListener('click', e => {
 if (window.ResizeObserver) { const o = new ResizeObserver(auPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom', 'supups']) o.observe($(id)); } // at once when a panel opens or grows (after gdPlace: it watches them too)
 setInterval(() => { if (g) auRender(); }, 250);
 
-// ---------- my buildings (GEP 2026-12-28): everything I have built, in a small list at the left of the build bar ----------
+// ---------- my buildings (GEP 2026-12-28): what I have built, in a small list at the left of the build bar ----------
 // "We need to make easier for the player to select buildings, make a small interface on the left side of the building interface with
 // the built buildings that have toggle and upgrade options, the interface must be relative small in size, but also visible, perhaps it
-// can be scrolled up and down."
+// can be scrolled up and down." And the same evening: "On this list ignore the support buildings" (the panel of support choices on the
+// left has those with something left to take).
 // One row for each kind, my HQ first, then in the build bar's order. Its picture and name open the building: a click opens one of
 // them, the next click the next one, a double-click all of them, as in the base; the pointer on a row rings them in the base. The
 // switch sets all of the kind: a unit building's loadout (none, one or two diamonds, as over the building), a gun's rounds, a
@@ -3868,7 +3869,7 @@ function blOpenOnes() { // my buildings that are open or selected
 function blScan() { // [{ k, d, hq, c: its tab on the bar, all: the buildings, one: the one of them that is open, to: what an older Age's becomes in mine, ready: [[price, building]...] the open one first, then the cheapest, work: those busy with a step up, cons: still being built }]
   const P = g.players[MEP], rows = new Map(), l = blOpenOnes(), one = l.length === 1 ? l[0] : null;
   for (const b of g.buildings) {
-    if (!b.alive || !mine(b)) continue;
+    if (!b.alive || !mine(b) || b.def.cat === 'support') continue;
     const k = blKey(b); let r = rows.get(k);
     if (!r) rows.set(k, r = { k, d: b.def, hq: !!b.hq, c: b.hq ? '' : catOf(b.def), at: blAt(b), all: [], one: null, to: b.hq ? null : auTo(k, P.age), ready: [], work: [], cons: [] });
     r.all.push(b); if (b === one) r.one = b;
@@ -3933,7 +3934,7 @@ function blRender() {
     last = o.el;
   }
   for (const [k, o] of BL.els) blFill(o, by.get(k), mat, need, on);
-  const [, count, x] = blBox.firstChild.children, n = rows.reduce((a, r) => a + (r.hq ? 0 : r.all.length), 0); auSay(count, 'textContent', String(n)); auSay(count, 'title', `You have ${n} building${n === 1 ? '' : 's'}`);
+  const [, count, x] = blBox.firstChild.children, n = rows.reduce((a, r) => a + (r.hq ? 0 : r.all.length), 0); auSay(count, 'textContent', String(n)); auSay(count, 'title', `You have ${n} building${n === 1 ? '' : 's'}, not counting your HQ and support buildings`);
   blPlace(); const shut = blFold || BL.aside; auSay(x, 'textContent', shut ? '+' : '−'); auSay(x, 'ariaLabel', `${shut ? 'Show' : 'Hide'} the list of your buildings`);
   // it turns to the tab that was opened on the build bar, and to what was opened in the base
   const tab = BL.tab && barTab !== BL.tab && rows.find(r => r.c === barTab), now = [...on].join(), was = BL.on; BL.tab = barTab; BL.on = now;
