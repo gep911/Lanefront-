@@ -118,7 +118,7 @@ function tips(S, g, pl, k, mem) {
   if (oldSp.length) {
     const lo = Math.min(...oldSp.map(b => b.age)), c = S.refitCost(g, oldSp[0]);
     add('refit', 63, 'tip', `${oldSp.length} unit ${plural(oldSp.length, 'building')} still in Age ${lo}`,
-      `${oldSp.length === 1 ? 'It sends' : 'They send'} older, weaker units. Press Upgrade in the menu on the left (from ${num(c)}): each click takes one to Age ${age}. Or point at one and press C.`, { open: oldSp[0].id });
+      `${oldSp.length === 1 ? 'It sends' : 'They send'} older, weaker units. Press Upgrade in the menu on the left (from ${num(c)}): a click takes one to Age ${age}, a double-click all of its kind. Or point at one and press C.`, { open: oldSp[0].id });
   }
   // ---- but keep the army coming: a stream of units worth about the income (units march as they spawn, so a thin stream is
   // eaten piece by piece), and never far below what the enemy spawners it has spotted turn out ----

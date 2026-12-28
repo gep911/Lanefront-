@@ -3647,17 +3647,22 @@ setInterval(() => { if (g) suRender(); }, 250);
 // building name - number of buildings available to move to the next age and then an upgrade button"; "each click on the upgrade
 // button upgrades 1 building, but you can click it a lot of times fast".
 // One row for each kind (in the build bar's order) with how many can go now and the price of the next one: a click moves one
-// building up, the cheapest first (the lowest level), with the same order as its own panel's button ('refit'). Made for fast
-// clicking: a row and its button are the same elements for as long as the row stands, so a redraw never eats a press; an online
-// order still on its way counts as done, so the next click takes the next building; and while the pointer is on the menu, or a
-// press was under AU_HOLD ago, the menu does not move, no row leaves and none is put in between, so the button under the
-// pointer stays the one you meant. Only kinds with a building that can go up now have a row (GEP 2026-12-24: "only the buildings
-// that can be upgraded"): one whose buildings are all moving up, still being built or gaining a level leaves the list, and comes
-// back when one of them can go. Nothing to upgrade: no menu. It folds to its header (remembered on this device) and gives no
-// orders of its own kind, so online games stay in step.
+// building up, the cheapest first (the lowest level), with the same order as its own panel's button ('refit'). A double-click
+// (GEP 2026-12-28: "double clicking the upgrade option of age upgrade menu should attempt to upgrade all the selected
+// buildings") moves up every one of that row that the Material pays for, the cheapest first; the rest wait in the list. Its
+// first press takes one at once, like any click, its second the others, so nothing waits to see whether a second press comes.
+// Made for quick presses: a row and its button are the same elements for as long as the row stands, so a redraw never eats a
+// press; an online order still on its way counts as done, so the next click takes the next building; and while the pointer is on
+// the menu, or a press was under AU_HOLD ago, the menu does not move, no row leaves and none is put in between, so the button
+// under the pointer stays the one you meant. Only kinds with a building that can go up now have a row (GEP 2026-12-24: "only the
+// buildings that can be upgraded"): one whose buildings are all moving up, still being built or gaining a level leaves the list,
+// and comes back when one of them can go. Nothing to upgrade: no menu. It folds to its header (remembered on this device) and
+// gives no orders of its own kind, so online games stay in step.
 const AU_HOLD = 1500, AU_SENT = 3000; // ms: rows stay put after a press; an online order without an answer is given up
+const AU_DBL = 350; // ms between the two presses of a double-click: shorter than on a building (openBuilding), because this one spends Material and single clicks in a row have to stay possible
+const AU_MANY = 80; // buildings in one order: lockstep.js reads no more
 let auFold = false; try { auFold = localStorage.getItem('lf.ageups') === '0'; } catch (e) { /* storage blocked: start open */ }
-const AU = { g: null, pl: -1, els: new Map(), sent: new Map(), over: false, press: -1e9, aside: false, placed: false }; // els: kind -> its row; sent: building id -> { c: price, t: when }
+const AU = { g: null, pl: -1, els: new Map(), sent: new Map(), over: false, press: -1e9, tap: { k: '', t: -1e9 }, aside: false, placed: false }; // els: kind -> its row; sent: building id -> { c: price, t: when }; tap: the last press of an Upgrade button
 const auBox = document.createElement('div'); auBox.id = 'ageups'; auBox.className = 'slate'; auBox.hidden = true; auBox.setAttribute('aria-label', 'Age upgrades');
 auBox.innerHTML = `<div class="hp-head" data-aufold><span></span><b class="mono"></b><button class="x"></button></div><div class="au"></div>`;
 document.body.appendChild(auBox);
@@ -3687,13 +3692,13 @@ function auRow(k) {
   return { el, n: el.querySelector('b'), sub: el.querySelector('small'), btn: el.querySelector('button'), c: el.querySelector('em') };
 }
 function auFill(o, k, r, mat) { // r: what auScan says of this kind now; none: all of them have moved up (or are gone)
-  const n = r ? r.ready.length : 0, c = n ? r.ready[0][0] : 0, to = r && S.BUILDINGS[r.to];
+  const n = r ? r.ready.length : 0, c = n ? r.ready[0][0] : 0, all = n ? r.ready.reduce((a, q) => a + q[0], 0) : 0, to = r && S.BUILDINGS[r.to];
   auSay(o.n, 'textContent', '× ' + n); o.el.classList.toggle('none', !n);
   auSay(o.sub, 'textContent', !r ? 'All upgraded' : r.going ? `${r.going} upgrading${r.left ? `, ${Math.ceil(r.left)}s` : ''}` : n ? 'to ' + to.name : r.cons ? `${r.cons} still being built` : `${r.lv} gaining a level`);
   o.sub.classList.toggle('go', !!(r && r.going)); o.el.classList.toggle('plain', !!(n && !r.going)); // (plain: a name and a price; what it becomes stands in the tip. The row keeps its height: no button moves)
   auSay(o.c, 'textContent', n ? nfmt(c) : r ? '–' : '✓');
   auSay(o.btn, 'disabled', !n || mat < c);
-  auSay(o.btn, 'title', !n ? '' : `Upgrade one ${S.BUILDINGS[k].name} to ${to.name} (Age ${to.age}) for ${nfmt(c)} Material${mat < c ? `: ${nfmt(Math.ceil(c - mat))} short` : ''}. Every click upgrades one more, the cheapest first; each keeps its level and works on meanwhile`);
+  auSay(o.btn, 'title', !n ? '' : `Upgrade one ${S.BUILDINGS[k].name} to ${to.name} (Age ${to.age}) for ${nfmt(c)} Material${mat < c ? `: ${nfmt(Math.ceil(c - mat))} short` : ''}. ${n > 1 ? `Double-click: all ${n} for ${nfmt(all)}, the cheapest first${mat < all ? ', as far as your Material goes' : ''}. Each keeps its level and works` : 'It keeps its level and works'} on meanwhile`);
 }
 function auRender() {
   const on = g && g.mode === 'match' && started && !g.winner && !g.result && !$('topbar').hidden && $('screen').hidden && !(innerWidth < 720 && !$('selpanel').hidden); // narrow screens: the building panel first
@@ -3737,10 +3742,14 @@ function leftPlace(el, M, fold, ids, now) {
   el.classList.toggle('tight', head || room < Math.min(need, 95)); // (no room for a row and a half: its header alone)
 }
 const auPlace = now => leftPlace(auBox, AU, auFold, ['testroom', 'guide', 'supups'], now);
-function auUp(k) { // one more of this kind moves up
-  const r = auScan().find(x => x.k === k), q = r && r.ready[0]; if (!q) return;
-  if (NET()) AU.sent.set(q[1].id, { c: q[0], t: performance.now() });
-  act('refit', [q[1].id], e => { AU.sent.delete(q[1].id); if (typeof e === 'string') toast(e); auRender(); if (menu && !pressing) renderMenu(); });
+function auUp(k, all) { // the next one of this kind moves up; all: every one that the Material pays for
+  const r = auScan().find(x => x.k === k); if (!r || !r.ready.length) return;
+  let m = auMat(); const paid = all ? r.ready.filter(q => (m -= q[0]) >= 0) : [], go = paid.length ? paid : r.ready.slice(0, 1); // (cheapest first: once one is too dear, so are the rest)
+  for (let i = 0; i < go.length; i += AU_MANY) {
+    const part = go.slice(i, i + AU_MANY), ids = part.map(q => q[1].id);
+    if (NET()) for (const [c, b] of part) AU.sent.set(b.id, { c, t: performance.now() });
+    act(ids.length > 1 ? 'refitMany' : 'refit', [ids.length > 1 ? ids : ids[0]], e => { for (const id of ids) AU.sent.delete(id); if (typeof e === 'string') toast(e); auRender(); if (menu && !pressing) renderMenu(); });
+  }
 }
 auBox.addEventListener('pointerenter', e => { AU.over = e.pointerType !== 'touch'; });
 auBox.addEventListener('pointerleave', () => { AU.over = false; });
@@ -3749,7 +3758,9 @@ addEventListener('resize', () => { AU.over = false; AU.press = -1e9; }); // anot
 auBox.addEventListener('click', e => {
   if (!g) return; AU.press = performance.now();
   if (e.target.closest('[data-aufold]')) { if (AU.aside) { sel = null; closeMenu(); gdPlace(); suPlace(true); auPlace(true); auRender(); return; } auFold = !auFold; try { localStorage.setItem('lf.ageups', auFold ? '0' : '1'); } catch (er) { /* ignore */ } auPlace(true); auRender(); return; }
-  const b = e.target.closest('[data-au]'); if (b) { auUp(b.dataset.au); auRender(); }
+  const b = e.target.closest('[data-au]'); if (!b) return;
+  const k = b.dataset.au, dbl = AU.tap.k === k && e.timeStamp - AU.tap.t < AU_DBL; AU.tap = { k, t: e.timeStamp }; // (when the presses were made, not when a busy page got to them)
+  auUp(k, dbl); auRender();
 });
 if (window.ResizeObserver) { const o = new ResizeObserver(auPlace); for (const id of ['guide', 'selpanel', 'topbar', 'buildbar', 'testroom', 'supups']) o.observe($(id)); } // at once when a panel opens or grows (after gdPlace: it watches them too)
 setInterval(() => { if (g) auRender(); }, 250);
