@@ -217,13 +217,14 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 :is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups) .hp-head) .x{width:14px;height:20px;padding:0;border:0;border-image:none;font:600 var(--t2)/18px var(--f-ui);letter-spacing:0;color:var(--soft);opacity:.55;text-shadow:0 1px 1px #000}
 :is(#timers,#foes,#supups,#ageups) .hp-head span{flex:0 1 auto}:is(#timers,#foes,#supups,#ageups) .hp-head .x{order:1;margin:0}:is(#timers,#foes,#supups,#ageups) .hp-head b{order:2;margin-left:auto} /* (the fold sign stands by the title, so that every value ends on one line) */
 :is(#guide,#timers,#foes,#supups,#ageups):hover .x{opacity:1}:is(#guide .gd-head,#timers .hp-head,#foes .hp-head,:is(#supups,#ageups) .hp-head) .x:hover{color:var(--gold-hi);border-image:none}
-/* Panels the player moves (ui.js mv*): what can be taken shows a grip of gold studs, the minimap's in its corner always, the others' on their upper edge
-   under the pointer; the panel in the hand has its rim in gold and lies higher over the battle. The clocks and the enemy's army share one plate:
-   when one of them is dragged away, the clocks get their own (.own, ui.js eaPlace). */
-:is(#supups,#ageups,#testroom,#foes) .hp-head{position:relative}
-:is(#supups,#ageups,#testroom,#foes,#timers) .hp-head::after,#guide .gd-head span::after,#menu .mh::after{content:"";position:absolute;left:50%;top:-6px;width:40px;height:5px;margin-left:-20px;background:var(--art-stud) 0 0/5px 5px;opacity:0;transition:opacity .14s;pointer-events:none}
+/* Panels the player moves (.mv: ui.js mv*): each has a grip of gold studs on its upper edge, the minimap in its corner, always there and bright under
+   the pointer (GEP 2026-12-28: "allow players to move all of those little windows": they could, but nothing said so); the panel in the hand has its
+   rim in gold and lies higher over the battle. The clocks and the enemy's army share one plate: when one of them is dragged away, the clocks get
+   their own (.own, ui.js eaPlace). */
+.mv .hp-head{position:relative}
+.mv .hp-head::after,#guide .gd-head span::after,#menu .mh::after{content:"";position:absolute;left:50%;top:-6px;width:40px;height:5px;margin-left:-20px;background:var(--art-stud) 0 0/5px 5px;opacity:.8;transition:opacity .14s;pointer-events:none}
 #timers .hp-head::after{left:98px;top:-8px}#foes .hp-head::after{top:-9px}#menu .mh::after{top:0}
-:is(#supups,#ageups,#testroom,#foes,#timers) .hp-head:hover::after,#guide .gd-head span:hover::after,#menu .mh:hover::after,:is(#supups,#ageups,#testroom,#foes,#timers).mv-on .hp-head::after,#guide.mv-on .gd-head span::after,#selpanel.mv-on .mh::after{opacity:.95}
+.mv:is(:hover,.mv-on) .hp-head::after,#guide:is(:hover,.mv-on) .gd-head span::after,#selpanel:is(:hover,.mv-on) .mh::after{opacity:1}
 .mv-on{box-shadow:none}
 :is(#guide,#supups,#ageups,#testroom).mv-on,:is(#timers,#foes).mv-on::before{border-image-source:var(--art-lite-hot);box-shadow:0 18px 38px 6px rgba(0,2,8,.58),0 0 22px 2px rgba(255,190,90,.20)}
 :is(#selpanel,#minimap).mv-on{border-image-source:var(--art-slim-hot);box-shadow:0 18px 38px 6px rgba(0,2,8,.58),0 0 22px 2px rgba(255,190,90,.20)}
@@ -286,7 +287,7 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
    once the headline is pressed */
 #guide{width:256px}
 #guide .gd-head{display:block;height:0;padding:0;background:none;border:0}#guide .gd-head::before{display:none}#guide .gd-head .x{position:absolute;z-index:1;right:5px;top:4px;margin:0}
-#guide .gd-head span{position:absolute;z-index:1;left:3px;top:3px;width:37px;height:36px;font-size:0;overflow:visible} /* (it is dragged by its picture) */
+#guide .gd-head span{position:absolute;z-index:1;left:3px;top:3px;width:37px;height:36px;font-size:0;overflow:visible} /* (over its picture: the header a finger drags it by, a double-click puts it back by) */
 #guide .gd-head span::after{left:128px;top:-2px}
 #guide .gd-tip{position:relative;padding:0 0 5px 36px;border:0;text-shadow:0 1px 1px rgba(0,0,0,.75)}
 #guide .gd-tip::before{content:"";position:absolute;left:-4px;top:1px;width:34px;height:34px;background:var(--art-icons-l) calc(var(--c,0)*-34px) calc(var(--r,0)*-34px)/204px auto no-repeat}
@@ -415,8 +416,8 @@ button.mi:active:not(:disabled),button.card:active:not(:disabled),button.kit:act
 .bbtn.act{color:var(--gold-hi);box-shadow:0 0 12px rgba(255,190,80,.35);border-image-source:var(--art-row-on)}
 .bbtn .bn{top:4px;right:5px;font:700 11px/13px var(--f-ui);color:var(--paper);background:#0b0e14;border-color:var(--gold-lo)}.bbtn.full .bn{color:var(--good)}
 .bslot{border:1px solid transparent;clip-path:none;border-image:var(--art-well) 16 fill/8px/0 stretch;opacity:.55}
-#minimap .mm-cap{padding-left:36px;font:600 13px/1.2 var(--f-ui);letter-spacing:.01em;text-transform:none}
-#minimap .mm-grip{left:-2px;top:-2px;width:33px;height:18px;opacity:.82;border:1px solid transparent;box-sizing:border-box;border-image:var(--art-tag) 18 fill/9px/0 stretch;background:none;transition:opacity .14s}#minimap .mm-grip::after{content:"";position:absolute;left:5px;top:3px;width:20px;height:10px;background:var(--art-stud) 0 0/5px 5px} /* (its plate is the border's own picture: the studs lie on it) */
+#minimap .mm-cap{padding-left:46px;font:600 13px/1.2 var(--f-ui);letter-spacing:.01em;text-transform:none}
+#minimap .mm-grip{left:-2px;top:-2px;width:43px;height:20px;opacity:.9;border:1px solid transparent;box-sizing:border-box;border-image:var(--art-tag) 18 fill/9px/0 stretch;background:none;transition:opacity .14s}#minimap .mm-grip::after{content:"";position:absolute;left:5px;top:4px;width:30px;height:10px;background:var(--art-stud) 0 0/5px 5px} /* (its plate is the border's own picture: the studs lie on it) */
 #btip .tt-head::before{display:none}#btip .tt-head{padding:0 8px 1px 9px;height:28px}#btip .tt-head span::before{content:none}#btip .tt-head .c{font:700 16px/1 var(--f-ui);color:var(--gold-hi)}
 #btip{width:322px}#btip::after{display:none}#btip .tt-cols{padding:8px 4px 6px}#btip .tt-name{font:700 18px/1.1 var(--f-head);letter-spacing:.01em;text-transform:none;color:#f3d59b;text-shadow:var(--etch)}
 #btip .tt-ico{border:1px solid transparent;background:none;box-shadow:none;border-image:var(--art-well) 16 fill/8px/1px stretch}

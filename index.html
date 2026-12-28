@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- Empires Front online build b8b31c6, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
+<!-- Empires Front online build 868d100, 2026-12-28. Made by tools/publish-pages.js from the game's own files. Credits: README.md of https://github.com/gep911/Lanefront-; three.js and PeerJS (MIT, vendor/*.LICENSE). -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Empires Front online</title>
@@ -371,7 +371,7 @@ ul.help{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;co
 ul.help li::marker{color:var(--brass)}
 /* the enemy army in sight (ui.js ea*): a pie by armor class and the counters, straight under the timers on the right */
 #foes{position:fixed;right:max(12px,env(safe-area-inset-right));top:260px;z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
-#foes .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
+#foes .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em}
 #foes .hp-head b{font:12px var(--f-mono);color:var(--amber);letter-spacing:.04em}
 #foes .hp-head b.old{color:var(--dim)}
 #foes .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
@@ -400,7 +400,7 @@ ul.help li::marker{color:var(--brass)}
 /* Age upgrades (ui.js au*): the kinds of building that can move to my Age, down the left side under the guide;
    above it, in the same dress, the support buildings with something to choose (ui.js su*) */
 :is(#ageups,#supups){position:fixed;left:max(12px,env(safe-area-inset-left));top:56px;z-index:4;width:264px;max-width:calc(100vw - 24px);display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
-:is(#ageups,#supups) .hp-head{flex:none;padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
+:is(#ageups,#supups) .hp-head{flex:none;padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em}
 :is(#ageups,#supups) .hp-head b{font:12px var(--f-mono);color:#ffb04a;letter-spacing:.04em}
 :is(#ageups,#supups) .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
 :is(#ageups,#supups).tight .au{display:none}
@@ -423,8 +423,10 @@ ul.help li::marker{color:var(--brass)}
 #supups .ar button em.poor{color:#e36a6a}
 #supups .hp-head b{color:#ffe14a}
 @media (max-width:900px){#supups .ar{grid-template-columns:18px minmax(0,1fr) 66px}}
-/* panels the player can move (ui.js mv*): by the header, the minimap by the grip in its corner */
-:is(#guide,#supups,#ageups,#testroom,#timers,#foes) :is(.hp-head,.gd-head),#selpanel .mh,#minimap .mm-grip{cursor:var(--cur-move,grab);touch-action:none;user-select:none;-webkit-user-select:none}
+/* panels the player can move (.mv: ui.js mv*): from anywhere on them; the minimap, whose map moves the camera, by its frame (::before: a little
+   wider than it looks) and by the grip in its corner; to a finger the ones that scroll (.mv-roll) are their headers */
+.mv{cursor:var(--cur-move,grab);user-select:none;-webkit-user-select:none}.mv:not(.mv-roll),.mv :is(.hp-head,.gd-head,.mh){touch-action:none}
+#minimap::before{content:"";position:absolute;z-index:-1;inset:-8px}
 .mv-on,.mv-on *{cursor:var(--cur-moving,grabbing)!important;user-select:none!important;-webkit-user-select:none!important}
 .mv-on{box-shadow:0 0 0 1px var(--amber),0 10px 26px rgba(0,0,0,.6)}
 #minimap .mm-grip{position:absolute;z-index:1;left:3px;top:3px;width:22px;height:18px;opacity:.55;background:radial-gradient(circle,#e6e0c8 1.2px,transparent 1.6px) 1px 1px/5px 5px,rgba(6,8,7,.72)}
@@ -445,7 +447,7 @@ ul.help li::marker{color:var(--brass)}
 #testroom p{margin:2px 0 0;font-size:11.5px;line-height:1.35;color:#bdbaa4}
 /* timers and stats (ui.js tmRender): a small panel under the top bar, on the right */
 #timers{position:fixed;right:max(12px,env(safe-area-inset-right));top:var(--bar,56px);z-index:4;width:212px;max-width:calc(100vw - 24px);pointer-events:auto;user-select:none;-webkit-user-select:none}
-#timers .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em;cursor:var(--cur-press,pointer)}
+#timers .hp-head{padding:3px 4px 3px 8px;font-size:11px;letter-spacing:.14em}
 #timers .hp-head .tclk{font:12px var(--f-mono);color:var(--amber);letter-spacing:.04em}
 #timers .hp-head .x{padding:0 6px;font-size:12px;line-height:16px}
 #timers .tm{display:flex;flex-direction:column;gap:3px;padding:5px 8px 7px}
@@ -648,7 +650,7 @@ ul.help li::marker{color:var(--brass)}
         <li>The <b>War council</b> (Support tab; later a Staff college, General staff, Joint command and Strategy conclave) gives your army a <b>war doctrine</b>: Infantry, Mobile, Artillery, Air, Logistics, Fortress, Command, Combined arms, and Naval on maps with a sea. Each changes how your units fight and has three branches (Logistics two); Ages 2 to 5 each open one tactic in every branch and you take one. Staying with one branch makes it stronger. The choices belong to the building: to change them, sell it and start over. If the enemy destroys it, they are lost. The codex lists them all.</li>
         <li>The <b>Temple</b> (Support tab; later an Abbey, Church, Cathedral and Basilica) chooses your side's religion: Blood, Machine, Light, Greed (the Cult of the Endless, which takes a grander name each Age), Stone, Storm or the Ancestors, each with its own gift and often a smaller drawback. Ages 2 to 5 each open two or three tenets of that religion; you take one. The codex lists them all.</li>
         <li>Point at one of your buildings and press <span class="kbd">C</span> to upgrade it a level, or <span class="kbd">B</span> twice to sell it (the first press marks it for a few seconds).</li>
-        <li>The panels move: drag one by its header (the minimap by the dotted grip in its corner) and it stays where you leave it, in later matches too. A double-click on the header puts it back; <b>Reset panels</b> in the Menu puts them all back.</li>
+        <li>Every small panel moves: the guide, support choices, Age upgrades, timers and stats, enemy army, minimap, the panel of an open building or unit, the test room's. Press anywhere on it and drag; it stays where you leave it, in later matches too. The minimap goes by its frame or the grip in its corner, since a drag on the map itself moves the camera. A double-click on a panel's title or rim puts it back; <b>Reset panels</b> in the Menu's settings puts them all back.</li>
         <li><b>Support choices</b> on the left lists your support buildings that still have a doctrine, a religion or tenet, a war doctrine or tactic, or a level to take. <b>Select</b> opens the building; with nothing left to choose the panel is gone.</li>
         <li>Scroll or pinch to zoom, drag to move. <span class="kbd">Z</span> goes back to your base, <span class="kbd">X</span> to where the fighting is (again for the next fight). <span class="kbd">Space</span> pauses, <span class="kbd">Esc</span> cancels.</li>
       </ul>

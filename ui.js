@@ -2620,12 +2620,22 @@ function clearOfPanel(x, y) {
 if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--bar-h', $('buildbar').offsetHeight + 'px')).observe($('buildbar'));
 
 // ---------- panels the player can move (GEP 2026-12-27: "Allow players to move panels around") ----------
-// Drag a panel by its header (the minimap by the grip in its corner) and it stays there, in later matches too (on this device).
-// A press that does not move is still a click on the header, so folding works as before. A moved panel leaves the automatic
-// layout: the others close up as if it were not there and it keeps the player's spot, held inside the window and under the top
-// bar however it grows or the window shrinks. A double-click on the header, or Reset panels in the Menu, puts it back.
+// Drag a panel and it stays there, in later matches too (on this device). GEP 2026-12-28: "allow players to move all of those little
+// windows around (stats, timers, enemy army, mini map, upgrades available, etc)": it was their headers one had to find, and the new
+// look had left next to nothing of them (the guide's picture, one of the timers), so now a panel is taken anywhere on it.
+// A press that does not move is still the click it was: a header folds its panel. A button, or a row that opens something
+// (MV_CLICK), gives its panel up only to a press that is held and pulled well away (MV_BTN, MV_HOLD), so clicking fast on Upgrade
+// with a restless hand moves nothing. On the minimap the map moves the camera, so that panel goes by its frame or by the grip in
+// its corner; and a finger scrolls the panels that scroll (MV_SCROLL), so to a finger these are their headers. A moved panel
+// leaves the automatic layout: the others close up as if it were not there and it keeps the player's spot, held inside the window
+// and under the top bar however it grows or the window shrinks. One that scrolls is never taller than the room between the two
+// bars, as in its automatic place, and a tall one gives way at the window's lower edge, down to MV_LOW, so it can be put low, too.
+// A double-click on its header or its rim, or Reset panels in the Menu, puts it back.
+// A new panel: its id in MV_IDS, a header (.hp-head), and the lists of panels in next/juice.js; the looks come with .mv.
 const MV_IDS = ['selpanel', 'guide', 'supups', 'ageups', 'testroom', 'timers', 'foes', 'minimap'], MV_SEL = MV_IDS.map(i => '#' + i).join(), MV_SCROLL = ['selpanel', 'guide', 'supups', 'ageups']; // MV_SCROLL: they scroll when the window is too low
 const MV_TIP = 'Drag to move this panel', MV_BACK = MV_TIP + ' · double-click puts it back';
+const MV_PULL = 5, MV_BTN = 10, MV_HOLD = 200, MV_CLICK = 'button,[data-tm],[data-ea],.mm-cap'; // px a press has to pull before the panel comes along; from what a click works on (MV_CLICK): more of them, and ms it has been held
+const MV_LOW = 480; // px
 let MV = {}; // id -> { x, r, y }: x from the window's left edge, or from its right one (r), whichever was nearer; y from the top
 try { const o = JSON.parse(localStorage.getItem('lf.panels') || '{}'); for (const id of MV_IDS) { const p = o && o[id]; if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) MV[id] = { x: p.x, r: !!p.r, y: p.y }; } } catch (e) { MV = {}; /* storage blocked or spoilt: where they always were */ }
 const mvOut = id => !!MV[id];
@@ -2633,9 +2643,11 @@ const mvBox = id => { const el = $(id); if (!el || el.hidden || mvOut(id)) retur
 function mvPlace(id) { // a moved panel to its spot; false: it is not a moved one
   const p = MV[id], el = $(id); if (!p || !el) return false;
   el.classList.add('moved'); if (el.hidden) return true;
-  const top = topBottom(), vw = document.documentElement.clientWidth, s = el.style;
-  if (MV_SCROLL.includes(id)) s.maxHeight = Math.max(80, innerHeight - top - 8) + 'px';
-  const w = el.offsetWidth, h = el.offsetHeight, x = Math.max(4, Math.min(vw - w - 4, p.r ? vw - p.x - w : p.x)), y = Math.max(top, Math.min(innerHeight - h - 4, p.y));
+  const top = topBottom(), vw = document.documentElement.clientWidth, low = innerHeight - 4, s = el.style, w = el.offsetWidth, x = Math.max(4, Math.min(vw - w - 4, p.r ? vw - p.x - w : p.x));
+  let h = el.offsetHeight;
+  if (MV_SCROLL.includes(id)) { const q = el.querySelector('#menu,.au') || el; h = Math.min(MV_LOW, h + q.scrollHeight - q.clientHeight); } // (with what it has scrolled away)
+  const y = Math.max(top, Math.min(low - h, p.y));
+  if (MV_SCROLL.includes(id)) { const least = Math.max(80, Math.min(MV_LOW, low - top)); s.maxHeight = Math.max(least, Math.min(low - y, low - top - $('buildbar').offsetHeight - 6)) + 'px'; }
   s.left = Math.round(x) + 'px'; s.top = Math.round(y) + 'px'; s.right = s.bottom = 'auto';
   return true;
 }
@@ -2649,23 +2661,30 @@ function mvReset(ids) {
   for (const id of ids) { if (!mvOut(id)) continue; delete MV[id]; const el = $(id); el.classList.remove('moved'); for (const k of ['left', 'top', 'right', 'bottom', 'maxHeight', 'zIndex']) el.style[k] = ''; }
   mvSave(); mvAll();
 }
-const mvGrip = e => { const h = e.target.closest && !e.target.closest('button') && e.target.closest('.hp-head,.gd-head,.mh,.mm-grip'), el = h && h.closest(MV_SEL); return el ? { h, el } : null; };
+// What the pointer can take where it is: { el: the panel, h: its header or its rim, if it is on one, btn: it is on something to click }, or null
+function mvGrip(e) {
+  const t = e.target, el = t.closest && t.closest(MV_SEL); if (!el || t.closest('canvas,input,select,textarea')) return null;
+  const btn = !!t.closest(MV_CLICK), h = t.closest('.hp-head,.gd-head,.mh,.mm-grip');
+  if (e.pointerType === 'touch' && !h && MV_SCROLL.includes(el.id)) return null;
+  if (t.clientHeight && t.scrollHeight > t.clientHeight && e.clientX > t.getBoundingClientRect().right - 16 && /auto|scroll/.test(getComputedStyle(t).overflowY)) return null; // (a scroll bar)
+  return { el, h: btn ? null : h || (t === el ? el : null), btn };
+}
 let mvD = null; // the panel under the pointer's press; on: it is being moved
 document.addEventListener('pointerdown', e => {
   const q = e.button === 0 && e.isPrimary && !mvD && mvGrip(e); if (!q) return;
-  const r = q.el.getBoundingClientRect(); mvD = { el: q.el, id: q.el.id, p: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, on: false };
+  const r = q.el.getBoundingClientRect(); mvD = { el: q.el, id: q.el.id, p: e.pointerId, t: e.timeStamp, btn: q.btn, x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, on: false };
 });
 window.addEventListener('pointermove', e => {
   const d = mvD; if (!d || e.pointerId !== d.p) return;
   if (!(e.buttons & 1)) { mvEnd(e); return; } // (let go where the page could not see it)
   if (!d.on) {
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
-    d.on = true; d.el.classList.add('mv-on'); try { d.el.setPointerCapture(d.p); } catch (er) { /* fine: the window hears it too */ }
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < (d.btn ? MV_BTN : MV_PULL) || d.btn && e.timeStamp - d.t < MV_HOLD) return;
+    d.on = true; pressing = tmPress = eaPress = trPress = false; d.el.classList.add('mv-on'); try { d.el.setPointerCapture(d.p); } catch (er) { /* fine: the window hears it too */ }
     for (const id of MV_IDS) if ($(id)) $(id).style.zIndex = id === d.id ? 6 : ''; // the one moved last lies on top
   }
   const vw = document.documentElement.clientWidth, w = d.el.offsetWidth, x = Math.max(4, Math.min(vw - w - 4, e.clientX - d.dx)), right = x + w / 2 > vw / 2;
-  MV[d.id] = { x: Math.round(right ? vw - x - w : x), r: right, y: Math.round(Math.max(topBottom(), Math.min(innerHeight - d.el.offsetHeight - 4, e.clientY - d.dy))) };
-  mvPlace(d.id); if (!d.told) { d.told = true; if (!eaBox.hidden) eaPlace(); } // (the plate the clocks and the enemy's army share parts at once)
+  const p = MV[d.id] = { x: Math.round(right ? vw - x - w : x), r: right, y: Math.round(e.clientY - d.dy) };
+  mvPlace(d.id); p.y = parseInt(d.el.style.top); if (!d.told) { d.told = true; if (!eaBox.hidden) eaPlace(); } // (the plate the clocks and the enemy's army share parts at once)
 });
 function mvEnd(e) {
   const d = mvD; if (!d || e.pointerId !== d.p) return; mvD = null; if (!d.on) return;
@@ -2673,8 +2692,13 @@ function mvEnd(e) {
   const eat = v => { v.stopPropagation(); v.preventDefault(); }; window.addEventListener('click', eat, true); setTimeout(() => window.removeEventListener('click', eat, true), 0); // the click that ends a drag folds nothing
 }
 window.addEventListener('pointerup', mvEnd); window.addEventListener('pointercancel', mvEnd);
-document.addEventListener('dblclick', e => { const q = mvGrip(e); if (q && mvOut(q.el.id)) mvReset([q.el.id]); });
-document.addEventListener('pointerover', e => { const q = mvGrip(e); if (q) { const t = mvOut(q.el.id) ? MV_BACK : MV_TIP; if (q.h.title !== t) q.h.title = t; } });
+document.addEventListener('dblclick', e => { const q = mvGrip(e); if (q && q.h && mvOut(q.el.id)) mvReset([q.el.id]); });
+document.addEventListener('pointerover', e => { // header and rim say how it goes; what has no tip of its own in the small panels too, until the player has moved one
+  const el = e.target.closest && e.target.closest(MV_SEL), q = el && mvGrip(e); if (!el) return;
+  const h = q && q.h, t = h ? mvOut(el.id) ? MV_BACK : MV_TIP : q && !q.btn && el.id !== 'selpanel' && el.id !== 'guide' && !Object.keys(MV).length ? MV_TIP : '';
+  if ((h || el).title !== t) (h || el).title = t;
+  if (h && h !== el && el.title) el.title = '';
+});
 window.addEventListener('resize', mvAll);
 
 // ---------- new player guide (GEP 2026-12-17) ----------
@@ -3449,7 +3473,7 @@ function eaBody(snap) {
 }
 // Where it goes: straight under the timers; if it would run into the minimap or the build bar, only its header shows.
 function eaPlace() {
-  const own = mvPlace('foes'), tm = mvBox('timers'); tmBox.classList.toggle('own', own || !tm); // (one of the two was moved away: each has a whole plate of its own)
+  const own = mvPlace('foes'); tmBox.classList.toggle('own', own || !mvBox('timers')); const tm = mvBox('timers'); // (one of the two was moved away: each has a whole plate of its own; a little taller, so measured after)
   if (own) { eaBox.style.setProperty('--up', '0px'); return innerHeight; } // where the player put it
   const top = tm ? tm.bottom + 6 : topBottom();
   eaBox.style.top = Math.round(top) + 'px'; eaBox.style.setProperty('--up', (tm ? Math.round(top - tm.top) : 0) + 'px'); // (one panel for both: its plate hangs here and reaches up behind the timers)
@@ -3837,10 +3861,11 @@ const MM_KIND = { strike: '#ff6a4a', champion: '#ffd35c', info: '#9cd2ff' }; // 
 const MM_PAD = 3, MM_EDGE = MM_PAD * 2 + 2, MM_GAP = 8, MM_FIT = 1.25; // MM_EDGE: padding and border of the frame, MM_GAP: between the bar and the frame
 let mmOn = true; try { mmOn = localStorage.getItem('lf.minimap') !== '0'; } catch (e) { /* storage blocked: on for this visit */ }
 const mmBox = document.createElement('div'); mmBox.id = 'minimap'; mmBox.className = 'slate'; mmBox.hidden = true;
-mmBox.setAttribute('aria-label', 'Minimap'); mmBox.title = 'Minimap: click or drag to look there · N hides it';
+mmBox.setAttribute('aria-label', 'Minimap');
 mmBox.innerHTML = '<canvas></canvas><i class="mm-grip"></i><div class="mm-cap" role="status"></div>';
 document.body.appendChild(mmBox);
 const mmCv = mmBox.querySelector('canvas'), mmCtx = mmCv.getContext('2d'), mmCap = mmBox.querySelector('.mm-cap');
+mmCv.title = 'Minimap: click or drag to look there · N hides it';
 const MM = { w: 0, h: 0, mx: 0, mw: 0, z: 1, dpr: 1, // w, h: the picture; mx, mw: where the map starts in it and how wide it is; z: how big its marks are
   mass: [null, null], massG: null, edge: null, g: null, ver: -1, land: null, ground: null, pic: null, sheet: null, road: null, cell: null, front: null, frontAt: 0, f: null, paintAt: 0, rim: null, mist: null, sheets: '', yards: [], fog: null, holes: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
 // map spot <-> minimap pixel (in canvas pixels). Turned like the 3D view: on the right-hand side (ME 1) the map is upside down.
@@ -4506,6 +4531,7 @@ LF.keyOf = keyOf; // which letter a key is: the sound's M key (next/audio.js)
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;
 if (V3 && View3D.gpu().soft && $('gfxNote')) { $('gfxNote').hidden = false; $('gfxNote').textContent = "This browser is drawing the game without your graphics card, so it will run slowly. Turn on graphics acceleration in the browser's settings (Chrome and Edge: Settings > System > Use graphics acceleration when available), restart the browser and open the game again."; }
 gfxLabel(); shakeLabel(); mvLabel();
+for (const id of MV_IDS) { const l = $(id).classList; l.add('mv'); l.toggle('mv-roll', MV_SCROLL.includes(id)); }
 if (window.ResizeObserver) { const o = new ResizeObserver(q => { for (const x of q) if (x.target.id === 'topbar') { for (const id of MV_IDS) mvPlace(id); } else mvPlace(x.target.id); }); for (const id of ['topbar', ...MV_IDS]) o.observe($(id)); } // a moved panel that opens or grows stays inside the window
 requestAnimationFrame(frame);
 }
