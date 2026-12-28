@@ -197,7 +197,7 @@ const UNITS = {
     blurb: 'A hydrogen dirigible that passes over packed ranks, guns and buildings, leaves two big fire bombs behind it and turns for home to rearm. Nothing on the ground reaches it but balloon guns; gun skiffs hunt it.' },
   skiff: { name: 'Gun skiff', age: 2, cls: 'air', fly: true, hover: true, patrol: true, hp: 200, armor: 2, speed: 110, r: 11, cost: 180, cycle: 14, look: 'skiff',
     weapons: [{ name: 'Swivel guns', type: 'aa', dmg: 14, pen: 10, range: 110, cd: 1, proj: 'bullet', air: true, airOnly: true }],
-    blurb: 'A small, fast powered airship with swivel guns. Hunts balloons and war airships over its own half of the map: its fuel takes it no further than the middle. Cannot fire at the ground.' },
+    blurb: 'A small, fast powered airship with swivel guns. Patrols the lane, short of the enemy base, hunts balloons and war airships, and flies home to refuel. Cannot fire at the ground.' },
   // ---- anti-air escort (GEP 2026-12-18: "a ground anti-air unit that will try to avoid the front line, but will stay close enough
   // to protect it from air attacks"). One in every Age from here on: it keeps behind its own line (escortSpot), never fights on
   // the ground, and its guns fire on the move.
@@ -1057,12 +1057,15 @@ for (const u of new Set(Object.values(UNITS))) u.speed *= PACE_K;
 // 50 seconds on age 5"): the seconds each one of every race has in the air before it turns for home, by its own Age. It fires at what
 // comes before its guns on the way, refuels at its airfield (or on its carrier's deck) for REARM seconds and goes out again (dry).
 // The gun skiff went twice as fast from that day on (his choice: with 20 s of fuel it got nowhere near the middle).
-const FUEL = [0, 0, 20, 30, 40, 50];
+// That evening he had every time doubled ("double everything").
+const FUEL = [0, 0, 40, 60, 80, 100];
 for (const u of new Set(Object.values(UNITS))) if (u.fly && u.patrol) u.fuel = FUEL[u.age];
 // Helicopters and gunships too (GEP the same day: "the same rule as fighters, at age 5 they return after 60 seconds",
 // then "Double their fuel": at 40 and 60 s the slow Age 4 ones spent most of it on the way to the front).
-const HELI_FUEL = [0, 0, 40, 60, 80, 120];
-for (const u of new Set(Object.values(UNITS))) if (u.fly && u.look === 'heli') u.fuel = HELI_FUEL[u.age];
+const HELI_FUEL = [0, 0, 80, 120, 160, 240];
+// ... and "increase the heli flying speed by 20%" (the same evening).
+const HELI_PACE_K = 1.2;
+for (const u of new Set(Object.values(UNITS))) if (u.fly && u.look === 'heli') { u.fuel = HELI_FUEL[u.age]; u.speed *= HELI_PACE_K; }
 // The six sea lines (see NAVAL_UNITS): each stands on the shore, and an Age-up refits it to the next one like any
 // building. Shared by every race. fishing: a Material building, the equal of the land one of its Age (GEP 2026-12-25: "Make sure
 // the sea material gathering building is equal that of the land"): price, draw and income are copied from it below, so the two
@@ -1729,7 +1732,7 @@ function UnitRecord() {
   this.xt = U; this.xe = U; this.goal = U; this.wM = U; this.acc = U; this.fishX = U; this.fishY = U; this.fleeT = U; this.friedT = U; this.k = U;
   this.revived = U; this.rootT = U; this.sh = U; this.shMax = U; this.shT = U; this.stunImm = U; this.stunT = U; this.sub = U; this.det = U;
   this.dome = U; this.domeT = U; this.gone = U; this.noShot = U; this.patK = U; this.pinned = U; this.repT = U; this.screenT = U; this.staked = U;
-  this.stock = U; this.fuel = U; this.undying = U; this.waitT = U; this.wardCd = U; this.wA = U; this.wing = U; this.risen = U; this.sabK = U; this.sabT = U;
+  this.stock = U; this.fuel = U; this.yard = U; this.undying = U; this.waitT = U; this.wardCd = U; this.wA = U; this.wing = U; this.risen = U; this.sabK = U; this.sabT = U;
   this.warHitT = U;
   this.detour = U; this.lookT = U; this.heldT = U; this.turnK = U; this.standT = U; this.aside = U; this.gapT = U; this.hurry = U; // (terrain.js: its way round the others)
   this.carrier = U; this.cx = U; this.cy = U; this.wingK = U; this.readyT = U; this.launchT = U; this.retire = U; this.undone = U;
@@ -3181,12 +3184,28 @@ function homeXOf(u) { return u.homeX != null ? u.homeX : (u.side === 0 ? BASE_W 
 function homeYOf(s, u) { return u.homeY != null ? u.homeY : homeMid(s, u); } // the island map: its own base's middle line, not the map's
 // Back in the fight from the airfield: a full load of bombs, and a strategic bomber flies its wing's order again.
 function rearmed(s, u) {
+  if (renewPlane(s, u)) return;
   u.rearmAt = null; u.recall = false; u.run = u.runAt = null; u.runI = 0;
   if (u.ws[0]) u.ws[0].cd = Math.min(u.ws[0].cd, 0);
   const full = u.def.sortie || u.def.ammo;
   if (full) u.ammo = full;
   if (u.def.fuel) u.fuel = u.def.fuel;
   if (u.def.raid) { const b = s.buildings.find(o => o.alive && o.id === u.wing); if (b) armBomber(s, u, b); }
+}
+// GEP 2026-12-28: "when a fighter, bomber or heli returns to their base, it upgrades to the current level if it's from a previous age".
+// Its building (u.yard) has been refitted to a newer Age since it took off: the aircraft that building sends out now takes its place,
+// with the same share of its health, free of charge, in the building's loadout if it had one itself. A carrier's aircraft are their
+// carrier's, which keeps its Age.
+function renewPlane(s, u) {
+  if (u.yard == null || u.carrier != null) return false;
+  const b = s.buildings.find(o => o.alive && o.id === u.yard), U = b && UNITS[b.def.unit];
+  if (!U || !U.fly || !(U.age > u.age)) return false;
+  const n = spawnUnit(s, u.pl, b.def.unit, u.x, u.y, b.level, u.def.kit ? b.kit || 0 : 0);
+  n.hp = n.maxHp * u.hp / u.maxHp;
+  for (const k of ['yard', 'k', 'homeX', 'homeY', 'goal', 'head', 'alt', 'hx', 'hy', 'face']) if (u[k] !== undefined) n[k] = u[k];
+  u.alive = false; u.gone = true;
+  ev(s, { k: 'renew', id: u.id, nid: n.id, x: u.x, y: u.y });
+  return true;
 }
 // A helicopter (or gunship) sent home by an EMP flies straight back to its pad, hovers there while it rearms, then goes out again.
 // It drops when the pulse hits and climbs back to its height on the way. So does an airship that has dropped its bombs (GEP
@@ -6153,7 +6172,7 @@ function step(s, dt) {
           b.prog -= 1; b.extra += d.cat === 'intel' ? d.count || 1 : squadOf(b);
           const n = Math.floor(b.extra + 1e-9); b.extra -= n;
           if (d.sea) { launchShips(s, b, n, by); if (living) living[si] += n; continue; } // ships put out from the quay
-          for (let k = 0; k < n; k++) { const u = spawnUnit(s, b.pl, d.unit, b.x + (b.side ? -18 : 18) + (k >> 1) * (b.side ? -12 : 12), b.y + ((k % 3) - 1) * 14 + (s.rand() * 10 - 5), b.level, kitFor(s, b)); if (by) u.k = by; if (d.cat === 'strike') armBomber(s, u, b); if (d.special) { u.from = b.id; u.blv = b.level; } }
+          for (let k = 0; k < n; k++) { const u = spawnUnit(s, b.pl, d.unit, b.x + (b.side ? -18 : 18) + (k >> 1) * (b.side ? -12 : 12), b.y + ((k % 3) - 1) * 14 + (s.rand() * 10 - 5), b.level, kitFor(s, b)); if (by) u.k = by; if (d.cat === 'strike') armBomber(s, u, b); else if (U.fly) u.yard = b.id; if (d.special) { u.from = b.id; u.blv = b.level; } }
           if (living) living[si] += n;
           if (d.cat === 'strike') alert(s, b.side, 'Bomber raid launched', 'Enemy bombers inbound', b.pl, 'Your ally\'s bombers are on their way');
         }

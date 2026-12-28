@@ -2489,7 +2489,7 @@ function weaponTable(ws) {
 }
 function unitSec(d, U) {
   const n = d.count || 1, out = U.cost * n * 60 / U.cycle, abil = S.specLines && (U.support || U.abil || U.weapons.some(w => w.spell)) ? S.specLines(U, 1) : [];
-  const notes = [U.fly && (U.patrol ? `patrols the sky ${U.hover ? 'over its own half of the map' : 'over the lane, short of the enemy base'}; fuel for ${U.fuel}s, then flies home to refuel` : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm${S.HAS_SEA ? '; goes for enemy ships too' : ''}` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : U.fuel ? `flies; fuel for ${U.fuel}s, then flies home to refuel` : 'flies'),
+  const notes = [U.fly && (U.patrol ? `patrols the sky over the lane, short of the enemy base; fuel for ${U.fuel}s, then flies home to refuel` : U.sortie ? `drops its ${U.sortie} bombs in line as it passes over, then flies home to rearm${S.HAS_SEA ? '; goes for enemy ships too' : ''}` : U.raid ? `flies straight for its target, drops its ${U.ammo} bombs in line as it passes over and flies home` : U.fuel ? `flies; fuel for ${U.fuel}s, then flies home to refuel` : 'flies'),
     U.brawl && 'shoots while it walks in, claws whatever reaches it', U.scout && 'unarmed: it scouts'].filter(Boolean);
   return sec(d.fishing ? `One boat, replaced in ${U.cycle}s when sunk` : n > 1 ? `Sends ${n} every ${U.cycle}s` : d.special ? `Sends one every ${U.cycle}s${d.keep ? `, at most ${d.keep} alive` : ''}` : `Trains one every ${U.cycle}s`,
     `<div class="tt-unit"><div><b>${esc(U.name)}</b><small>${S.CLS[U.cls]}${U.fly ? ', aircraft' : ''} · worth ${U.cost}${notes.length ? ' · ' + esc(notes.join('; ')) : ''}</small>` +
@@ -4747,6 +4747,7 @@ function simFrame(dt, raw) { // -> seconds of battle played
 }
 function eventFrame(simDt) {
   const E = g.events.slice(); g.events.length = 0; // (emptied first: one that throws is not met again)
+  for (const e of E) if (e.k === 'renew' && sel && sel.kind !== 'building' && sel.id === e.id) sel = g.units.find(u => u.id === e.nid) || null; // (an aircraft that went out again as a newer one stays selected)
   for (const e of E) { if (e.k === 'alert') showAlert(e); else if (e.k === 'pause') pauseNews(e); else V3 ? View3D.onEvent(e, evSeen) : FX.onEvent(e, evSeen); }
   if (!V3) FX.update(simDt);
 }
