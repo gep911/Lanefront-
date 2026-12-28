@@ -378,7 +378,8 @@ export async function createView(host, overlay, S, opt = {}) {
   const _p = new THREE.Vector3();
   const projY = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 - _p.y) / 2; };
   const projX = (x, y) => { _p.set(X(x), 0, Z(y)).project(camera); return (1 + _p.x) / 2; };
-  // the panels over the right of the view (timers and enemy army at the top; the minimap is no taller than the build bar), as
+  // the panels over the right of the view (timers and enemy army at the top; the minimap at the foot is no taller than the build
+  // bar, and the island's, which is, hides no more than a corner of the wall ground: under 1% of the base in a small window), as
   // shares of the view: [{ l: left edge, t: top, b: bottom }]
   function panelsR(ids = ['timers', 'foes']) {
     const out = [];

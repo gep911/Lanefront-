@@ -1049,6 +1049,7 @@ function hudSide(side, enemy) {
     : `<span class="agechip"><span class="ag"><b>Sandbox</b></span></span><div class="stat army"><i class="ic ic-army"></i><span class="k">Blue</span><b>${g.units.filter(u => u.alive && u.side === 0).length} <small>units</small></b></div>${scenario ? `<div class="stat"><i class="ic ic-kills"></i><span class="k">Scenario</span><b>${esc(scenario.n)}</b></div>` : ''}`;
   if (enemy) { // one entry per enemy base (two on the island map)
     const hqs = g.players.length > 2 ? S.teamOf(g, side).map(Q => g.buildings.find(b => b.hq && b.pl === Q.id)) : [hq], two = hqs.length > 1;
+    if (ME) hqs.reverse(); // (north is up on the player's own screen and minimap: the red side sees the map turned round)
     return hqs.map((hq, i) => {
       const name = `<i class="ic ic-foe"></i><span class="k">${two ? 'Enemy ' + (i ? 'south' : 'north') : 'Enemy'}</span>`;
       if (two && (!hq || !hq.alive)) return name + '<span class="q">base fallen</span>';
@@ -3837,12 +3838,13 @@ setInterval(strikeWatch, 250); // its own timer, not a line in frame(): every op
 // units and buildings show while my side sees them (S.visible, the same test the 3D view draws by); an enemy building seen
 // before stays as the faint ghost my side remembers (g.seen); ground out of sight right now is shaded. It is turned like the
 // 3D view (my base on the left), outlines the patch of ground the camera shows, and a click or drag on it moves the camera
-// there. N hides it and brings it back (remembered on this device; M is the sound's mute key).
+// there. N hides it and brings it back (remembered on this device; M is the sound's mute key); hidden, a small button stays.
 // GEP 2026-12-23: "the minimap is larger, is on the right side, the guide is on the left, the minimap extends from the building
 // interface to the end of the screen on the right, and is not higher than the building interface bar". So its frame runs from
 // the build bar to the right-hand margin, level with the bar's foot and never taller than the bar. The map fills the frame: it
 // may be drawn up to MM_FIT wider or taller than its true shape, and in a wider frame still, the sea at its two ends runs on.
 // When the bar in the middle of the window leaves less than the map needs at full height, the bar moves left (barFit).
+// (That is the lane and the coast. The island of 2v2 has a taller one: MM_ISLE.)
 // Pings: mmPing({ x, y, kind, text }) rings a spot on the minimap and shows a one-line caption on it (a click on the caption
 // looks there). Two news so far: an enemy strike building scouted (strikeWatch above calls mmPing) and an enemy commander
 // from the HQ sighted (champion or warlord; MM_RULES). To ping something new, add a rule to MM_RULES: it is checked four
@@ -3867,29 +3869,39 @@ document.body.appendChild(mmBox);
 const mmCv = mmBox.querySelector('canvas'), mmCtx = mmCv.getContext('2d'), mmCap = mmBox.querySelector('.mm-cap');
 mmCv.title = 'Minimap: click or drag to look there · N hides it';
 const MM = { w: 0, h: 0, mx: 0, mw: 0, z: 1, dpr: 1, // w, h: the picture; mx, mw: where the map starts in it and how wide it is; z: how big its marks are
-  mass: [null, null], massG: null, edge: null, g: null, ver: -1, land: null, ground: null, pic: null, sheet: null, road: null, cell: null, front: null, frontAt: 0, f: null, paintAt: 0, rim: null, mist: null, sheets: '', yards: [], fog: null, holes: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
+  mass: [null, null], massG: null, edge: null, army: [null, null], turn: 0, hatch: [null, null], loops: null, g: null, ver: -1, land: null, ground: null, pic: null, sheet: null, road: null, cell: null, front: null, frontAt: 0, f: null, paintAt: 0, rim: null, mist: null, sheets: '', yards: [], fog: null, holes: null, fogAt: 0, pings: [], told: new Set(), toldG: null, cap: null, capT: 0, drawAt: 0, drag: false };
 // map spot <-> minimap pixel (in canvas pixels). Turned like the 3D view: on the right-hand side (ME 1) the map is upside down.
 const mmX = x => (MM.mx + (ME ? S.W - x : x) * MM.mw / S.W) * MM.dpr, mmY = y => (ME ? S.H - y : y) * MM.h * MM.dpr / S.H;
-const mmShown = () => !!(mmOn && g && g.mode === 'match' && started && !$('topbar').hidden && $('screen').hidden && !$('buildbar').hidden);
+const mmPlays = () => !!(g && g.mode === 'match' && started && !$('topbar').hidden && $('screen').hidden && !$('buildbar').hidden), mmShown = () => mmOn && mmPlays();
+
+// Two bases a side (GEP 2026-12-28: "Add a mini map on the 2v2 map"). The island is more than twice as deep as the lane: no taller than the bar,
+// its four bases were a band a hundred pixels high, a third of a strip that was filled up with mirrored land. So there the map alone is the
+// picture, at its true shape, and it stands up out of the bar's row: MM_ISLE of the window's height, less where the room beside the bar is less.
+const MM_ISLE = 0.22, mmIsle = () => !!g && g.players.length > 2;
+const mmIsleW = () => Math.max(150, Math.min(360, innerHeight * MM_ISLE)) * S.W / S.H + MM_EDGE; // the frame's width at that height
 
 // The room the build bar leaves at its right for the minimap, gap included (barFit asks): the map's true shape at the bar's full
 // height. A narrow window: what the bar's own width leaves, down to a least size; past that the bar gives way. 0 with no minimap.
 function mmRoom(vw, tall) { // tall: the bar's height
   if (!mmShown() || vw < 640) return 0;
-  const full = (Math.max(60, tall) - MM_EDGE) * S.W / S.H + MM_EDGE, least = Math.max(150, Math.min(220, vw * 0.18));
+  const full = mmIsle() ? Math.min(mmIsleW(), vw * 0.25) : (Math.max(60, tall) - MM_EDGE) * S.W / S.H + MM_EDGE, least = Math.max(150, Math.min(220, vw * 0.18));
   return Math.round(Math.max(least, Math.min(full, vw - 24 - MM_GAP - BAR.want))) + MM_GAP;
 }
 // Size and place it: from the build bar to the right-hand margin. Runs 4x a second. The bar comes first (barFit keeps it one
 // size all match and leaves mmRoom), so it is told when the minimap comes or goes, or when it needs other room (a new map).
 function mmLayout() {
-  const bb = $('buildbar'), vw = document.documentElement.clientWidth, need = mmRoom(vw, bb.offsetHeight);
-  if (need !== BAR.mm || mmBox.hidden === !!need) { mmBox.hidden = !need; barFit(); }
+  const bb = $('buildbar'), vw = document.documentElement.clientWidth, need = mmRoom(vw, bb.offsetHeight), off = !mmOn && vw >= 640 && mmPlays(); // off: hidden with N, which outlasts the match: a small button in its place brings it back
+  if (need !== BAR.mm || mmBox.hidden === !!(need || off) || mmBox.classList.contains('off') !== off) {
+    mmBox.hidden = !(need || off); mmBox.classList.toggle('off', off); barFit(); if (!mvPlace('minimap')) mmBox.style.bottom = '';
+  }
+  if (off && !mvOut('minimap')) { const r = bb.getBoundingClientRect(); mmBox.style.bottom = vw - 12 - MM_GAP - mmBox.offsetWidth < r.right ? Math.round(innerHeight - r.top) + MM_GAP + 'px' : ''; } // (above the bar where the bar takes the whole width)
   if (!need) return false;
-  const box = Math.floor(vw - 12 - MM_GAP - bb.getBoundingClientRect().right), w = Math.max(60, box - MM_EDGE), tall = Math.max(40, bb.offsetHeight - MM_EDGE);
-  const h = Math.round(Math.min(tall, w * S.H / S.W * MM_FIT)), mw = Math.round(Math.min(w, h * S.W / S.H * MM_FIT)), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const isle = mmIsle(), box = Math.floor(vw - 12 - MM_GAP - bb.getBoundingClientRect().right), w = Math.max(60, Math.round(isle ? Math.min(box, mmIsleW()) : box) - MM_EDGE), tall = Math.max(40, bb.offsetHeight - MM_EDGE);
+  const h = Math.round(isle ? w * S.H / S.W : Math.min(tall, w * S.H / S.W * MM_FIT)), mw = isle ? w : Math.round(Math.min(w, h * S.W / S.H * MM_FIT)), dpr = Math.min(2, window.devicePixelRatio || 1);
   if (w !== MM.w || h !== MM.h || mw !== MM.mw || dpr !== MM.dpr) {
     MM.w = w; MM.h = h; MM.mw = mw; MM.mx = (w - mw) / 2; MM.z = Math.max(1, Math.min(1.4, mw / 300)); MM.dpr = dpr; MM.fogAt = MM.drawAt = 0;
     mmCv.style.width = w + 'px'; mmCv.style.height = h + 'px'; mmCv.width = Math.round(w * dpr); mmCv.height = Math.round(h * dpr);
+    mvPlace('minimap'); // (where the player put it, held inside the window at its new size)
   }
   return true;
 }
@@ -3912,6 +3924,22 @@ function mmArea(f, nx, ny, t, sx, sy, ox = 0, oy = 0) {
     area.closePath(); const q = m === 10 ? 1 : 0; for (let k = 0; k < n; k += 2) { const u = (k + q) % n, v = (k + q + 1) % n; edge.moveTo(px[u], py[u]); edge.lineTo(px[v], py[v]); }
   }
   return { area, edge };
+}
+// The outline of a body of men, the same line in closed loops: a few hundred points instead of thousands of cells, for it is drawn all match long.
+// (No man may stand on the outermost points of the field.) MM_WAY: from which side of a cell to which the line runs, the men at its right hand
+// (0 top, 1 right, 2 bottom, 3 left), by which of its corners lie in the crowd.
+const MM_WAY = [[], [0, 3], [1, 0], [1, 3], [2, 1], [0, 1, 2, 3], [2, 0], [2, 3], [3, 2], [0, 2], [1, 2, 3, 0], [1, 2], [3, 1], [0, 1], [3, 0], []];
+function mmLoops(f, nx, ny, t, q, ox, oy) {
+  const n = nx * ny, L = MM.loops && MM.loops.n === n ? MM.loops : (MM.loops = { n, to: new Int32Array(2 * n).fill(-1), at: new Float32Array(2 * n) }), { to, at } = L, from = [], path = new Path2D(); // a point lies on a grid line: 2 i + 0 right of point i, 2 i + 1 under it; at: how far along
+  for (let y = 0; y < ny - 1; y++) for (let i = y * nx, e = i + nx - 1; i < e; i++) {
+    const a = f[i], b = f[i + 1], c = f[i + nx + 1], d = f[i + nx], m = (a > t ? 1 : 0) | (b > t ? 2 : 0) | (c > t ? 4 : 0) | (d > t ? 8 : 0); if (!m || m === 15) continue;
+    const w = MM_WAY[m], id = s => s === 0 ? 2 * i : s === 1 ? 2 * i + 3 : s === 2 ? 2 * (i + nx) : 2 * i + 1;
+    if (a > t !== b > t) at[2 * i] = (a - t) / (a - b); if (a > t !== d > t) at[2 * i + 1] = (a - t) / (a - d);
+    for (let k = 0; k < w.length; k += 2) { const s = id(w[k]); to[s] = id(w[k + 1]); from.push(s); }
+  }
+  const X = o => ox + ((o >> 1) % nx + (o & 1 ? 0 : at[o])) * q, Y = o => oy + (((o >> 1) / nx | 0) + (o & 1 ? at[o] : 0)) * q;
+  for (const s of from) { if (to[s] < 0) continue; path.moveTo(X(s), Y(s)); for (let o = s; ;) { const k = to[o]; to[o] = -1; if (k < 0 || k === s) break; path.lineTo(X(k), Y(k)); o = k; } path.closePath(); }
+  return path;
 }
 // a yes or no for every cell, softened over its neighbours: what mmArea draws a round outline from
 function mmSoft(T, nx, ny, is, n = 1) {
@@ -3958,8 +3986,14 @@ function mmLand(W, H) {
   const road = MM.road = mmRoad(T, nx, ny);
   if (road) { const way = () => { c.beginPath(); road.forEach((p, i) => i ? c.lineTo(p[0] * k, p[1] * ky) : c.moveTo(p[0] * k, p[1] * ky)); }; way(); c.strokeStyle = 'rgba(66,44,22,.42)'; c.lineWidth = 3.4 * u; c.stroke(); c.strokeStyle = 'rgba(214,190,140,.92)'; c.lineWidth = 1.8 * u; c.stroke(); }
   // water: sand round it, the wash, deep water darker, a pale line along the inked shore
-  const wet = mmSoft(T, nx, ny, mmWet), sea = at(wet, 0.5), deep = at(mmSoft(T, nx, ny, mmWet, 5), 0.86);
-  ink(sea.edge, 'rgba(222,200,150,.75)', 4.4); c.fillStyle = '#46707c'; c.fill(sea.area); c.fillStyle = 'rgba(28,62,82,.62)'; c.fill(deep.area); ink(deep.edge, 'rgba(176,208,206,.34)', 0.8); ink(sea.edge, 'rgba(30,24,16,.86)', 1);
+  const wet = mmSoft(T, nx, ny, mmWet), sea = at(wet, 0.5), deep = at(mmSoft(T, nx, ny, t => mmWet(t) && t !== 10, 5), 0.86);
+  ink(sea.edge, 'rgba(222,200,150,.75)', 4.4); c.fillStyle = '#46707c'; c.fill(sea.area); c.fillStyle = 'rgba(28,62,82,.62)'; c.fill(deep.area); ink(deep.edge, 'rgba(176,208,206,.34)', 0.8);
+  if (map.sea && map.sea.ford) { // the shallows round the island in the middle, the one way across on foot: pale, the sand showing through, with the ripples of a map's ford
+    const ford = at(mmSoft(T, nx, ny, t => t === 10), 0.5), p = new Path2D(); c.fillStyle = 'rgba(196,204,158,.50)'; c.fill(ford.area);
+    for (let y = 2.4 * u, i = 0; y < H; y += 3.6 * u, i++) for (let x = (i % 2 ? 0 : 4.6) * u; x < W; x += 9.2 * u) { p.moveTo(x, y); p.quadraticCurveTo(x + 1.5 * u, y - 1.5 * u, x + 3 * u, y); p.quadraticCurveTo(x + 4.5 * u, y + 1.5 * u, x + 6 * u, y); }
+    c.save(); c.clip(ford.area); c.strokeStyle = 'rgba(40,74,84,.55)'; c.lineWidth = 0.8 * u; c.stroke(p); c.restore();
+  }
+  ink(sea.edge, 'rgba(30,24,16,.86)', 1);
   // the rock stacks: their outline drawn upwards step by step is the cliff, fluted, and on it lies the flat green top
   const rock = at(mmSoft(T, nx, ny, t => t === 8), 0.5), tall = Math.round(6.5 * u), rc = mmCanvas(W, H), r = rc.getContext('2d');
   r.fillStyle = '#80694c'; for (let i = 0; i <= tall; i++) { r.save(); r.translate(0, -i); r.fill(rock.area); r.restore(); }
@@ -4036,8 +4070,8 @@ function mmFog() {
   if (!g.fog || (g.reveal && g.reveal[ME] && g.reveal[ME].all > 0)) return;
   q.setTransform(Q, 0, 0, Q, 0, 0); q.fillStyle = '#000';
   const wx = S.watchOf(g, ME), eyes = []; for (const list of [g.units, g.buildings]) for (const u of list) { if (!u.alive || u.side !== ME) continue; const r = S.sightOf(u), x = mmX(u.x), y = mmY(u.y); if (r > 0 && x === x) eyes.push(x, y, r); }
-  for (const [al, m] of [[0.5, 1.04], [1, 0.94]]) { q.globalAlpha = al; q.beginPath(); if (wx > 0) q.rect(-9, -9, mmX(ME ? S.W - wx : wx) + 9 + (m > 1 ? 3 * MM.dpr : 0), H + 18); // (from my end of the picture)
-    for (let i = 0; i < eyes.length; i += 3) { const x = eyes[i], y = eyes[i + 1], r = eyes[i + 2] * m; q.moveTo(x + r * kx, y); q.ellipse(x, y, r * kx, r * ky, 0, 0, Math.PI * 2); } q.fill(); }
+  for (const [al, m] of [[0.5, 1.04], [1, 0.94]]) { const strip = wx > 0 ? mmX(ME ? S.W - wx : wx) + (m > 1 ? 3 * MM.dpr : 0) : -9; q.globalAlpha = al; q.beginPath(); if (wx > 0) q.rect(-9, -9, strip + 9, H + 18); // (from my end of the picture; who sees nothing beyond it needs no hole of his own)
+    for (let i = 0; i < eyes.length; i += 3) { const x = eyes[i], y = eyes[i + 1], r = eyes[i + 2] * m; if (x + r * kx <= strip) continue; q.moveTo(x + r * kx, y); q.ellipse(x, y, r * kx, r * ky, 0, 0, Math.PI * 2); } q.fill(); }
   q.globalAlpha = 1; c.drawImage(MM.mist, 0, 0); c.globalCompositeOperation = 'destination-out'; c.imageSmoothingEnabled = true; c.drawImage(o, 0, 0, w / Q, h / Q);
 }
 // a base's castle: a keep between two towers, their pointed roofs and the flag in its side's colour (q: whose place is not known: dim, with a question mark)
@@ -4051,6 +4085,15 @@ function mmCastle(c, x, y, s, col, q, dir = 1) {
   c.fillStyle = MM_INK; c.beginPath(); c.moveTo(x - 1.15 * u, y + 5.2 * u); c.lineTo(x - 1.15 * u, y + 2.6 * u); c.arc(x, y + 2.6 * u, 1.15 * u, Math.PI, 0); c.lineTo(x + 1.15 * u, y + 5.2 * u); c.closePath(); c.fill(); c.fillRect(x - 0.5 * u, y - 2.6 * u, u, 1.9 * u);
   if (q) { c.font = `700 ${11 * u}px "Barlow Condensed",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 * u; c.strokeStyle = 'rgba(20,12,6,.9)'; c.strokeText('?', x, y); c.fillStyle = '#ffe9bc'; c.fillText('?', x, y); return; }
   mmFlag(c, x, y - 9.6 * u, 0.62 * u, col, dir, 5);
+}
+// Two bases a side: whose is whose, written under the castle. "You", an ally or an enemy by name if a person plays there, an AI ally as "Ally".
+function mmName(c, P, m) {
+  const who = g.cmdrs && g.cmdrs.find(o => o.pl === P.id && o.k === 0), name = P.id === MEP ? 'You' : who && !who.ai ? who.name : P.side === ME ? 'Ally' : ''; if (!name) return;
+  const b = g.buildings.find(o => o.hq && o.pl === P.id), y = b && b.alive && MM.yards.find(q => q.pl === P.id); if (!b || !b.alive) return;
+  const known = P.side === ME || S.visible(g, ME, b) || g.seen[ME].has(b.id), X = known || !y ? mmX(b.x) : (MM.mx + y.x * MM.mw) * MM.dpr, Y = known || !y ? mmY(b.y) : y.y * mmCv.height; // (an enemy's HQ my side has not found: under the castle with the question mark)
+  c.font = `700 ${9.6 * m}px "Barlow Condensed",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'top'; c.lineJoin = 'round'; c.lineWidth = 3 * m; c.strokeStyle = 'rgba(16,10,5,.92)';
+  const r = c.measureText(name).width / 2 + 3 * m, x = Math.max(r, Math.min(mmCv.width - r, X)); // (a long name stays inside the picture)
+  c.strokeText(name, x, Y + 8.2 * m); c.fillStyle = P.id === MEP ? '#ffdf98' : P.side === ME ? '#f6f0e2' : MM_LITE[P.side]; c.fillText(name, x, Y + 8.2 * m); MM.drawn.names.push({ pl: P.id, name, x: X / MM.dpr, y: Y / MM.dpr });
 }
 // a pennant on its pole, foot at x, y; k: canvas pixels to its unit, up: the pole's length under the cloth
 function mmFlag(c, x, y, k, col, dir, up = 6) {
@@ -4103,9 +4146,15 @@ function mmFront(now, men) {
   const hot = []; for (const o of cell[0].values()) { let n = 0, f = 0, x = 0, y = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = (o.i + i) * 1000 + o.j + j, a = cell[0].get(k), b = cell[1].get(k); if (a) { n += a.n; x += a.x; y += a.y; } if (b) { f += b.n; x += b.x; y += b.y; } } if (n > 1 && f > 1) hot.push({ v: Math.min(n, f), x: x / (n + f), y: y / (n + f) }); }
   F.fights = []; for (const h of hot.sort((a, b) => b.v - a.v)) if (F.fights.length < 4 && !F.fights.some(o => Math.hypot(o.x - h.x, o.y - h.y) < 30 * m)) F.fights.push(h);
 }
+// the hatching of one side's crowds, over the whole picture: made once a size
+function mmHatch(side, W, H, m) {
+  const o = MM.hatch[side], key = m + '|' + W + '|' + H; if (o && o.key === key) return o.cv;
+  const cv = mmCanvas(W, H, o && o.cv), s = cv.getContext('2d'); s.clearRect(0, 0, W, H); s.beginPath(); for (let x = -H, w = 3.4 * m; x < W; x += w) { s.moveTo(x, side ? 0 : H); s.lineTo(x + H, side ? H : 0); }
+  s.strokeStyle = MM_DARK[side]; s.lineWidth = 0.9 * m; s.stroke(); MM.hatch[side] = { key, cv }; return cv;
+}
 // One side's troops. Five and more who stand near each other are a crowd: one calm shape without a man to be seen in it, one dark rim round it, lit
 // along its upper edge; it takes a moment to swell, part or melt away (F: how thick it stands at each point, kept from picture to picture), so
-// nothing flickers. Whoever stands alone is a bead, smaller the more of them there are.
+// nothing flickers. Whoever stands alone is a bead, smaller the more of them there are. Drawn on a sheet of the side's own (mmDraw: one side a picture).
 function mmTroops(c, l, side, m, sheet) {
   const W = mmCv.width, H = mmCv.height, q = 2.4 * m, R = 8.6 * m, e = R / q, nx = Math.ceil(W / q) + 5, ny = Math.ceil(H / q) + 5, n = nx * ny, f = MM.f && MM.f.length === n ? MM.f.fill(0) : (MM.f = new Float32Array(n)), G = 6.5 * m, gx = Math.ceil(W / G) + 2, gy = Math.ceil(H / G) + 2;
   const men = new Uint16Array(gx * gy), crowd = new Uint16Array(gx * gy), at = i => Math.max(0, Math.min(gy - 1, l[i + 1] / G + 1 | 0)) * gx + Math.max(0, Math.min(gx - 1, l[i] / G + 1 | 0)), todo = [], seen = [];
@@ -4118,13 +4167,14 @@ function mmTroops(c, l, side, m, sheet) {
   for (let i = 0; i < l.length; i += 2) {
     if (crowd[at(i)] < 5) continue; const u = l[i] / q + 2, v = l[i + 1] / q + 2; for (let j = Math.max(0, Math.ceil(v - e)); j <= Math.min(ny - 1, v + e); j++) for (let k = Math.max(0, Math.ceil(u - e)); k <= Math.min(nx - 1, u + e); k++) { const z = 1 - ((k - u) * (k - u) + (j - v) * (j - v)) / (e * e); if (z > 0) f[j * nx + k] += z * z; }
   }
-  const old = MM.mass[side], F = old && old.length === n && MM.massG === g ? old : (MM.mass[side] = f.slice()); for (let i = 0; i < n; i++) F[i] += (Math.min(2.6, f[i]) - F[i]) * 0.24;
+  const old = MM.mass[side], F = old && old.length === n && MM.massG === g ? old : (MM.mass[side] = f.slice()); for (let i = 0; i < n; i++) F[i] += (Math.min(2.6, f[i]) - F[i]) * 0.42;
+  for (let x = 0; x < nx; x++) F[x] = F[n - 1 - x] = 0; for (let y = 0; y < n; y += nx) F[y] = F[y + nx - 1] = 0; // (the rim of the field lies outside the picture)
   for (let i = 0; i < l.length; i += 2) { const x = l[i], y = l[i + 1], k = Math.max(0, Math.min(ny - 1, Math.round(y / q + 2))) * nx + Math.max(0, Math.min(nx - 1, Math.round(x / q + 2))); if (F[k] > thick * 0.94) continue; any = true; beads.moveTo(x + r, y); beads.arc(x, y, r, 0, Math.PI * 2); rim.moveTo(x + r + 0.9 * m, y); rim.arc(x, y, r + 0.9 * m, 0, Math.PI * 2); } // (who stands in no crowd)
-  const body = mmArea(F, nx, ny, thick, q, q, -2 * q, -2 * q); c.lineJoin = c.lineCap = 'round';
-  c.save(); c.translate(1.1 * m, 1.8 * m); c.fillStyle = 'rgba(20,12,5,.40)'; c.fill(body.area); if (any) c.fill(rim); c.restore();
-  c.strokeStyle = c.fillStyle = MM_DARK[side]; c.lineWidth = 2.6 * m; c.stroke(body.edge); c.fillStyle = MM_BODY[side]; c.fill(body.area);
-  const s = sheet.getContext('2d'); s.globalCompositeOperation = 'source-over'; s.clearRect(0, 0, W, H); s.lineWidth = 1.7 * m; s.lineJoin = 'round'; s.save(); s.translate(0.5 * m, 1.1 * m); s.strokeStyle = MM_LITE[side]; s.stroke(body.edge); s.restore(); s.save(); s.translate(-0.5 * m, -1.1 * m); s.strokeStyle = MM_DARK[side]; s.globalAlpha = 0.5; s.stroke(body.edge); s.restore();
-  s.beginPath(); for (let x = -H, w = 3.4 * m; x < W; x += w) { s.moveTo(x, side ? 0 : H); s.lineTo(x + H, side ? H : 0); } s.save(); s.globalAlpha = 0.34; s.strokeStyle = MM_DARK[side]; s.lineWidth = 0.9 * m; s.stroke(); s.restore(); s.globalCompositeOperation = 'destination-in'; s.fill(body.area); // (light and shade along its inner edge, and the fine hatching of an engraved map: mine leans one way, his the other)
+  const body = mmLoops(F, nx, ny, thick, q, -2 * q, -2 * q); c.lineJoin = c.lineCap = 'round';
+  c.save(); c.translate(1.1 * m, 1.8 * m); c.fillStyle = 'rgba(20,12,5,.40)'; c.fill(body); if (any) c.fill(rim); c.restore();
+  c.strokeStyle = c.fillStyle = MM_DARK[side]; c.lineWidth = 2.6 * m; c.stroke(body); c.fillStyle = MM_BODY[side]; c.fill(body);
+  const s = sheet.getContext('2d'); s.globalCompositeOperation = 'source-over'; s.clearRect(0, 0, W, H); s.lineWidth = 1.7 * m; s.lineJoin = 'round'; s.save(); s.translate(0.5 * m, 1.1 * m); s.strokeStyle = MM_LITE[side]; s.stroke(body); s.restore(); s.save(); s.translate(-0.5 * m, -1.1 * m); s.strokeStyle = MM_DARK[side]; s.globalAlpha = 0.5; s.stroke(body); s.restore();
+  s.globalAlpha = 0.34; s.drawImage(mmHatch(side, W, H, m), 0, 0); s.globalAlpha = 1; s.globalCompositeOperation = 'destination-in'; s.fill(body); // (light and shade along its inner edge, and the fine hatching of an engraved map: mine leans one way, his the other)
   c.globalAlpha = 0.62; c.drawImage(sheet, 0, 0); c.globalAlpha = 1;
   if (any) { c.fillStyle = MM_DARK[side]; c.fill(rim); c.fillStyle = `rgb(${MM_SIDE[side]})`; c.fill(beads); }
 }
@@ -4150,7 +4200,7 @@ function mmDraw(now) {
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.clearRect(0, 0, W, H);
   if (!MM.pic || MM.pic.width !== W || MM.pic.height !== H) mmPic();
   // who is to be seen: men on the ground, aircraft and commanders, each at his place on the map
-  const drawn = MM.drawn = { units: [], blds: [], ghosts: [] }, men = [[], []], air = [[], []], big = [];
+  const drawn = MM.drawn = { units: [], blds: [], ghosts: [], names: [] }, men = [[], []], air = [[], []], big = [];
   for (const u of g.units) { if (!u.alive || !seeable(u)) continue; drawn.units.push(u.id); const s = u.side ? 1 : 0; if (u.def.commander) big.push(u); else (u.def.fly ? air : men)[s].push(mmX(u.x), mmY(u.y)); }
   if (!MM.front || MM.front.g !== g || MM.front.W !== W || now - MM.frontAt > 330 || now < MM.frontAt) { MM.frontAt = now; mmFront(now, men.map((l, s) => l.concat(air[s]))); }
   c.drawImage(MM.pic, 0, 0); c.drawImage(MM.front.cv, 0, 0); c.drawImage(MM.fog, 0, 0); c.drawImage(MM.rim, 0, 0);
@@ -4173,7 +4223,9 @@ function mmDraw(now) {
   c.fillStyle = MM_EAVES; c.fill(eaves); for (const o of town) tiles(o);
   // the fights glow under the men
   const beat = CALM ? 0.5 : 0.5 + 0.5 * Math.sin(now / 210); for (const [i, f] of MM.front.fights.entries()) { const r = (11 + 3 * beat) * m, q = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, r); q.addColorStop(0, 'rgba(255,176,70,.62)'); q.addColorStop(0.45, 'rgba(255,120,40,.26)'); q.addColorStop(1, 'rgba(255,90,20,0)'); c.fillStyle = q; c.fillRect(f.x - r, f.y - r, 2 * r, 2 * r); f.i = i; }
-  MM.edge = mmCanvas(W, H, MM.edge); for (const s of [1 - ME, ME]) mmTroops(c, men[s], s, m, MM.edge); MM.massG = g;
+  // the troops, the enemy's under mine: the dearest part of the picture, so each side has its sheet and one of the two is drawn anew a picture, in turn
+  MM.edge = mmCanvas(W, H, MM.edge); MM.turn = 1 - MM.turn; const fresh = MM.massG !== g || !MM.army[0] || MM.army[0].width !== W || MM.army[0].height !== H;
+  for (const s of [1 - ME, ME]) { if (fresh || s === MM.turn) { const q = (MM.army[s] = mmCanvas(W, H, MM.army[s])).getContext('2d'); q.clearRect(0, 0, W, H); mmTroops(q, men[s], s, m, MM.edge); } c.drawImage(MM.army[s], 0, 0); } MM.massG = g;
   // aircraft: small wings over their shadow, flying the way their side goes (those that fly close together are one pair of wings)
   for (const s of [0, 1]) if (air[s].length) { const seen = new Set(), big = air[s].length > 24 ? 2.1 : air[s].length > 12 ? 1.5 : 1, l = air[s].filter((v, i, a) => { const k = i - i % 2, id = Math.round(a[k] / (9 * big * m)) * 1000 + Math.round(a[k + 1] / (8 * big * m)); if (i % 2) return seen.last; seen.last = !seen.has(id); seen.add(id); return seen.last; }), o = s === ME ? 1 : -1, wing = (dx, dy, k) => { c.beginPath(); for (let i = 0; i < l.length; i += 2) { const x = l[i] + dx, y = l[i + 1] + dy; c.moveTo(x + 2.7 * k * o, y); c.lineTo(x - 2 * k * o, y - 2.6 * k); c.lineTo(x - 0.8 * k * o, y); c.lineTo(x - 2 * k * o, y + 2.6 * k); c.closePath(); } }; c.lineJoin = 'round'; wing(1.6 * m, 2.6 * m, m); c.fillStyle = 'rgba(22,13,5,.40)'; c.fill(); wing(0, 0, m); c.strokeStyle = MM_DARK[s]; c.lineWidth = 1.8 * m; c.stroke(); c.fillStyle = MM_WING[s]; c.fill(); }
   // the castles, over the men in their yards
@@ -4184,6 +4236,7 @@ function mmDraw(now) {
   for (const f of MM.front.fights) { const r = (3.4 + 2.6 * (CALM ? 0.5 : 0.5 + 0.5 * Math.sin(now / 130 + f.i * 2.1))) * m; for (const [k, col] of [[1.35, 'rgba(255,120,30,.85)'], [1, '#fff6d8']]) { c.fillStyle = col; c.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.35, q = (i % 2 ? 0.24 : i % 4 ? 0.72 : 1) * r * k; c.lineTo(f.x + Math.cos(a) * q, f.y + Math.sin(a) * q); } c.closePath(); c.fill(); } }
   for (const s of [1 - ME, ME]) { const l = MM.front.flags[s], F = MM.mass[s], q = 2.4 * m, nx = Math.ceil(W / q) + 5; for (let i = l.length - 1; i >= 0; i--) { const f = l[i]; f.x += (f.tx - f.x) * 0.12; f.y += (f.ty - f.y) * 0.12; const on = f.hit && F && F[Math.round(f.y / q + 2) * nx + Math.round(f.x / q + 2)] > 0.8; f.a += ((on ? 1 : 0) - f.a) * 0.16; if (!f.hit && f.a < 0.04) { l.splice(i, 1); continue; } c.globalAlpha = Math.min(1, f.a); mmFlag(c, f.x, f.y, Math.min(1.4, 0.76 + 0.16 * Math.log2(f.n / 4)) * m, MM_SIDE[s], s === ME ? 1 : -1, 4.5); c.globalAlpha = 1; } }
   for (const u of big) { const x = mmX(u.x), y = mmY(u.y), r = 3 * m, s = u.side ? 1 : 0; for (const [k, col] of [[2.1, MM_INK], [1.4, '#ffd97e'], [0, `rgb(${MM_SIDE[s]})`]]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r + k * m, 0, TAU); c.fill(); } c.fillStyle = MM_LITE[s]; c.beginPath(); c.arc(x - 0.8 * m, y - 0.9 * m, 1.2 * m, 0, TAU); c.fill(); }
+  if (mmIsle()) for (const P of g.players) mmName(c, P, m);
   mmCamera(c);
   // pings: three rings run out from the spot, then a small diamond stays a while
   for (let i = MM.pings.length - 1; i >= 0; i--) {
@@ -4199,10 +4252,10 @@ function mmDraw(now) {
   if (MM.cap && now > MM.capT) { MM.cap = null; mmCap.classList.remove('show'); }
 }
 // for tools/browser-tests/minimap.js: is it up, its size, what the last picture drew, the pings; draw() draws one now
-const mmProbe = () => ({ shown: !mmBox.hidden, w: MM.w, h: MM.h, mx: MM.mx, mw: MM.mw, drawn: MM.drawn, pings: MM.pings.map(p => ({ x: p.x, y: p.y, kind: p.kind, text: p.text })), cap: MM.cap ? MM.cap.text : null, draw: () => { if (g && !mmBox.hidden && MM.w) mmDraw(performance.now()); } });
+const mmProbe = () => ({ shown: mmOn && !mmBox.hidden, w: MM.w, h: MM.h, mx: MM.mx, mw: MM.mw, drawn: MM.drawn, pings: MM.pings.map(p => ({ x: p.x, y: p.y, kind: p.kind, text: p.text })), cap: MM.cap ? MM.cap.text : null, draw: () => { if (g && mmOn && !mmBox.hidden && MM.w) mmDraw(performance.now()); } });
 function mmLoop(now) {
   requestAnimationFrame(mmLoop);
-  if (mmBox.hidden || document.hidden || !g || now - MM.drawAt < 80) return; // about 12 pictures a second
+  if (!mmOn || mmBox.hidden || document.hidden || !g || now - MM.drawAt < 80) return; // about 12 pictures a second
   MM.drawAt = now; mmDraw(now);
 }
 requestAnimationFrame(mmLoop);
@@ -4253,11 +4306,16 @@ const mmUp = () => { MM.drag = false; };
 mmCv.addEventListener('pointerup', mmUp); mmCv.addEventListener('pointercancel', mmUp);
 mmCv.addEventListener('contextmenu', e => e.preventDefault());
 mmCap.addEventListener('click', () => { const p = MM.cap; if (p) mmLook(p.x, p.y); });
+function mmFlip() {
+  mmOn = !mmOn; try { localStorage.setItem('lf.minimap', mmOn ? '1' : '0'); } catch (er) { /* storage blocked */ }
+  mmLayout(); toast(mmOn ? 'Minimap on' : 'Minimap off · N brings it back');
+}
+mmBox.insertAdjacentHTML('beforeend', '<button class="mm-back" title="Show the minimap again">Minimap <span class="kbd">N</span></button>'); // what is left of a hidden one
+mmBox.lastElementChild.addEventListener('click', mmFlip);
 document.addEventListener('keydown', e => {
   if (keyOf(e) !== 'n' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
   if (!g || g.mode !== 'match' || !$('screen').hidden) return;
-  mmOn = !mmOn; try { localStorage.setItem('lf.minimap', mmOn ? '1' : '0'); } catch (er) { /* storage blocked */ }
-  mmLayout(); toast(mmOn ? 'Minimap on' : 'Minimap off · N brings it back');
+  mmFlip();
 });
 
 // ---------- strike orders: mark where a strike building's strikes land (GEP) ----------
