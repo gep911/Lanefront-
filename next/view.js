@@ -1557,6 +1557,7 @@ export async function createView(host, overlay, S, opt = {}) {
   // It glides from one spot it locks on to to the next instead of jumping there, hangs a little over the ground, and bows as it lands on a new one
   const ghosts = [];
   function drawGhost(g, o, dt) {
+    for (const q of o.soon || []) { const d = S.BUILDINGS[q.key]; if (d && d.cat !== 'mine') for (const at of q.ats) ghostPut(d, q.key, at.x + life.aside, at.y, 0, bldScale(null, d), 1e5, 0.05); } // (ordered online, on its way back from the host: ui.js SOON)
     const pl = o.place, def = pl && pl.key && S.BUILDINGS[pl.key];
     if (!pl || !pl.ats || !def || def.cat === 'mine') { ghosts.length = 0; return; }
     const bs = bldScale(null, def), k = o.reduceMotion ? 1 : 1 - Math.exp(-dt * 26); ghosts.length = pl.ats.length;

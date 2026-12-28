@@ -9,7 +9,8 @@ own; destroy the enemy HQ to win.
 ## Play with friends
 
 1. Everyone opens https://gep911.github.io/Lanefront-/ in Chrome or Edge (best: the 3D view uses WebGPU, with a WebGL 2 fallback) or Firefox on their own
-   computer. Nothing to install. The first match downloads the models (a few hundred MB over a whole game, one Age at a time).
+   computer. Nothing to install. The models (a few hundred MB for a whole match) download in the room, so give it a minute there
+   the first time; the room shows how far everyone is. They stay on your computer: later matches only load what is new.
 2. One player presses **Play online**, types a name and presses **Host**. They get a 5-letter room code and an invite link
    (**Copy invite link**).
 3. Friends open the invite link (or press **Play online** and type the code), type a name and press **Join**.
@@ -22,13 +23,16 @@ updated: everyone reloads the page (Ctrl+F5).
 Browsers connect directly (WebRTC through PeerJS; the free PeerJS server only introduces them). Every browser runs the same
 battle in lockstep, and a browser that drifts reloads the battle from the host.
 
+If someone lags, the host clicks the room's name at the bottom of the screen (or **Copy lag report** in the room after the match):
+that copies how fast everyone's computer and connection was, ten seconds at a time.
+
 ## This repository
 
 It only holds the built game for GitHub Pages: the game's scripts, the 3D view's modules (`next/`), its model packs
 (`assets/next/*.pack`) and music (`assets/music/`), copied by `tools/publish-pages.js` from the game's development repository
 (three.js comes from the jsDelivr CDN). Don't edit them here: the next build replaces them. `build-files.txt` lists what the build wrote.
 
-Current build: Empires Front online build b4ef01f, 2026-12-28.
+Current build: Empires Front online build 30e58cd, 2026-12-28.
 
 ## Credits
 

@@ -1,4 +1,5 @@
 index.html
+files.js
 terrain.js
 races.js
 sim.js

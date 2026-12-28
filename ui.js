@@ -706,7 +706,7 @@ function draw3d() {
   fitCanvas();
   const bs = cv.width / CW;
   View3D.render(g, { me: ME, mp: MEP, dt: lastDt, fxDt: isPaused() ? 0 : lastFx || (g.winner || g.result ? lastDt : 0), sel, group: several() ? picked() : null, menu, land: g.mode === 'match' ? buildLine() : null, reach, place: place ? { key: place, feet: ghostFeet(), grid: gridCells(), ats: ghostAts() } : null, seeable, reduceMotion: CALM, still: !shaky, paused: isPaused(), frameMs: covered ? 0 : lastRaw * 1000, backdrop: covered,
-    aims: aimMarks().concat(pathMarks()), aiming: aiming(), ownStrikes: strikeSel() });
+    aims: aimMarks().concat(pathMarks()), aiming: aiming(), ownStrikes: strikeSel(), soon: soon() });
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(bs, 0, 0, bs, 0, 0);
   const zl = View3D.zoomLevel(), k = Math.max(0.55, Math.min(1.3, zl / 3));
   const bar = (o, wd) => {
@@ -1806,13 +1806,19 @@ function pickBar(k) {
 function tapLand(p, e) {
   sel = null;
   const k = place, q = placeAt(k, p, e && e.altKey), err = !q ? 'Not a place to build' : q.ok ? asMe(() => S.canBuild(g, MEP, k, q)) : q.err;
-  if (err) toast(err); else act('build', [k, q.x, q.y], r => { if (r) toast(r); renderBuildBar(); });
+  if (err) toast(err); else { const s = onItsWay(k, [q]); act('build', [k, q.x, q.y], r => { SOON.delete(s); if (r) toast(r); renderBuildBar(); }); }
   if ((!err && !e.shiftKey) || err === 'Not enough Material') setPlace(null);
   renderBuildBar(); renderInfo();
 }
+// Online a guest's order goes to the host and back before it counts. Until then the building shows, see-through, where it will stand
+const SOON = new Set();
+function onItsWay(k, ats) { const s = { key: k, ats: ats.map(p => ({ x: p.x, y: p.y })), t: performance.now() }; if (NET() && !Net.isHost()) SOON.add(s); return s; }
+const soon = () => { if (!SOON.size) return null; const now = performance.now(); for (const s of SOON) if (now - s.t > 4000 || !NET()) SOON.delete(s); return [...SOON]; };
 // A row of walls dragged out (wallRow): every segment that fits, while Material lasts.
 function buildRow(k, pts) {
+  const s = onItsWay(k, pts.filter(p => p.ok));
   act('buildMany', [k, pts.filter(p => p.ok).map(p => [p.x, p.y])], r => {
+    SOON.delete(s);
     if (!r || typeof r === 'string') { if (r) toast(r); return; }
     if (r.n) text0(`${r.n} × ${S.BUILDINGS[k].name}`);
     if (r.err && !r.n) toast(r.err); else if (r.err) toast(`${r.err}: built ${r.n} of ${r.of}`);
@@ -2874,9 +2880,13 @@ function syncSpeed() { const sp = gameSpeed(); document.querySelectorAll('[data-
 function netChip() {
   const el = $('netchip'); if (!el) return;
   const on = NET(); el.hidden = !on; if (!on) return;
-  const i = Net.info(), t = Net.online() ? `Room ${i.code}${i.host ? ' · host' : i.ping ? ` · ${i.ping} ms` : ''}${i.waitFor ? ` · waiting for ${i.waitFor}` : i.behind > 15 ? ' · catching up' : ''}` : 'Offline teams';
+  const i = Net.info(), far = i.guests.reduce((a, x) => (!a || x.ping > a.ping ? x : a), null); // (the host sees the friend with the longest way)
+  const t = Net.online() ? `Room ${i.code}${i.host ? far && far.ping ? ` · ${far.name} ${far.ping} ms` : ' · host' : i.ping ? ` · ${i.ping} ms` : ''}${i.waitFor ? ` · waiting for ${i.waitFor}` : i.behind > 8 ? ' · catching up' : i.files ? ` · ${i.files.toLowerCase()}` : ''}` : 'Offline teams';
   if (el.textContent !== t) el.textContent = t;
+  const q = !Net.online() ? '' : [i.host ? i.guests.map(x => `${x.name}: ${x.ping} ms to you and back${x.stuck > 4 ? ', the computer is behind' : ''}${x.files ? ', ' + x.files.toLowerCase() : ''}`).join('\n') : `${i.ping} ms to the host and back`, i.host ? 'Click: copy a lag report of everyone in the room' : ''].filter(Boolean).join('\n');
+  if (el.title !== q) el.title = q; el.style.cursor = i.host && Net.online() ? 'var(--cur-press,pointer)' : '';
 }
+$('netchip').addEventListener('click', () => { if (NET() && Net.online() && Net.isHost()) Net.copyReport().then(ok => showAlert({ text: ok ? 'Lag report copied: paste it into a message' : 'The browser does not let the game copy', local: true, bad: !ok })); });
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const after = r => { if (typeof r === 'string') toast(r); if (menu) renderMenu(); };
@@ -4496,7 +4506,7 @@ function shakeLabel() { document.querySelectorAll('[data-shake]').forEach(b => {
 // then drawn at the lowest graphics level a few times a second, which leaves a slow computer free for the menus (GEP
 // 2026-12-17: a friend's computer lagged before even joining the lobby).
 const COVERS = ['screen', 'online', 'codex'], COVER_EVERY = 0.2; // (the perk market leaves the battle in view)
-let covered = false, coverDt = 0, coverFx = 0, lastRaw = 0; // lastRaw: the real time of the last frame (Auto graphics watches it)
+let covered = false, coverDt = 0, coverFx = 0, lastRaw = 0, held = { dt: 0, fx: 0, raw: 0 }; // lastRaw: the real time of the last picture (Auto graphics watches it); held: time gone by since then
 let pressing = false;
 document.addEventListener('pointerdown', e => { if (e.target.closest('button')) pressing = true; }, true);
 document.addEventListener('pointerup', () => setTimeout(() => { pressing = false; }, 60), true);
@@ -4516,19 +4526,19 @@ function guard(what, f, a, b) {
 function frame(ts) {
   try {
     const raw = Math.max(0, Math.min(1, (ts - last) / 1000 || 0)), dt = Math.min(0.1, raw); last = ts;
-    const simDt = guard('battle', simFrame, dt) || 0;
+    const simDt = guard('battle', simFrame, dt, raw) || 0;
     guard('effects', eventFrame, simDt);
-    lastDt = dt; lastFx = simDt; lastRaw = raw;
-    cursorRace();
-    guard('picture', drawFrame, dt, simDt);
+    // (online, a computer that is behind leaves pictures out until it is level again: net.js skipDraw)
+    held.dt += dt; held.fx += simDt; held.raw += raw;
+    if (!NET() || !Net.skipDraw()) { const h = held; held = { dt: 0, fx: 0, raw: 0 }; lastDt = Math.min(0.25, h.dt); lastFx = h.fx; lastRaw = h.raw; cursorRace(); guard('picture', drawFrame, lastDt, lastFx); }
     uiT -= raw; // real time: the countdowns keep up when frames are slow
     if (uiT <= 0) { uiT = 0.25; guard('panels', panelFrame); }
     if (!covered) JU('frame', dt, { g, mep: MEP, place, ghost }); // (after the panels: it rolls the Material number they wrote)
   } finally { requestAnimationFrame(frame); } // (last: three.js clears its counters in a callback of its own, which has to stay ahead of this one)
 }
-function simFrame(dt) { // -> seconds of battle played
+function simFrame(dt, raw) { // -> seconds of battle played
   let simDt = 0;
-  if (NET()) { const t0 = g.t; Net.frame(dt); simDt = isPaused() ? 0 : g.winner || g.result ? dt : Math.max(0, Math.min(0.25, g.t - t0)); } // online: the host's ticks drive the battle
+  if (NET()) { const t0 = g.t; Net.frame(dt, raw); simDt = isPaused() ? 0 : g.winner || g.result ? dt : Math.max(0, Math.min(0.25, g.t - t0)); } // online: the host's ticks drive the battle
   else if (!paused && !g.winner && !g.result) {
     g.speed = speed;
     acc += dt * speed;

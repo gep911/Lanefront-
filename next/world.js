@@ -977,8 +977,9 @@ export function createWorld(st, ctx) {
   // for their crowns and shadows
   const farWoods = new Map();
   const treePool = (k) => { let p = treeP.get(k); if (!p) { treeP.set(k, p = bioPool(k)); p.begin(); } return p; };
-  BIO.onReady.push(() => { if (W.map && W.map.lands) { buildHouses(W.map); buildStatic(W.map); pondDecoSig = ''; if (W.decorK >= 0) buildDecor(W.map, W.decorK); } });
-  BLD.onReady.push(() => { if (W.map) { buildHouses(W.map); buildStatic(W.map); if (W.decorK >= 0) buildDecor(W.map, W.decorK); } });
+  const sameField = () => W.map && W.size === S.W + '/' + S.H; // (a match on a map of another size may have begun since the last picture: build() will do all of this for it)
+  BIO.onReady.push(() => { if (sameField() && W.map.lands) { buildHouses(W.map); buildStatic(W.map); pondDecoSig = ''; if (W.decorK >= 0) buildDecor(W.map, W.decorK); } });
+  BLD.onReady.push(() => { if (sameField()) { buildHouses(W.map); buildStatic(W.map); if (W.decorK >= 0) buildDecor(W.map, W.decorK); } });
   function buildTrees(map) {
     pools.begin(); pools.end(); // (the last match's lands: their trees are not among this one's, so nothing else would empty them)
     treeP = new Map(); trees = plantTrees(map.trees, t => landOf(map, t.x, t.y), wintry(map)); treeActive = true;
@@ -1421,7 +1422,7 @@ export function createWorld(st, ctx) {
     get map() { return W.real || null; },
     setSeen(f) { seenFn = f; }, climb(f) { over = f; }, floor: (x, y) => sampleG(W.UG, x, y),
     build(s) {
-      const map = s.map || emptyMap(); W.map = map; W.real = s.map; W.game = s; W.marks = []; craters = 0; soil.clear();
+      const map = s.map || emptyMap(); W.map = map; W.size = S.W + '/' + S.H; W.real = s.map; W.game = s; W.marks = []; craters = 0; soil.clear();
       if (map.lands) loadBio(new URL('../assets/next/', import.meta.url).href, map.lands.map(l => R3[l]).filter(Boolean)); // (the race lands' props)
       for (const p of map.ponds) delete p._lvl;
       W.ages = [1, 1];
