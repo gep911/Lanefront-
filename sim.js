@@ -151,6 +151,11 @@ const AGES = ['', 'Medieval', 'Gunpowder', 'World War', 'Modern', 'Techgothic'];
 // What an Age is worth to the economy (trade, plunder, interest) and to the AI's yardsticks: the Gunpowder Age sits halfway between
 // Medieval and World War, so the four older Ages keep the values they had before it came in.
 const AGE_K = [0, 1, 1.5, 2, 3, 4];
+// The Age gap in damage, per Age between the two: an older attacker deals AGE_OLD times its damage, a newer one AGE_NEW times.
+// GEP 2026-12-29: "Tone down the impact advancing an age has, it's way too strong and it cancels early rush builds". It was
+// x0.6 and x1.5, a swing of 2.5 for one Age; now it is 1.44. A newer unit is still the better buy (better stats, and
+// penetration against armor is untouched), but a bigger army of the older Age is worth having.
+const AGE_OLD = 0.8, AGE_NEW = 1.15;
 
 // Weapons hit ground only unless air:true; airOnly weapons cannot hit ground. Only anti-air weapons (type 'aa') keep air:true: see the
 // anti-air rule below these tables.
@@ -3787,7 +3792,7 @@ function empTick(s, u, w, st, foes) {
     for (const e of near) {
       if (!nearOf(c, e, R)) continue;
       if (e.fly) { if (!homebound(e)) v += e.cost * (e.incoming >= e.hp ? 0.2 : 1); continue; } // one already on its way home counts for nothing
-      const G = e.age > u.age ? ipow(0.6, e.age - u.age) : 1;
+      const G = e.age > u.age ? ipow(AGE_OLD, e.age - u.age) : 1;
       if (!(e.stunImm > s.t)) v += e.cost * G * (livingOf(e) ? 0.5 : 1) / 3;
     }
     if (v > bv) { bv = v; best = c; }
@@ -3800,7 +3805,7 @@ function empTick(s, u, w, st, foes) {
   for (const e of s.units) {
     if (!e.alive || e.side === u.side || !nearOf(best, e, R)) continue;
     if (e.fly) { if (!homebound(e)) { recallAir(s, e); sent++; } continue; } // every aircraft, whatever its Age, breaks off to rearm
-    const G = e.age > u.age ? ipow(0.6, e.age - u.age) : 1;
+    const G = e.age > u.age ? ipow(AGE_OLD, e.age - u.age) : 1;
     if (!(e.stunImm > s.t) && !e.unstop) { e.stunT = s.t + stun * G * (livingOf(e) ? 0.5 : 1) * (e.def.commander ? 0.5 : 1) * (e.auraT > s.t && e.aura.calm ? 1 - e.aura.calm : 1); e.stunImm = e.stunT + STUN_IMM; ids.push(e.id); } // unstop: an Unstoppable champion; calm: Iron resolve
   }
   if (ids.length) text(s, best.x, best.y - 18, 'STUNNED', '#9cd2ff', 1);
@@ -3874,7 +3879,7 @@ function specUpText(b) {
 // (AGE_COST, less with the Age discount doctrines and tenets) and only changes the HQ, what can be built, the perks and the
 // commanders. Every other building stays in the Age it was built in until its owner upgrades it to the current Age (refit), one
 // at a time or a selection at once. An older building keeps working as it is: its units, guns and walls are of its own Age, and
-// the Age gap in damage (older x0.6 per Age, newer x1.5) makes it weaker the further it falls behind.
+// the Age gap in damage (AGE_OLD, AGE_NEW) makes it weaker the further it falls behind.
 function ageUpCost(s, side) {
   const P = s.players[side];
   if (P.age >= MAX_AGE) return null;
@@ -4506,7 +4511,7 @@ function dealt(att, w, t) {
   let P = pen >= armor ? 1 : 0.05 * ipow(pen / armor, 2);
   if (t.wall) P = Math.max(P, 0.12); // any soldier can hack, dig or blast through a wall in time
   const gap = t.age - att.age;
-  const G = gap > 0 ? ipow(0.6, gap) : gap < 0 ? ipow(1.5, -gap) : 1;
+  const G = gap > 0 ? ipow(AGE_OLD, gap) : gap < 0 ? ipow(AGE_NEW, -gap) : 1;
   let tr = 1;
   if (w.brace && t.cls === 'cav') tr *= w.brace;
   if (w.vsInf && (t.cls === 'inf' || t.cls === 'hinf')) tr *= w.vsInf; // guided anti-tank missiles are wasted on dispersed infantry
@@ -6595,7 +6600,7 @@ function aiMine(s, side, hq) {
     if (b.age < age && d.next && b.cons == null) o.old++; // a building of an older Age it can upgrade (refit)
     if (d.sea) continue; // its navy is aiNavy's business
     if (d.cat === 'spawner' && d.unit && !UNITS[d.unit].support) {
-      const p = prodOf(b) * ipow(0.6, age - b.age), U = UNITS[d.unit]; // units of an older Age are worth less: x0.6 per Age behind
+      const p = prodOf(b) * ipow(AGE_OLD, age - b.age), U = UNITS[d.unit]; // units of an older Age are worth less: x AGE_OLD per Age behind
       if (aaW(U)) { o.aa += p * 30; o.aaSp++; } // half a minute of its fighters, so one airfield is not followed by another at once
       if (!ownSeat(P, b)) continue;
       if (b.age < age) o.oldProd += p;
@@ -6830,7 +6835,7 @@ function aiAct(s, side, X) {
     if (P.demand + me.drawPend + (BUILDINGS[k].draw || 0) > P.supply + me.supPend + 1) return me.supPend ? 0 : want(ofAge('econ', d => d.supply)[0]); // supply first
     return want(k);
   };
-  // Unit buildings of an older Age turn out weaker units than new ones (x0.6 per Age behind): it upgrades them to the current Age
+  // Unit buildings of an older Age turn out weaker units than new ones (x AGE_OLD per Age behind): it upgrades them to the current Age
   // before it builds more, the busiest first, and saves for it while most of its army comes from them
   if (me.old) { const r = aiRefit(s, side, X, b => prodOf(b) > 0 || b.def.cat === 'strike' || (overrun && b.def.cat === 'defense')); if (r === 1) return true; if (r === -1 && me.oldProd > me.prod * 0.5 && !overrun) return false; }
   if (me.prod < needProd * 0.5) { const r = spawn(); if (r === 1) return true; if (r === -1) return false; }
@@ -6965,7 +6970,7 @@ function aiStrike(s, side, X, k, want) {
     if (!full) return 0;
     let least = Infinity;
     for (const b of X.me.myB) {
-      const p = b.cons == null && !b.def.sea && cellsOf(b.def) >= cellsOf(BUILDINGS[k]) ? prodOf(b) * ipow(0.6, P.age - b.age) : 0;
+      const p = b.cons == null && !b.def.sea && cellsOf(b.def) >= cellsOf(BUILDINGS[k]) ? prodOf(b) * ipow(AGE_OLD, P.age - b.age) : 0;
       if (p > 0 && p < least) { least = p; out = b; }
     }
     if (!out) return 0;
@@ -6990,12 +6995,12 @@ function aiRefit(s, side, X, only) {
     const nd = BUILDINGS[refitKey(s, b)], lv = 1 + 0.5 * (b.level - 1), gap = P.age - b.age;
     let v = 0;
     const p = prodOf(b);
-    if (p) { const U = UNITS[nd.unit]; v = (U.cost * squadOf(b) / U.cycle - p * ipow(0.6, gap)) / c * 30; } // army value gained in 30 s per Material
+    if (p) { const U = UNITS[nd.unit]; v = (U.cost * squadOf(b) / U.cycle - p * ipow(AGE_OLD, gap)) / c * 30; } // army value gained in 30 s per Material
     else if (b.def.cat === 'strike') v = 0.3; // after the unit buildings
-    else if (b.def.cat === 'defense' || b.wall || b.def.line) v = (hit || (b.def.ram && X.F.artyV > b.def.cost) ? 1.2 : P.mat > 3000 ? 0.4 : 0) * (1 - ipow(0.6, gap)) * nd.cost / c;
+    else if (b.def.cat === 'defense' || b.wall || b.def.line) v = (hit || (b.def.ram && X.F.artyV > b.def.cost) ? 1.2 : P.mat > 3000 ? 0.4 : 0) * (1 - ipow(AGE_OLD, gap)) * nd.cost / c;
     else if (b.def.income) { const g = (nd.income - b.def.income) * lv * k; v = g > 0 && c / g < L.payback ? 1.5 * 60 / (c / g + 30) : 0; }
     else if (b.def.supply) v = P.demand + 4 > P.supply ? 1.5 : P.mat > 2000 ? 0.3 : 0;
-    else if (b.def.special || b.def.family || b.def.faith || b.def.war) v = P.mat > 1500 ? 0.6 * (1 - ipow(0.6, gap)) * nd.cost / c : 0;
+    else if (b.def.special || b.def.family || b.def.faith || b.def.war) v = P.mat > 1500 ? 0.6 * (1 - ipow(AGE_OLD, gap)) * nd.cost / c : 0;
     else v = P.mat > 2500 ? 0.3 : 0; // intel and the rest
     if (v > bv) { bv = v; best = b; bc = c; }
   }
@@ -7331,7 +7336,7 @@ function aiMix(s, side, X) {
     if (b.cons != null) continue;
     x.bld += b.paid;
     if (d.cat === 'spawner' && prodOf(b)) {
-      const U = UNITS[d.unit], p = prodOf(b) * P.rate * ipow(0.6, P.age - b.age);
+      const U = UNITS[d.unit], p = prodOf(b) * P.rate * ipow(AGE_OLD, P.age - b.age);
       x.prod[U.cls] = (x.prod[U.cls] || 0) + p; x.P += p; if (isArty(U)) x.aP += p;
       if (d.sea) { x.seaP += p; if (isArty(U)) x.sartP += p; }
       if (x.cs[d.unit] == null) x.cs[d.unit] = aiWorth(X, U);
@@ -7534,7 +7539,7 @@ function aiOffers(s, side, X, want) {
   if (!free) for (const b of myB) {
     const p = prodOf(b);
     if (!p || b.cons != null || b.wall || b.def.line || b.def.sea) continue;
-    const loss = p * P.rate * ipow(0.6, P.age - b.age) * aiQual(mx, X, b.def.unit) * mx.flowK;
+    const loss = p * P.rate * ipow(AGE_OLD, P.age - b.age) * aiQual(mx, X, b.def.unit) * mx.flowK;
     if (!victim || loss < vLoss) { victim = b; vLoss = loss; }
   }
   // unit buildings: one more, or a level on one it has (a quarter more units per cycle, +6% health and damage), by how well

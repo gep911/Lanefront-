@@ -144,10 +144,10 @@ function tips(S, g, pl, k, mem) {
     const cost = S.ageUpCost(g, pl), have = mat;
     if (have >= cost)
       add('age', 66, 'good', `Age ${age + 1} is ready (${num(cost)} Material)`,
-        `Click your HQ and advance. Newer units hit older ones ×1.5 harder; afterwards upgrade your buildings to the new Age one by one.`, { open: hq.id });
+        `Click your HQ and advance. Newer units hit older ones 15% harder and take 20% less damage from them; afterwards upgrade your buildings to the new Age one by one.`, { open: hq.id });
     else if (foeAge > age)
       add('behind', 82, 'warn', `The enemy is in Age ${foeAge}, you are in Age ${age}`,
-        `Their units hit yours ×1.5 harder for each Age. Save for Age ${age + 1}: ${num(have)} of ${num(cost)} Material.`, { open: hq.id });
+        `For each Age, their units hit yours 15% harder and take 20% less from them. Save for Age ${age + 1}: ${num(have)} of ${num(cost)} Material.`, { open: hq.id });
     else if (t > AGE_DUE[age])
       add('ageDue', 44, 'tip', `Time to save for Age ${age + 1}`,
         `It costs ${num(cost)} and you have ${num(have)}: about ${dur((cost - have) / Math.max(1, myInc))} of income. Spend a little less until then.`, { open: hq.id });
