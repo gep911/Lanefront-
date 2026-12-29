@@ -6549,9 +6549,10 @@ function aiWatch(s, side, m, hq) {
 function aiFoes(s, side, m) {
   const tm = s.players[side].side, foe = 1 - tm, fa = Math.max(...teamOf(s, foe).map(P => P.age)), comp = {}, ground = [], air = [], str = [];
   let artyV = 0, groundV = 0, airV = 0, aaV = 0, aaU = 0, defV = 0, strHp = 0, prod = 0;
-  // Three bases a side: every army parts evenly between the bases that stand, so this player meets the enemy team's total by the
-  // number of its own team's bases. Counted whole, it tried to match three players alone and never got to its Age-ups.
-  const K = BASES > 2 ? 1 / Math.max(1, teamOf(s, tm).filter(P => hqOf(s, P.id)).length) : 1;
+  // Two or three bases a side: every army parts evenly between the bases that stand, so this player meets the enemy team's total by
+  // the number of its own team's bases. Counted whole, it tried to match two or three players alone and never got to its Age-ups
+  // (GEP 2026-12-28, asked whether to mend it in 2v2 as well: "yes").
+  const K = 1 / Math.max(1, teamOf(s, tm).filter(P => hqOf(s, P.id)).length);
   for (const k in m.u) comp[k] = m.u[k] * K;
   for (const [, b] of s.seen[tm]) {
     if (!b.def || b.hq || b.def.sea) continue; // (the enemy's navy: aiNavy)
