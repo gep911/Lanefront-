@@ -453,7 +453,10 @@ module.exports = { doctrine: 'guns', plan: ({ race, foe, map, sea, wide, range }
   // The tactics are picked Age by Age, not by branch: the best one of an Age is worth more than the +10% a branch gives (notes/guns-branch.js, from the numbers in sim.js). 2:2 Firing tables (reach, aim),
   // 3:1 Creeping fire (whoever is hit is 40-45% slower for 6 s and more), 4:0 Concrete breakers (+45% against tanks: a battery's shell kills one), 5:2 All-seeing battery (reach into their base, aim, damage)
   const DX = map === 'lane' ? 0 : 240; // on the coast the base stands 240 further in
-  const PATH = { 2: 2, 3: 1, 4: 0, 5: 2 }, FAITH = 'blood';
+  // The religion, measured on 29 December 2026 (faiths.js: 24 meetings on the lane with each of them, everything else the same). The Machine with Salvage rites took 79% of the points (won 14, open 7, lost 3), Greed 2:2 3:2 4:0 5:0 77%,
+  // Stone 2:1 3:1 4:0 5:0 63%, Blood 2:0 3:0 4:0 5:2 (the choice from the time when kills paid) 49%; Storm stood behind Blood after six. What decides is Material: Salvage rites pay back 30%, times the temple's level, of every tank, gun
+  // vehicle and aircraft that falls, and sending the next one costs nothing. With Overclock in its place the Machine is no better than Blood
+  const PATH = { 2: 2, 3: 1, 4: 0, 5: 2 }, FAITH = 'machine', TENETS = { 2: 0, 3: 0, 4: 2, 5: 0 };
   // pre: the lines of Ages 1-2 that turn into guns (g) and tanks (t) in Age 3; G: the gun buildings by Age; cheap: soldiers to sell first once the army is full
   const R = {
     human: { g: [0, 'range', 'marksrange', 'mortarpit', 'rocketbat', 'foundry'], t: [0, 'stables', 'cavyard', 'depot', 'armorworks', 'ossuaryworks'], n1: 2, n2: 5,
@@ -470,7 +473,7 @@ module.exports = { doctrine: 'guns', plan: ({ race, foe, map, sea, wide, range }
   const base = [null, { foot: 0.8, mob: 0.18, guns: 0.02 }, { foot: 0.7, mob: 0.23, guns: 0.07 }, { mob: 0.54, guns: 0.28, foot: 0.18 }, { mob: 0.62, guns: 0.26, foot: 0.12 }, { mob: 0.64, guns: 0.28, foot: 0.08 }]; // units cost nothing once the hall stands: what counts is the strength of a place in the army, so tanks before anti-tank teams
   return {
     path: PATH, faithAt: 232, warAt: 232, ageAt: [0, 130, 270, 400, 600], council: [0, 2, 4, 6, 8, 10], temple: [0, 2, 3, 5, 7, 10],
-    faith: FAITH, tenets: FAITH === 'blood' ? { 2: 0, 3: 0, 4: 0, 5: 2 } : { 2: 1, 3: 1, 4: 1, 5: 1 }, // (shells carry no killer: Blood's kill effects do nothing for guns, +20% fire rate does)
+    faith: FAITH, tenets: TENETS,
     perks: ['plunder', 'economy', 'academy', 'ranges', 'gunnery', 'mounted', 'edge', 'volley', 'drill', 'spotters', 'medics'], hero: 'aura', heroes: [0, null, ['aura'], ['aura'], ['aura', 'champion'], ['aura', 'champion']], heroGap: 20,
     heroUps: [0, 1, 2, 3, 5, 6], heroVal: { a_dmg: 16, a_rof: 13, a_dr: 13, a_regen: 9, a_radius: 9 }, strikes: [0, 0, 0, 0, 0, 1], strikeKey: 'plasmacannon',
     mix: base.slice(), level: { aa: 0.9 }, like: Object.assign({ flaktrack: 2, adtrack: 2, hosanna: 2, orc_scrapflak: 2, orc_rocketflak: 2, orc_emberflak: 2, elf_aetherbow: 2, elf_skylance: 2, elf_sentinel: 2, dwf_steamflak: 2, dwf_deepflak: 2, dwf_coreflak: 2 }, R.like),
