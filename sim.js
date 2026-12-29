@@ -6506,7 +6506,7 @@ function counterScore(U, foes) {
 //    that an enemy Aegis veil or missile defense would stop are marked outside their rings instead (aiAim); its own veils and
 //    batteries go where their rings guard the most (coverSpot).
 // Levels: Hard (and Expert, below) play as above. Since 2026-12-29 at a calmer pace (GEP: "tone down Hard and Expert", "do 5 orders
-// every 4 and 3 seconds"): Hard gave up to 10 every 2.5 seconds and Expert 16 every 2; a smaller army in Age 1 (age1), so the
+// every 4 and 3 seconds", then 4 for Hard): Hard gave up to 10 every 2.5 seconds and Expert 16 every 2; a smaller army in Age 1 (age1), so the
 // orders go to the economy first, and their Age-ups on the clock (onTime).
 // Normal and Easy were toned down on 2026-12-18 (GEP: "tone down the AI combat difficulties a bit, even the normal and easy seem
 // too strong"): the same rules with less of everything.
@@ -6523,7 +6523,7 @@ function counterScore(U, foes) {
 const AI_LEVEL = {
   easy:   { acts: 1, eco: 3, payback: 45,  noise: 1.0,  aa: 0.4, def: 0.4, prodK: 0.6, match: 0.25, ramp: 0.35, rich: 3, walls: 3, ecoGap: 45, spare: 1, perks: 1 },
   normal: { acts: 4, eco: 5, payback: 60,  noise: 0.7,  aa: 0.7, def: 0.6, prodK: 0.7, match: 0.5, ramp: 0.6, rich: 1.8, walls: 5, ecoGap: 30, spare: 1.2, perks: 1 },
-  hard:   { acts: 5, eco: 11, payback: 210, noise: 0.05, aa: 1.3, def: 1.2, prodK: 1.2, match: 1.0, onTime: true, age1: { prodK: 0.8, match: 0.6 } }
+  hard:   { acts: 4, eco: 11, payback: 210, noise: 0.05, aa: 1.3, def: 1.2, prodK: 1.2, match: 1.0, onTime: true, age1: { prodK: 0.8, match: 0.6 } }
 };
 const aaW = d => !!(d && d.weapons && d.weapons.some(w => w.type === 'aa')); // anti-air: the only weapons that hit aircraft
 function prodOf(b) { const U = UNITS[b.def.unit]; return U && !U.support && b.def.cat === 'spawner' ? U.cost * squadOf(b) / U.cycle : 0; } // unit value per second
