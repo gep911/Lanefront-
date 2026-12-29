@@ -127,7 +127,7 @@ const recent = (s = 0.5) => secs() - input < s;
 document.addEventListener('pointerdown', e => {
   input = secs(); const b = e.target.closest && e.target.closest('button'); if (!b || b.disabled) return;
   Object.assign(hit, { t: input, x: e.clientX, y: e.clientY, b });
-  if (b.classList.contains('tabb') || b.closest('#topbtns,.tabs,.mktabs')) play('soft'); else play('press', b.classList.contains('primary') ? { gain: 1.5, rate: 0.8 } : {});
+  if (b.classList.contains('tabb') || b.closest('#topbtns,.tabs,.mktabs,.bk')) play('soft'); else play('press', b.classList.contains('primary') ? { gain: 1.5, rate: 0.8 } : {});
 }, true);
 document.addEventListener('keydown', e => { if (!e.repeat) input = secs(); }, true);
 document.addEventListener('pointerover', e => {

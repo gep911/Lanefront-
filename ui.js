@@ -3778,7 +3778,7 @@ function leftPlace(el, M, fold, ids, now) {
   if (M.placed && !M.aside && now !== true && leftHold(M)) return; // (the guide's tips change as Material is spent: the button under the pointer stays put)
   M.placed = true;
   const bar = topBottom(), over = ids.map(mvBox), gd = mvBox('guide'), sp = mvBox('selpanel'), bb = mvBox('buildbar');
-  const floor = (bb ? bb.top : innerHeight) - 8, w = el.offsetWidth, need = fold ? 39 : Math.min(160, 42 + M.els.size * (M.row || 31)); // (its header and up to three rows)
+  const floor = (bb ? bb.top : innerHeight) - 8, w = el.offsetWidth, need = fold ? 39 : Math.min(160, 42 + (M.most || M.els.size) * (M.row || 31)); // (its header and up to three rows; M.most: my list of buildings, the rows of its largest group, so that it stays where it is whichever is in sight)
   const under = l => { let t = bar; for (const q of over) if (q && q.left < l + w && q.right > l) t = Math.max(t, q.bottom + 8); return Math.round(t); }; // below whatever of those stands in this column
   let left = 12, top = under(left), room = (sp ? sp.top - 8 : floor) - top, head = fold;
   if (sp && room < need) { left = Math.round(sp.right + 8); top = under(left); room = floor - top; head = fold || !M.keep || room < need; // (M.keep: my list of buildings, one opens the next from it)
@@ -3818,25 +3818,31 @@ setInterval(() => { if (g) auRender(); }, 250);
 // "We need to make easier for the player to select buildings, make a small interface on the left side of the building interface with
 // the built buildings that have toggle and upgrade options, the interface must be relative small in size, but also visible, perhaps it
 // can be scrolled up and down." And the same evening: "On this list ignore the support buildings" (the panel of support choices on the
-// left has those with something left to take).
-// One row for each kind, my HQ first, then in the build bar's order. Its picture and name open the building: a click opens one of
+// left has those with something left to take). The day after: it "gets too hard to read, group each building together of other of
+// it's kind (All unit buildings together, all eco together etc)".
+// It shows one group at a time: the tabs in its header are my HQ, the unit buildings (specialists and ships too), the defenses (walls
+// and mines too), the economy, intel and strikes, as many as I have, each with its number. The group is that of the tab that is open
+// on the build bar, until I press another one here or open a building in the base; the HQ's tab opens the HQ as well.
+// In a group one row for each kind, in the build bar's order. Its picture and name open the building: a click opens one of
 // them, the next click the next one, a double-click all of them, as in the base; the pointer on a row rings them in the base. The
 // switch sets all of the kind: a unit building's loadout (none, one or two diamonds, as over the building), a gun's rounds, a
 // carrier's air wing. The button moves one of them a step up, the one that is open or else the cheapest: to my Age if it is of an
 // older one, else a level; a double-click all the others too, as far as the Material goes. The HQ's button starts the next Age. All of
 // it are orders the building's own panel gives as well, so online games stay in step.
 // The plate stands beside the bar and is as high as the bar, so it covers no more of the battle, and as wide as the window leaves (two
-// columns in a wide one; blWide). The list scrolls, and turns to the buildings of the tab that is opened on the bar. As in the menus on
-// the left a row and its buttons stay the same elements, and nothing moves while the pointer is on it. Folded it is a slim tab beside
-// the bar. In a window too narrow for all three it is one more menu down the left side. It can be dragged away like any panel.
+// columns in a wide one; blWide). The list scrolls. As in the menus on the left a row and its buttons stay the same elements, and
+// nothing moves while the pointer is on it. Folded it is a slim tab beside the bar. In a window too narrow for all three it is one
+// more menu down the left side. The sign at the end of its header folds it. It can be dragged away like any panel.
 const BL_GAP = 8, BL_W = [190, 240, 480], BL_TAB = 40, BL_SLIM = 225; // widths: the least beside the bar, one column, the most; folded; under BL_SLIM a switch shows only the side it is on, and a press takes the next
 const BL_DBL = 450; // ms for a double-click on a row, as on a building (openBuilding); on an upgrade AU_DBL, as in the Age menu
 let blFold = false; try { blFold = localStorage.getItem('lf.built') === '0'; } catch (e) { /* storage blocked: start open */ }
-const BL = { row: 27, keep: true, g: null, pl: -1, els: new Map(), over: false, press: -1e9, aside: false, placed: false, hot: '', open: { k: '', t: -1e9, b: null }, up: { k: '', t: -1e9 }, tab: '', on: '', how: 0, to: 0, toT: -1e9 }; // els: kind -> its row; hot: the row under the pointer; open, up: the last press on a row and on an upgrade; tab, on: the bar's tab and what was open when last looked; how: beside the bar, open (1) or folded (2), when the bar last made room; to, toT: where the wheel turns the list, and when
+const BL = { row: 27, most: 0, keep: true, g: null, pl: -1, cat: '', pick: '', tabs: new Map(), fit: '', els: new Map(), over: false, press: -1e9, aside: false, placed: false, hot: '', open: { k: '', t: -1e9, b: null }, up: { k: '', t: -1e9 }, tab: '', on: '', how: 0, to: 0, toT: -1e9 }; // cat: the group in sight; pick: the one pressed or opened, until the bar's tab changes ('': that of the bar's tab); tabs: group -> its tab; fit: what the tabs were last fitted for; els: kind -> its row; hot: the row under the pointer; open, up: the last press on a row and on an upgrade; tab, on: the bar's tab and what was open when last looked; how: beside the bar, open (1) or folded (2), when the bar last made room; to, toT: where the wheel turns the list, and when
 const blBox = document.createElement('div'); blBox.id = 'built'; blBox.className = 'slate'; blBox.hidden = true; blBox.setAttribute('aria-label', 'My buildings');
-blBox.innerHTML = '<div class="hp-head" data-blfold><span>Buildings</span><b class="mono"></b><button class="x"></button></div><div class="bl"></div>';
+blBox.innerHTML = '<div class="hp-head"><div class="bk"></div><span>Buildings</span><b class="mono"></b><button class="x"></button></div><div class="bl"></div>'; // (open, its header is the tabs; folded, its name and how many there are)
 document.body.appendChild(blBox);
-const blList = blBox.querySelector('.bl'), blKey = b => b.hq ? 'hq' : b.key;
+const blList = blBox.querySelector('.bl'), blBar = blBox.querySelector('.bk'), blKey = b => b.hq ? 'hq' : b.key;
+const BL_CATS = ['hq', ...CAT_ORDER], blCat = b => b.hq ? 'hq' : /^(wall|mine)$/.test(b.def.cat) ? 'defense' : b.def.cat; // the groups, in this order: what a building is for, wherever it stands on the bar (a wharf is economy, a shipyard makes units)
+const BL_TIP = { hq: 'Your HQ: opens it', spawner: 'Your unit buildings, specialists and ships too', defense: 'Your defenses, walls and mines too', econ: 'Your economy: Material, Manpower and Energy', intel: 'Your scouts, spies and lookouts', strike: 'Your base strikes' };
 const blShown = () => !!(g && g.mode === 'match' && started && !$('topbar').hidden && $('screen').hidden && !$('buildbar').hidden);
 
 // ---- its place ----
@@ -3858,34 +3864,34 @@ function blPlace(now) {
   if (blBox.hidden) return;
   const own = mvOut('built'), dock = !own && BAR.bl > 0, s = blBox.style, c = blBox.classList, set = (k, v) => { if (s[k] !== v) s[k] = v; };
   c.toggle('dock', dock); c.toggle('tab', dock && blFold); c.toggle('slim', dock && BAR.bl - BL_GAP < BL_SLIM);
-  if (!own && !dock) { set('width', ''); leftPlace(blBox, BL, blFold, ['testroom', 'guide', 'supups', 'ageups'], now); return; }
-  BL.aside = false; BL.placed = true; set('visibility', ''); c.toggle('tight', own && blFold);
+  if (!own && !dock) { set('width', ''); leftPlace(blBox, BL, blFold, ['testroom', 'guide', 'supups', 'ageups'], now); c.toggle('shut', blFold || BL.aside); return; }
+  BL.aside = false; BL.placed = true; set('visibility', ''); c.toggle('tight', own && blFold); c.toggle('shut', blFold);
   if (own) { set('width', (blFold ? BL_W[0] : blWide(document.documentElement.clientWidth, $('buildbar').offsetHeight) || BL_W[1]) + 'px'); mvPlace('built'); return; } // where the player put it
   const w = BAR.bl - BL_GAP; set('width', w + 'px'); set('left', Math.round($('buildbar').getBoundingClientRect().left - BL_GAP - w) + 'px'); set('top', ''); set('maxHeight', '');
 }
 
 // ---- what stands in it ----
-function blAt(b) { // its place in the list: as on the build bar, an older version of a building before the newer one
+function blAt(b) { // its place in its group: as on the build bar, an older version of a building before the newer one; the tab the group is named after comes first
   if (b.hq) return -1;
   const c = catOf(b.def), i = slotsOf(c, g.players[MEP].age).findIndex(k => k && lineOf(k).has(b.key));
-  return CAT_ORDER.indexOf(c) * 1e4 + (i < 0 ? 900 : i) * 10 + b.age;
+  return (c === blCat(b) ? 0 : 1 + CAT_ORDER.indexOf(c)) * 1e4 + (i < 0 ? 900 : i) * 10 + b.age;
 }
 function blOpenOnes() { // my buildings that are open or selected
   return menu && menu.kind === 'bld' ? picked() : sel && sel.kind === 'building' && sel.alive && mine(sel) ? [sel] : [];
 }
-function blScan() { // [{ k, d, hq, c: its tab on the bar, all: the buildings, one: the one of them that is open, to: what an older Age's becomes in mine, ready: [[price, building]...] the open one first, then the cheapest, work: those busy with a step up, cons: still being built }]
+function blScan() { // [{ k, d, hq, cat: its group, c: its tab on the bar, all: the buildings, one: the one of them that is open, to: what an older Age's becomes in mine, ready: [[price, building]...] the open one first, then the cheapest, work: those busy with a step up, cons: still being built }]
   const P = g.players[MEP], rows = new Map(), l = blOpenOnes(), one = l.length === 1 ? l[0] : null;
   for (const b of g.buildings) {
     if (!b.alive || !mine(b) || b.def.cat === 'support') continue;
     const k = blKey(b); let r = rows.get(k);
-    if (!r) rows.set(k, r = { k, d: b.def, hq: !!b.hq, c: b.hq ? '' : catOf(b.def), at: blAt(b), all: [], one: null, to: b.hq ? null : auTo(k, P.age), ready: [], work: [], cons: [] });
+    if (!r) rows.set(k, r = { k, d: b.def, hq: !!b.hq, cat: blCat(b), c: b.hq ? '' : catOf(b.def), at: blAt(b), all: [], one: null, to: b.hq ? null : auTo(k, P.age), ready: [], work: [], cons: [] });
     r.all.push(b); if (b === one) r.one = b;
     if (b.hq) continue;
     if (b.cons != null) r.cons.push(b); else if (b.up || AU.sent.has(b.id)) r.work.push(b);
     else { const c = r.to ? S.refitCost(g, b) : S.upgradeCost(b); if (c != null) r.ready.push([c, b]); }
   }
   for (const r of rows.values()) r.ready.sort((x, y) => (y[1] === one) - (x[1] === one) || x[0] - y[0] || x[1].id - y[1].id);
-  return [...rows.values()].sort((x, y) => x.at - y.at);
+  return [...rows.values()].sort((x, y) => BL_CATS.indexOf(x.cat) - BL_CATS.indexOf(y.cat) || x.at - y.at);
 }
 // What all buildings of a kind can be switched between: { f: the order, of: b => what it is set to, opts: [[value, face, what it is]...] }
 const blGem = (d, col) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="${col || 'none'}"${col ? '' : ' stroke="currentColor" stroke-width="2"'}/></svg>`;
@@ -3927,30 +3933,65 @@ function blFill(o, r, mat, need, on) { // no r: none is left (its row waits for 
   auSay(o.btn, 'title', c == null ? busy ? r.hq ? 'Your next Age is being researched' : r.work.length ? 'Its upgrade is under way' : 'Still being built' : r.hq ? 'You are in the last Age' : S.levelCap(b0) < S.MAX_LEVEL ? 'At the highest level of its Age' : 'Fully upgraded'
     : r.hq ? `Advance to Age ${age} for ${nfmt(c)} Material${end}` : r.to ? `Upgrade ${it} to ${S.BUILDINGS[r.to].name} (Age ${age}) for ${nfmt(c)} Material${end}` : `Upgrade ${it} to level ${b0.level + 1} for ${nfmt(c)} Material (${S.upgradeText(b0)})${end}`);
 }
+// The tabs: a group comes and goes with its buildings, but not under the pointer. As much of them as fits: names, numbers and icons;
+// names and numbers; icons and numbers, or the icons alone, with the name of the group in sight at the end; only the icons.
+const blName = c => c === 'hq' ? 'HQ' : CAT_SHORT[c] || '';
+function blTabs(all, need, hold) {
+  const n = new Map(); for (const r of all) n.set(r.cat, (n.get(r.cat) || 0) + r.all.length);
+  if (!hold || !BL.tabs.size) {
+    const l = BL_CATS.filter(c => n.has(c));
+    if (l.join() !== [...BL.tabs.keys()].join()) {
+      blBar.innerHTML = l.map(c => `<button data-blcat="${c}">${icon(c === 'hq' ? 'fort' : c)}<span>${blName(c)}</span>${c === 'hq' ? '' : '<b></b>'}</button>`).join('') + '<em></em>';
+      BL.tabs = new Map(l.map((c, i) => [c, blBar.children[i]]));
+    }
+  }
+  for (const [c, el] of BL.tabs) {
+    const k = n.get(c) || 0, on = c === BL.cat; if (c !== 'hq') auSay(el.lastChild, 'textContent', String(k));
+    el.classList.toggle('act', on); auSay(el, 'ariaPressed', String(on)); auSay(el, 'title', BL_TIP[c] + (c === 'hq' ? '' : `: ${k}`));
+    el.classList.toggle('need', all.some(r => r.cat === c && r.all.some(b => need.has(b.id))));
+  }
+  auSay(blBar.lastChild, 'textContent', blName(BL.cat));
+}
+function blFitTabs() {
+  const w = blBar.clientWidth, say = blBar.lastChild, was = say.textContent, key = w + [...BL.tabs.values()].map(e => e.textContent).join(); if (!w || key === BL.fit) return; BL.fit = key;
+  say.textContent = CAT_SHORT.defense; // (the widest name: a press on another tab changes nothing here)
+  for (const c of ['', 'plain', 'icons', 'bare', 'least']) { blBar.className = 'bk ' + c; if (blBar.scrollWidth <= w) break; }
+  say.textContent = was;
+}
+if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { BL.fit = ''; }); // (another font, another width)
+function blGroup(c) { BL.cat = c; BL.els.clear(); blList.textContent = ''; blList.scrollTop = 0; } // another group in sight
 function blRender() {
-  if (BL.g !== g || BL.pl !== MEP) { BL.g = g; BL.pl = MEP; BL.els.clear(); blList.textContent = ''; BL.over = false; BL.press = -1e9; BL.tab = BL.on = BL.hot = ''; blList.scrollTop = 0; }
+  if (BL.g !== g || BL.pl !== MEP) { BL.g = g; BL.pl = MEP; BL.over = false; BL.press = -1e9; BL.tab = BL.on = BL.hot = BL.pick = ''; BL.tabs.clear(); blGroup(''); }
   const show = blShown() && !(innerWidth < 720 && !$('selpanel').hidden); blBox.hidden = !show; blFit(); // narrow screens: the building panel first
   if (!show) { BL.over = BL.placed = false; BL.hot = ''; return; }
-  const rows = blScan(), hold = leftHold(BL), by = new Map(rows.map(r => [r.k, r])), on = new Set(blOpenOnes().map(blKey)), need = new Set(needList().filter(n => n.pick).map(n => n.id)), mat = auMat();
+  const all = blScan(), hold = leftHold(BL), on = new Set(blOpenOnes().map(blKey)), need = new Set(needList().filter(n => n.pick).map(n => n.id)), mat = auMat();
+  // the group: of the tab that was opened on the build bar, or of what was opened in the base (but the HQ, a row for itself); it turns to those buildings
+  const of = c => all.find(r => r.cat === c), bar = all.find(r => r.c === barTab), now = [...on].join(), opened = now !== BL.on && all.find(r => r.k === now && !r.hq), turned = BL.tab && barTab !== BL.tab && bar;
+  if (barTab !== BL.tab) BL.pick = ''; if (opened) BL.pick = opened.cat; BL.tab = barTab; BL.on = now;
+  const cat = of(BL.pick) ? BL.pick : (bar || of(BL.cat !== 'hq' && BL.cat) || all.find(r => !r.hq) || all[0] || { cat: '' }).cat, other = cat !== BL.cat && !BL.over;
+  if (other) blGroup(cat);
+  BL.most = Math.max(0, ...BL_CATS.map(c => all.filter(r => r.cat === c).length));
+  const rows = all.filter(r => r.cat === BL.cat), by = new Map(rows.map(r => [r.k, r]));
   if (!hold) for (const [k, o] of BL.els) if (!by.has(k)) { o.el.remove(); BL.els.delete(k); }
-  let last = null;
+  const first = blList.scrollTop < 1 && blList.firstChild; let last = null;
   for (const r of rows) {
     let o = BL.els.get(r.k); if (!o) BL.els.set(r.k, o = blRow(r));
     if (hold) { if (!o.el.isConnected) blList.appendChild(o.el); } // a new kind goes last until the pointer leaves
     else if (last ? last.nextSibling !== o.el : blList.firstChild !== o.el) blList.insertBefore(o.el, last ? last.nextSibling : blList.firstChild);
     last = o.el;
   }
+  if (first && first !== blList.firstChild) { const s = blList.style; s.scrollSnapType = 'none'; void blList.offsetHeight; blList.scrollTop = 0; s.scrollSnapType = ''; } // (a new first row: at the top it stays at the top, where a browser would keep to the row that was first)
   for (const [k, o] of BL.els) blFill(o, by.get(k), mat, need, on);
-  const [, count, x] = blBox.firstChild.children, n = rows.reduce((a, r) => a + (r.hq ? 0 : r.all.length), 0); auSay(count, 'textContent', String(n)); auSay(count, 'title', `You have ${n} building${n === 1 ? '' : 's'}, not counting your HQ and support buildings`);
+  blTabs(all, need, hold);
+  const [, , count, x] = blBox.firstChild.children, n = all.reduce((a, r) => a + (r.hq ? 0 : r.all.length), 0); auSay(count, 'textContent', String(n)); auSay(count, 'title', `You have ${n} building${n === 1 ? '' : 's'}, not counting your HQ and support buildings`);
   blPlace(); const shut = blFold || BL.aside; auSay(x, 'textContent', shut ? '+' : '−'); auSay(x, 'ariaLabel', `${shut ? 'Show' : 'Hide'} the list of your buildings`);
-  // it turns to the tab that was opened on the build bar, and to what was opened in the base
-  const tab = BL.tab && barTab !== BL.tab && rows.find(r => r.c === barTab), now = [...on].join(), was = BL.on; BL.tab = barTab; BL.on = now;
-  if (!BL.over && !shut) { if (tab) blShow(BL.els.get(tab.k).el, true); else if (now !== was && BL.els.has(now)) blShow(BL.els.get(now).el); }
+  if (shut) return; blFitTabs();
+  const to = turned || opened; if (to && !BL.over && BL.els.has(to.k)) blShow(BL.els.get(to.k).el, !!turned, other);
 }
-function blTurn(to) { blList.scrollTo({ top: to, behavior: CALM ? 'auto' : 'smooth' }); }
-function blShow(el, top) { // turns the list until the row is in sight, or at the top
+function blTurn(to, jump) { blList.scrollTo({ top: to, behavior: CALM || jump ? 'auto' : 'smooth' }); }
+function blShow(el, top, jump) { // turns the list until the row is in sight, or at the top; jump: at once, a group that just came in sight
   const y = el.offsetTop, a = blList.scrollTop, h = blList.clientHeight, to = top || y < a ? y : y + el.offsetHeight > a + h ? y + el.offsetHeight - h : a;
-  if (to !== a) blTurn(to);
+  if (to !== a) blTurn(to, jump);
 }
 
 // ---- what a press does ----
@@ -3988,8 +4029,14 @@ blList.addEventListener('wheel', e => { // a notch of the wheel turns it by two 
 addEventListener('resize', () => { BL.over = false; BL.press = -1e9; blPlace(true); });
 blBox.addEventListener('click', e => {
   if (!g) return; BL.press = performance.now();
-  if (e.target.closest('[data-blfold]') || blBox.classList.contains('tab')) {
+  const t = e.target.closest('[data-blcat]'), c = t && t.dataset.blcat;
+  if (c) { // another group; the HQ's is the HQ alone, so that opens too
+    BL.pick = c; if (c !== BL.cat) blGroup(c); blRender(); const hq = c === 'hq' && blScan().find(r => r.hq); if (hq) { blOpen(hq, e.timeStamp); blRender(); } return;
+  }
+  const shut = blBox.classList.contains('shut');
+  if (shut || e.target.closest('.x')) { // its sign folds it (not all of the header: a press beside a tab would, too); folded, a press anywhere on it opens it
     if (BL.aside) { sel = null; closeMenu(); gdPlace(); suPlace(true); auPlace(true); } else { blFold = !blFold; try { localStorage.setItem('lf.built', blFold ? '0' : '1'); } catch (er) { /* storage blocked: for this visit */ } }
+    if (shut) { blBox.classList.add('fresh'); setTimeout(() => blBox.classList.remove('fresh'), BL_DBL); } // (the second press of a double-click is not for what came up under the pointer)
     BL.press = -1e9; blRender(); blPlace(true); return;
   }
   const b = e.target.closest('button'), el = b && b.closest('.br'), r = el && blScan().find(x => x.k === el.dataset.k), o = r && BL.els.get(r.k); if (!o) return;
@@ -4810,7 +4857,7 @@ LF.topBar = { draw: hud, now: () => ({ rows: TOP.rows, h: [...TOP.h], top: topBo
 LF.minimap = mmProbe; // the minimap's check
 LF.strikeMarks = () => aimMarks(); // the strike marks on the map now (strike-marks.js)
 LF.ageUps = () => ({ scan: auScan(), sent: AU.sent.size, over: AU.over }); // the Age upgrades menu's check
-LF.built = () => ({ scan: blScan(), open: blOpenOnes().map(b => b.id), hot: (blHot() || []).map(b => b.id) }); // the list of my buildings (built-list.js)
+LF.built = () => ({ cat: BL.cat, scan: blScan(), open: blOpenOnes().map(b => b.id), hot: (blHot() || []).map(b => b.id) }); // the list of my buildings (built-list.js)
 LF.keyOf = keyOf; // which letter a key is: the sound's M key (next/audio.js)
 // A battle runs behind the title screen; New match starts a fresh one.
 newMatch(true); started = false; showHud(false); $('screen').hidden = false; $('resumeB').hidden = true;
