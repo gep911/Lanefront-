@@ -1667,7 +1667,7 @@ function goalHQ(s, u) {
 }
 
 // ---------- game setup ----------
-const AGE_AT = { easy: [0, 420, 840, 1260, 1680], normal: [0, 300, 600, 900, 1200], hard: [0, 150, 320, 480, 640] }, AI_GAP = { easy: 8, normal: 5, hard: 2.5 };
+const AGE_AT = { easy: [0, 420, 840, 1260, 1680], normal: [0, 300, 600, 900, 1200], hard: [0, 240, 480, 720, 960] }, AI_GAP = { easy: 8, normal: 5, hard: 4 };
 function createGame(opts) {
   opts = opts || {};
   const diff = opts.difficulty || 'normal', mapKind = useMap(mapFor((opts.mode || 'match') === 'match' ? opts.map : 'lane', opts.cmdrs)), np = MAPS[mapKind].np;
@@ -6505,8 +6505,11 @@ function counterScore(U, foes) {
 //  - one commander and (Normal and Hard) one strike building per Age, then upgrades, support buildings and doctrines; strikes
 //    that an enemy Aegis veil or missile defense would stop are marked outside their rings instead (aiAim); its own veils and
 //    batteries go where their rings guard the most (coverSpot).
-// Levels: Hard (and Expert, below) play as above. Normal and Easy were toned down on 2026-12-18 (GEP: "tone down the AI combat
-// difficulties a bit, even the normal and easy seem too strong"): the same rules with less of everything.
+// Levels: Hard (and Expert, below) play as above. Since 2026-12-29 at a calmer pace (GEP: "tone down Hard and Expert", "do 5 orders
+// every 4 and 3 seconds"): Hard gave up to 10 every 2.5 seconds and Expert 16 every 2; a smaller army in Age 1 (age1), so the
+// orders go to the economy first, and their Age-ups on the clock (onTime).
+// Normal and Easy were toned down on 2026-12-18 (GEP: "tone down the AI combat difficulties a bit, even the normal and easy seem
+// too strong"): the same rules with less of everything.
 //  - eco: the Material buildings it keeps (Normal 5, Easy 3), at first no more than one every ecoGap seconds;
 //  - prodK, match, ramp: the army it keeps producing (a share of its income, of the enemy output it has spotted, and of the
 //    floor over the first minutes); spare: how far past that it builds spawners with Material left over (the rest waits for Ages);
@@ -6520,7 +6523,7 @@ function counterScore(U, foes) {
 const AI_LEVEL = {
   easy:   { acts: 1, eco: 3, payback: 45,  noise: 1.0,  aa: 0.4, def: 0.4, prodK: 0.6, match: 0.25, ramp: 0.35, rich: 3, walls: 3, ecoGap: 45, spare: 1, perks: 1 },
   normal: { acts: 4, eco: 5, payback: 60,  noise: 0.7,  aa: 0.7, def: 0.6, prodK: 0.7, match: 0.5, ramp: 0.6, rich: 1.8, walls: 5, ecoGap: 30, spare: 1.2, perks: 1 },
-  hard:   { acts: 10, eco: 11, payback: 210, noise: 0.05, aa: 1.3, def: 1.2, prodK: 1.2, match: 1.0 }
+  hard:   { acts: 5, eco: 11, payback: 210, noise: 0.05, aa: 1.3, def: 1.2, prodK: 1.2, match: 1.0, onTime: true, age1: { prodK: 0.8, match: 0.6 } }
 };
 const aaW = d => !!(d && d.weapons && d.weapons.some(w => w.type === 'aa')); // anti-air: the only weapons that hit aircraft
 function prodOf(b) { const U = UNITS[b.def.unit]; return U && !U.support && b.def.cat === 'spawner' ? U.cost * squadOf(b) / U.cycle : 0; } // unit value per second
@@ -6828,7 +6831,7 @@ function aiAct(s, side, X) {
   // The army it must keep producing: a floor that rises over the first minutes, then a share of its income, and never far below
   // what the enemy spawners it has spotted turn out (units march as they spawn, so a smaller stream is beaten piece by piece)
   // (on a base several seats share, each seat keeps up its share of that stream: the base's income and cap are split between them)
-  const ramp = L.ramp || 1, needProd = Math.max(P.age === 1 ? Math.max(Math.min(45, Math.max(0, t - 25) * 0.3) * ramp, t > 60 ? L.prodK * P.income : 0) : Math.max((30 + 25 * AGE_K[P.age]) * ramp, L.prodK * P.income), F.prod * L.match) / me.seats;
+  const ramp = L.ramp || 1, a1 = P.age === 1 && L.age1 || L, needProd = Math.max(P.age === 1 ? Math.max(Math.min(45, Math.max(0, t - 25) * 0.3) * ramp, t > 60 ? a1.prodK * P.income : 0) : Math.max((30 + 25 * AGE_K[P.age]) * ramp, L.prodK * P.income), F.prod * a1.match) / me.seats;
   const spawn = only => {
     const k = aiPickSpawner(s, side, X, only);
     if (!k) return 0;
@@ -6865,7 +6868,9 @@ function aiAct(s, side, X) {
   if (P.age >= 2 && X.diff !== 'easy' && !myB.some(b => b.def.spy || b.def.sat) && want(ofAge('intel', d => d.spy)[0]) === 1) return true;
   // Age up once the economy and army are in place
   const late = t > ageAt[P.age] + 120;
-  if (P.age < MAX_AGE && !P.research && (t >= ageAt[P.age] || P.mat >= ageUpCost(s, side) * (L.rich || 1.1)) && (me.inc >= Math.min(incT, L.eco - 1) || late) && (me.prod >= needProd * 0.6 || late) && (!overrun || P.mat >= ageUpCost(s, side) + 1000 * P.age || (late && hq.hp > hq.maxHp * 0.5))) {
+  // (onTime, Hard and Expert: it saves just early enough to have the price at AGE_AT, and never goes sooner)
+  const due = P.age < MAX_AGE && !P.research && (L.onTime ? t >= ageAt[P.age] - Math.max(0, ageUpCost(s, side) - P.mat) / Math.max(1, P.income) : t >= ageAt[P.age] || P.mat >= ageUpCost(s, side) * (L.rich || 1.1));
+  if (due && (me.inc >= Math.min(incT, L.eco - 1) || late) && (me.prod >= needProd * 0.6 || late) && (!overrun || P.mat >= ageUpCost(s, side) + 1000 * P.age || (late && hq.hp > hq.maxHp * 0.5))) {
     const cost = ageUpCost(s, side);
     if (P.mat >= cost) { ageUp(s, side); return true; }
     const tr = myB.find(b => b.def.family === 'treasury' && b.cons == null && !b.picks.includes(3));
@@ -7319,6 +7324,11 @@ function aiLineWork(s, side, seen) {
 AI_LEVEL.expert = { acts: 16, eco: 11, payback: 240, noise: 0.03, aa: 1.1, def: 1.1, prodK: 1.2, match: 1.0, plan: true };
 AGE_AT.expert = [0, 140, 300, 450, 600]; AI_GAP.expert = 2; AI_FAITH_AT.expert = 90; AI_KITS.expert = 0.35;
 for (const d of DOCTRINE_KEYS) for (const T of [AI_LEVEL, AGE_AT, AI_GAP, AI_FAITH_AT, AI_KITS, AI_WAR_AT, AI_HERO_UPS, AI_NAVY]) T['imp-' + d] = T.expert; // the Impossible opponents: what their plan leaves open, they do as Expert
+// Expert toned down (GEP 2026-12-29, with Hard): 5 orders every 3 seconds, and its Age-ups at 3, 6, 9 and 12
+// minutes. The Impossible opponents above keep the pace Expert had. Its economy and its counters are as they were; to pay for Age 2 by
+// minute 3 it holds back the size of its Age 1 army (age1), takes its religion after that, and saves without long investments (aiSaving).
+AI_LEVEL.expert = Object.assign({}, AI_LEVEL.expert, { acts: 5, onTime: true, age1: { prodK: 0.8, match: 0.6 } });
+AI_GAP.expert = 3; AGE_AT.expert = [0, 180, 360, 540, 720]; AI_FAITH_AT.expert = 200;
 const AI_PAYBACK = 900; // seconds: dearer than this for what it adds, a purchase is not worth making
 // Army power per unit of a bonus (fights go by the square law, so damage and health each count half), and the bonuses that also
 // reach the units already in the field (the rest come with new units).
@@ -7452,7 +7462,7 @@ function aiFamDelta(list, b, nm, fx) {
 // pays back within a few minutes delays it by a few seconds at most and pays for the rest of the match, so it buys those:
 // levels on its Material buildings and treasury, and Material buildings of an older Age upgraded to the current one.
 function aiSaving(s, side, X, cost) {
-  const P = X.P, T = Math.max(90, (cost - P.mat) / Math.max(1, P.income));
+  const P = X.P, T = Math.max(X.L.age1 && P.age === 1 ? 40 : 90, (cost - P.mat) / Math.max(1, P.income));
   if (aiEcoUp(s, side, X, T)) return true;
   if (!X.me.old) return false;
   const k = 1 + perkSum(P, 'income') + P.mods.income;
