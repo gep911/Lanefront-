@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { createStage, LEVELS } from './stage.js';
 import { createPace } from './pace.js';
-import { atlasStart, atlasTick, atlasStats } from './atlas.js';
+import { atlasFor, atlasStart, atlasTick, atlasStats } from './atlas.js';
 import { rigMaterial, usesPage, Pools, Pool, SQUASH, fogTex, U as RU } from './rig.js';
 import { unitGeometry, unitBob, unitScale, raceKey, raceTwin, rootsGeometry } from './units.js';
 import { GUN_WI, newLay, layGun, layShot, gunOf, placed } from './gunlay.js';
@@ -2190,7 +2190,7 @@ export async function createView(host, overlay, S, opt = {}) {
   }
   // ---------------------------------------------------------------- frame pacing and the Auto level
   const perf = { cpu: 0, submit: 0 }; // ms per frame: building the frame (JS) and handing it to the GPU
-  let clock = 0, game = null, lastL = -1, backdropAt = 0, lastFrame = 0, panelAt = 0, panelKey = '';
+  let clock = 0, game = null, lastL = -1, backdropAt = 0, lastFrame = 0, panelAt = 0, panelKey = '', wantAt = 0;
   const pace = createPace(LEVELS.length - 1);
   function watchFrames(ms) { if (ms && auto) { const l = pace.step(ms, level); if (l !== level) setLevel(l, true); } }
   function setLevel(l, a) {
@@ -2221,7 +2221,7 @@ export async function createView(host, overlay, S, opt = {}) {
     fires,
     render(g, o) {
       if (!g || dead) return;
-      if (g !== game) { api.reset(); game = g; world.build(g); splash.build(); if (lowFog) lowFog.build(world); front.build(); hearth.build(); rain.build(g.map); world.setSeen(p => o.seeable ? o.seeable({ side: -1, x: p.x, y: p.y, kind: 'point' }) : true); world.decor(LEVELS[level].decor); if (cam.home) homeView(); }
+      if (g !== game) { if (!o.backdrop) atlasFor(racesOf(g), maxAgeOf(g), performance.now()); /* (their pictures are unpacked while the ground is built) */ api.reset(); game = g; world.build(g); splash.build(); if (lowFog) lowFog.build(world); front.build(); hearth.build(); rain.build(g.map); world.setSeen(p => o.seeable ? o.seeable({ side: -1, x: p.x, y: p.y, kind: 'point' }) : true); world.decor(LEVELS[level].decor); if (cam.home) homeView(); }
       if (o.me != null && o.me !== ME) api.setSide(o.me);
       if (!skinQ.busy) nextSkinPack(maxAgeOf(g)); // the next Age's soldiers, once someone is close to it
       const mp = o.mp != null ? o.mp : ME; if (mp !== MEP) { MEP = mp; if (cam.home) homeView(); }
@@ -2266,6 +2266,7 @@ export async function createView(host, overlay, S, opt = {}) {
         if (st.backend === 'WebGPU' && opt.onLost) { console.warn('3D view: a WebGPU frame failed', e); dead = true; opt.onLost({ reason: 'frame', message: String(e && e.message || e) }); return; }
         throw e;
       }
+      if (!o.backdrop && now - wantAt > 250) { wantAt = now; atlasFor(racesOf(g), Math.max(maxAgeOf(g), ...skinQ.want), now); } // (which of them this match can need)
       atlasTick(now, level, auto, scene, camera, renderer.domElement.height); // (the models' texture pages: sized by the graphics level and by what is on the map)
       const t2 = performance.now(); perf.cpu += (t1 - now - perf.cpu) * 0.1; perf.submit += (t2 - t1 - perf.submit) * 0.1;
       lastFrame = now;

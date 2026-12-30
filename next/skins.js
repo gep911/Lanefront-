@@ -10,11 +10,11 @@
 import * as THREE from 'three/webgpu';
 import { Fn, abs, cameraPosition, floor, mod, fract, cross, dFdx, dFdy, length, smoothstep, sqrt, attribute, normalView, normalize, positionLocal, normalLocal, positionWorld, pow, step, varying, vec3, vec4, float, int, ivec2, mix, dot, sin, cos, uv, texture, textureLoad, max, min, clamp, select, time, If } from 'three/tsl';
 import { LitMaterial } from './light.js';
-import { seenAt, fogged, gemLight, glassPaint, glassLight, lensFade, thinned, unitPaint, unitEdge, wornTop, warmUp } from './rig.js';
+import { usesPage, seenAt, fogged, gemLight, glassPaint, glassLight, lensFade, thinned, unitPaint, unitEdge, wornTop, warmUp } from './rig.js';
 import { AIR, windAt } from './air.js';
 import { RACE_PACKS, raceGlass } from './race-packs.js';
-import { ANISO, toCard } from './atlas.js';
-import { bytes, fetchPack, pictureOf, slices } from './unpack.js';
+import { atlasPage, toCard } from './atlas.js';
+import { bytes, fetchPack, slices } from './unpack.js';
 import { fireLight } from './rig.js';
 import { plantGaits } from './gait.js';
 import { bowRoom, strungBows } from './bowhand.js';
@@ -61,12 +61,8 @@ export async function loadSkins(url, age = 1, race = null) {
     const anim = race ? base.anim : feet.u16;
     const animTex = race ? base.animTex : new THREE.DataTexture(anim, W * cols, page || P.rows, THREE.RGBAFormat, THREE.HalfFloatType);
     if (!race) { animTex.magFilter = animTex.minFilter = THREE.NearestFilter; animTex.generateMipmaps = false; animTex.needsUpdate = true; }
-    const pic = pictureOf(P.atlas), blob = new Blob([pic.u8], { type: pic.type });
-    const img = await createImageBitmap(blob, { imageOrientation: 'none' }).catch(() => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(blob); }));
-    const atlas = new THREE.Texture(img); atlas.flipY = false; atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = ANISO;
-    atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.generateMipmaps = true; atlas.needsUpdate = true;
     if (!race) await toCard(animTex, anim.byteLength / 1e6);
-    await toCard(atlas, img.width * img.height * 4 * 4 / 3 / 1e6);
+    const atlas = await atlasPage(P.atlas, { men: true, race, age }); // (its size on the graphics card: atlas.js)
     const breath = slices();
     const rig = race ? base : P;
     Object.assign(pk, { mat: skinMaterial(animTex, atlas, { page, W, age, team: race && RACE_PACKS[race].team, fire: race && RACE_PACKS[race].fire, glass: raceGlass(race, age), scrap: race === 'orc' && age > 2, crystal: race === 'elf' && age > 2, forge: race === 'dwf' && age === 5 }), clips: rig.clips, fps: rig.fps, skels: rig.skels, page, rows: rig.rows, anim, animTex, nb: nB, own, // (anim, nb: mouths.js follows a muzzle through the clips)
@@ -326,6 +322,7 @@ export function skinMaterial(animTex, atlas, o = {}) {
   m.roughnessNode = mix(float(0.82 - 0.62 * (o.glass || 0)), S ? mix(G.rough, S.rough, S.k.mul(plates)) : D ? mix(G.rough, D.rough, D.k.mul(max(stone, D.fire))) : G.rough, plain); if (S) m.roughnessNode = mix(m.roughnessNode, float(0.14), S.serum); if (L) m.roughnessNode = mix(m.roughnessNode, L.rough, cut);
   m.metalnessNode = float(0); m.sober = !o.glass; m.steel = (S ? max(G.steel, S.steel.mul(G.dirty.oneMinus())) : D ? mix(max(G.steel, D.steel.mul(G.dirty.oneMinus())), D.steel.mul(G.dirty.oneMinus()), D.k.mul(stone)) : G.steel).mul(plain).mul(ch.oneMinus()); m.side = iC.xyz; m.hero = step(1, mine.x); m.flesh = G.flesh.mul(ch.oneMinus()); m.edge = step(1, mine.y).mul(-0.8).add(1).mul(1.25); m.drinks = 0.75; m.sheen = 0.5; // (the dead do not stand out; in the rain he is soaked: dark, and he shines)
   const N1 = bumped((S ? mix(G.high.add(S.high.div(finer)), sack.w.div(finer), sacked) : D ? G.high.mul(stone.mul(0.7).oneMinus()).add(D.high) : G.high).mul(plain), normalize(paintRelief(tex, uv(), normalView, 0.28)), iB.x); m.normalNode = normalize((D ? leant(normalize(N1), D.hx, D.hy, iB.x) : N1).add(G.bend.mul(plain))); // (seams, straps, plates and folds catch the light)
+  if (atlas.userData.page) usesPage(m, atlas.userData.page);
   return m;
 }
 

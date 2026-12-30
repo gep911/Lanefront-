@@ -97,7 +97,7 @@ function loadPack(name) {
       const P = await fetchPack(new URL('blds-' + name + '.json', BLD.url)), many = Array.isArray(P.atlas);
       const wear = wearOf(name); // (how it weathers: patina.js)
       const look = P.gain ? { gain: P.gain, wear } : { painted: true, solid: true, wear, thin: !!P.thin, gem: !!P.gem, glass: P.glass || 0, tall: 26 }; // (gain: plain colours under a painted page, like the kit's: works.py)
-      const pages = (await atlasPages(P)).map(({ map, relief }, i) => { const white = (many ? P.white && P.white[i] : P.white) || [0, 0]; return { mat: rigMaterial({ map, relief, normals: true, white, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true, white }), white }; });
+      const pages = (await atlasPages(P, { race: (/-(hum|elf|dwf|orc)/.exec(name) || [])[1], age: +(/^a(\d)/.exec(name) || [])[1] })).map(({ map, relief }, i) => { const white = (many ? P.white && P.white[i] : P.white) || [0, 0]; return { mat: rigMaterial({ map, relief, normals: true, white, ...look }), matFlat: rigMaterial({ map, grain: 0.2, painted: true, white }), white }; });
       Object.assign(pk, pages[0]); pk.pages = pages;
       // (not what the index has in another pack: a shared pack may still hold the old model of what a race has a new one for)
       for (const [k, d] of Object.entries(P.models)) if ((BLD.index.get(k) || name) === name) BLD.models.set(k, { key: k, d, geo: null, posQ: P.posQ, pack: pk, pg: pages[d.page || 0] || pages[0] });

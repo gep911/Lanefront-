@@ -12,6 +12,11 @@
 // version sorted the pages by distance twice a second and swapped them as the armies and the camera moved: about one hang a second
 // in a big battle (GEP 2026-12-22, "serious fps issues"). So: a page that is big enough stays as it is, there is no shrinking to
 // tidy up, pictures are unpacked and resized in a worker, and at most one page goes to the card in a frame.
+// The soldiers' sheets (GEP 2026-12-30: a gigabyte of an Age 5 match, on Low graphics too) are pages as well, by rules of their own (`men`):
+//   Medium and up   full size, always
+//   Low, Lowest     half size, which from the usual heights is all the screen shows; full while the camera is close to somebody painted on it
+// And what a match has no use for (atlasFor(): another race's packs, the Ages far ahead) goes down to an eighth, a sixty-fourth of the
+// memory, and is back at its size before it is drawn again.
 // Without atlasStart() and atlasTick() (the review page) every page simply stays at the size it came in.
 import * as THREE from 'three/webgpu';
 import { pictureOf } from './unpack.js';
@@ -27,6 +32,7 @@ const SHARP = 0.56;   // need() from which on a page is worth its full size (at 
 const NEAR = 1000;    // ms a page must be worth more before it grows: not for every camera jump
 const REST = 20000;   // ms a page stays full after it was last near, however short the room
 const FRAME_MB = 24;  // pages sent to the card in one frame: one big one, or a few small ones up to this many megabytes
+const MEN = { sharp: 0.4, rest: 60000 }; // the soldiers' sheets on the low levels: need() from which on one is full, how long (ms) it stays so after
 const BLANK = 1e-3, TINY = 256; // BLANK: p.k of a page whose picture is not in; TINY: the size (px) of the small copy each page keeps in main memory
 const pages = [];
 let low = false, since = 0, last = 0, busy = false, bringing = 0, gpu = null;
@@ -110,14 +116,15 @@ function page(pic, o) {
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = true;
   // k: the scale it is at; used: when something was last drawn with it; need: how near its nearest model on screen is (need() below),
   // since: from when on that was worth the full size, near: when it last was
-  const p = { tex, blob: new Blob([u], { type }), fixed: !!o.fixed, k: 0, used: performance.now(), relief: null, of: o.of ? o.of.userData.page : null, need: 0, since: 0, near: 0, mb: 0, w: sz ? sz[0] : 0, h: sz ? sz[1] : 0 };
+  const p = { tex, blob: new Blob([u], { type }), fixed: !!o.fixed, men: !!o.men, race: o.race || null, age: o.age || 0, gone: false, k: 0, used: performance.now(), relief: null, of: o.of ? o.of.userData.page : null, need: 0, since: 0, near: 0, mb: 0, w: sz ? sz[0] : 0, h: sz ? sz[1] : 0 };
   if (sz) weigh(p);
   Object.defineProperty(tex.userData, 'page', { value: p, enumerable: false }); if (o.of) o.of.userData.page.relief = p;
   // uploaded: the decoded copy can go (its size stays, for whoever asks the texture)
   tex.onUpdate = () => { const i = tex.image; if (i && i.close && i !== p.tiny) { tex.image = { width: i.width, height: i.height }; i.close(); } };
   return p;
 }
-const show = async (p) => { await put(p, gpu ? 0.5 : 1); pages.push(p); }; // (without atlasStart(), the review page: as it came)
+const usual = (p) => (p.men && !low ? 1 : 0.5); // the scale a page has when nothing near is painted on it
+const show = async (p) => { await put(p, gpu ? usual(p) : 1); pages.push(p); }; // (without atlasStart(), the review page: as it came)
 // a pack's pages with their relief: P.atlas and P.relief are one page each or lists -> [{ map, relief (or null) }]
 export function atlasPages(P, o = {}) {
   const list = (v) => Array.isArray(v) ? v : [v], R = list(P.relief || null);
@@ -134,7 +141,7 @@ export function atlasStart(level, renderer) {
   low = level <= 1; since = last = 0; busy = false; gpu = renderer || null;
   for (const j of line.splice(0)) j.drop();
   for (const p of pages) {
-    const i = p.tex.image; let c = p.tiny; p.back = p.k > BLANK ? p.k : p.back || 0.5;
+    const i = p.tex.image; let c = p.tiny; p.back = p.k > BLANK ? p.k : p.back || usual(p);
     if (!c) { c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.fillStyle = '#8a857c'; x.fillRect(0, 0, 1, 1); }
     p.tex.dispose(); p.tex.image = c; p.tex.needsUpdate = true; p.k = BLANK; p.wait = p.fails = 0; if (i && i.close && i !== c) i.close();
   }
@@ -166,18 +173,42 @@ export function atlasTick(now, level, auto, scene, cam, tall = 1080) {
     const p = o.material && o.material.userData && o.material.userData.page; if (!p) return;
     p.used = now; if (cam && !p.fixed) p.need = Math.max(p.need, need(o.geometry, p));
   });
-  for (const p of pages) if (!p.of) { if (p.need > SHARP) { p.near = now; p.since = p.since || now; } else p.since = 0; }
+  for (const p of pages) if (!p.of) { if (p.need > (p.men ? MEN.sharp : SHARP)) { p.near = now; p.since = p.since || now; } else p.since = 0; }
   if (busy || bringing) return;
   const next = choose(now); if (!next) return;
   const [p, k] = next, set = [p, p.relief].filter(q => q && !q.fixed && q.k !== k); busy = true;
-  Promise.all(set.map(q => put(q, k).then(() => { q.fails = 0; }, e => failed(q, e)))).finally(() => { busy = false; });
+  Promise.all(set.map(q => put(q, k).then(() => { q.fails = 0; }, e => failed(q, e)))).finally(() => { busy = false; if (p.men) tickAt = 0; }); // (the next sheet at once)
 }
 let tickAt = 0;
 const all = (p, k) => (p.fixed ? p.mb : p.mb * k * k) + (p.relief ? (p.relief.fixed ? p.relief.mb : p.relief.mb * k * k) : 0);
+// What the match on the field can need: races: the races in it, age: the highest Age anybody has reached (a pack of an Age is wanted from the
+// Age before it on, as it is first loaded). What it cannot is let go once nothing was drawn with it for a minute, one page at a time; what it can again comes
+// back at once. A page nobody named a race or an Age for (the kit, the lands' props) stays as it is
+export function atlasFor(races, age, now) {
+  const back = [];
+  for (const p of pages) {
+    if (p.of) continue; p.gone = !p.fixed && !!((p.race && !races.has(p.race)) || p.age > age + 1);
+    if (!p.gone && p.let && p.k < 0.5 && p.k !== BLANK && !p.coming && !(p.wait > now)) { p.coming = true; back.push(p); }
+  }
+  back.sort((p, q) => (q.age === age) - (p.age === age) || p.age - q.age); // (what stands on the field first)
+  for (const p of back) Promise.all([p, p.relief].filter(q => q && !q.fixed).map(q => put(q, usual(p)))).then(() => { p.fails = 0; p.let = false; }, e => failed(p, e)).finally(() => { p.coming = false; });
+}
+// the soldiers' sheet to change now and its new scale, or null
+function manNext(now) {
+  for (const p of pages) {
+    if (!p.men || p.fixed || (p.gone && now - p.used > IDLE) || p.coming || p.k === BLANK || p.wait > now) continue;
+    if (p.k < 1 && (!low || p.since)) return [p, 1];
+    if (p.k < 0.5) return [p, 0.5];
+    if (low && p.k > 0.5 && now - Math.max(p.near, since) > MEN.rest) return [p, 0.5];
+  }
+  return null;
+}
 // the next page to change and its new scale, or null: most often null
 function choose(now) {
-  const own = pages.filter(p => !p.of), can = own.filter(p => !p.fixed && !(p.wait > now) && !(p.relief && p.relief.wait > now)), idle = (p) => now - p.used > IDLE;
-  for (const q of pages) if (q.k === BLANK && !(q.wait > now)) return [q.of || q, (q.of || q).back || 0.5];
+  const men = manNext(now), idle = (p) => now - p.used > IDLE; if (men) return men;
+  for (const p of pages) if (p.gone && p.k > SMALL && idle(p) && !p.coming && !(p.wait > now)) { p.let = true; return [p, SMALL]; }
+  const own = pages.filter(p => !p.of && !p.men), can = own.filter(p => !p.fixed && !(p.wait > now) && !(p.relief && p.relief.wait > now));
+  for (const q of pages) if (q.k === BLANK && !(q.wait > now)) return [q.of || q, (q.of || q).back || usual(q)];
   let mb = 0; for (const p of own) mb += all(p, p.k);
   // who should grow: a shrunk page that is drawn again (at once), then the one whose models are nearest
   let up = null, to = 0;
@@ -207,9 +238,11 @@ function need(g, p) {
   const a = at.data.array, st = at.data.stride, T = paint(g) * Math.sqrt(p.w * p.h); if (!(T > 0)) return 0;
   let best = 0;
   for (let i = 0, n = Math.min(g.instanceCount, at.data.count) * st; i < n; i += st) {
-    const x = a[i] - eye.x, y = a[i + 1] - eye.y, z = a[i + 2] - eye.z, s = a[i + 4] || 1, d = x * fwd.x + y * fwd.y + z * fwd.z, R = 40 * s; if (d < -R) continue;
+    const x = a[i] - eye.x, y = a[i + 1] - eye.y, z = a[i + 2] - eye.z, s = a[i + 4] || 1, d = x * fwd.x + y * fwd.y + z * fwd.z, R = (p.men ? 3 : 40) * s; if (d < -R) continue;
     if (Math.abs(x * rgt.x + y * rgt.y + z * rgt.z) > Math.max(d, 1) * tanX + R || Math.abs(x * upw.x + y * upw.y + z * upw.z) > Math.max(d, 1) * tanY + R) continue;
-    best = Math.max(best, s / Math.max(d - R * 0.3, 20));
+    let k = s / Math.max(d - R * 0.3, 20);
+    if (p.men) { const t = Math.min(1, Math.max(0, (Math.sqrt(x * x + y * y + z * z) - 120) / 300)); k *= 2 ** (-1.15 * t * t * (3 - 2 * t)); } // (from afar their paint is read softer: skinMaterial's bias)
+    best = Math.max(best, k);
   }
   return best * px1 / T;
 }
@@ -230,7 +263,7 @@ function paint(g) {
 }
 // for tests and the performance readout: pages by size, and the megabytes on the graphics card (with their smaller copies)
 export function atlasStats() {
-  const o = { pages: pages.length, full: 0, half: 0, small: 0, mb: 0, open: 0, need: +pages.reduce((m, p) => Math.max(m, p.need), 0).toFixed(2) };
+  const o = { pages: pages.length, waits: pages.filter(p => p.let && !p.gone).map(p => p.age + (p.race || '')), men: pages.filter(p => p.men).map(p => [p.age, p.race || '', p.w * p.k, +p.need.toFixed(2)].join(' ')), full: 0, half: 0, small: 0, mb: 0, open: 0, need: +pages.reduce((m, p) => Math.max(m, p.need), 0).toFixed(2) };
   for (const p of pages) { const i = p.tex.image; o[p.k >= 1 ? 'full' : p.k >= 0.5 ? 'half' : 'small']++; o.mb += i ? i.width * i.height * (p.tex.format === THREE.RedFormat ? 1 : 4) * 4 / 3 / 1e6 : 0; if (i && i.close && i !== p.tiny) o.open++; }
   o.mb = Math.round(o.mb); return o;
 }

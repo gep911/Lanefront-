@@ -37,7 +37,7 @@ async function loadPack(age, race = null) {
   try {
     const J = await fetchPack(new URL('../assets/next/ships-a' + id + '.json', import.meta.url).href);
     // one atlas, or (an Age whose sharper textures need more room) several pages, each model naming its page
-    const mats = (await atlasPages(J)).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, thin: !!J.thin, plates: !J.gem, painted: !!J.gem, gem: !!J.gem, glass: J.glass || 0, tall: 20 }));
+    const mats = (await atlasPages(J, { race, age })).map(({ map, relief }) => rigMaterial({ map, relief, normals: true, solid: true, thin: !!J.thin, plates: !J.gem, painted: !!J.gem, gem: !!J.gem, glass: J.glass || 0, tall: 20 }));
     P.mat = mats[0];
     for (const [k, d] of Object.entries(J.models)) P.models.set(k, { key: k, id: (race ? id + ':' : '') + (d.id || k), turned: !race && TURNED.has(k), d, posQ: J.posQ, mat: mats[d.page || 0] || mats[0], geo: new Map() });
     await warmUp(mats.map(mat => { const m = [...P.models.values()].find(m => m.mat === mat); return m && [shipGeometry(m, 20), mat]; }).filter(Boolean));
